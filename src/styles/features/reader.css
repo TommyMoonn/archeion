@@ -576,40 +576,21 @@ html[data-motion="on"] .reader-toolbar__back:active {
 .reader-loading {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
+  display: grid;
+  place-items: center;
   z-index: 3;
   color: var(--reader-muted);
   background: var(--reader-bg);
-  font-size: var(--type-meta);
 }
 
-.reader-loading__line {
-  width: min(340px, 60vw);
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background:
-    linear-gradient(
-      100deg,
-      transparent 28%,
-      color-mix(in srgb, var(--reader-text) 7%, transparent) 48%,
-      transparent 68%
-    ),
-    var(--reader-surface);
-  background-size: 220% 100%;
+.reader-page .reader-loading > svg {
+  position: fixed;
+  inset: 0;
+  margin: auto;
 }
 
-html[data-motion="on"] .reader-loading__line,
 html[data-motion="on"] .reader-panel-loading span {
   animation: var(--animate-loading-sheen);
-}
-
-.reader-loading__line--short {
-  width: min(260px, 48vw);
-  margin-bottom: 13px;
 }
 
 .reader-side-surface-layer {
@@ -2405,7 +2386,7 @@ html[data-motion="on"] .reader-search__loading span {
   background: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
 }
 
-.reader-content-stage :is(.reader-error, .reader-loading) .text-link {
+.reader-content-stage .reader-error .text-link {
   border: 0;
   padding: 0;
   color: var(--reader-focus);

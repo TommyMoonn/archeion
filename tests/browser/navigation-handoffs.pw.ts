@@ -518,7 +518,7 @@ for (const theme of ["light", "dark", "sepia"]) {
     await openBook(page);
     const shell = page.locator(".reader-page");
     const stage = page.locator(".reader-content-stage");
-    await expect(stage.getByRole("status")).toHaveText("Opening book");
+    await expect(stage.getByRole("status", { name: "Opening book" })).toBeVisible();
     const bounds = await stage.boundingBox();
     const color = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
     await page.screenshot({ path: info.outputPath(`${theme}-source-opening.png`) });
@@ -551,7 +551,7 @@ for (const theme of ["light", "dark", "sepia"]) {
     expect(await shell.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(color);
     await page.screenshot({ path: info.outputPath(`${theme}-source-error.png`) });
     await page.getByRole("button", { name: "Try again", exact: true }).click();
-    await expect(stage.getByRole("status")).toHaveText("Opening book");
+    await expect(stage.getByRole("status", { name: "Opening book" })).toBeVisible();
     await expect(page.locator(".epub-container iframe").first()).toBeVisible();
     await expect(stage.locator(".reader-loading")).toHaveCount(0);
     expect(await stage.boundingBox()).toEqual(bounds);

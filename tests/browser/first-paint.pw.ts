@@ -109,12 +109,12 @@ test("startup spinner and label retain their position through the appearance han
     const before = await prepaint.getByText("Opening Archeion", { exact: true }).boundingBox();
     const beforeSpinner = await prepaint.locator("svg").boundingBox();
     release();
-    await expect(prepaint).toBeHidden();
+    await expect(prepaint).toBeHidden({ timeout: 15_000 });
     const startup = page
       .locator("#root")
       .getByRole("status")
       .filter({ hasText: "Opening Archeion" });
-    await expect(startup).toBeVisible();
+    await expect(startup).toBeVisible({ timeout: 15_000 });
     const label = startup.getByText("Opening Archeion", { exact: true });
     const after = await label.boundingBox();
     const spinner = startup.locator("svg");
@@ -138,6 +138,79 @@ test("startup spinner and label retain their position through the appearance han
       .evaluate(() => window.dispatchEvent(new Event("fixture:release-cold-start")))
       .catch(() => undefined);
   }
+});
+
+test("same-window reload holds one startup indicator through the first archive scan", async ({
+  page,
+}) => {
+  await canonicalPrepaint(page, "dark");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const entry = `${fixture}?count=2&holdColdStart&holdInitialScan`;
+  await page.goto(entry);
+  const startup = page.locator("[data-startup-loading]");
+  const spinner = startup.locator('[data-slot="spinner"]');
+
+  for (let pass = 0; pass < 2; pass++) {
+    await expect(startup).toBeVisible({ timeout: 15_000 });
+    const before = await spinner.boundingBox();
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-cold-start")));
+    await expect(page.locator("html")).toHaveAttribute("data-fixture-scan-started", "true", {
+      timeout: 15_000,
+    });
+    await expect(page.locator('#root [data-slot="spinner"]:visible')).toHaveCount(1);
+    await expect(page.locator(".app-shell")).toHaveCount(0);
+    await expect(page.getByText("0 books", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("No folders found", { exact: true })).toHaveCount(0);
+    const during = await spinner.boundingBox();
+    expect(during).toEqual(before);
+
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-initial-scan")));
+    await expect(page.getByText("2 books", { exact: true })).toBeVisible();
+    await expect(startup).toHaveCount(0);
+    if (pass === 0) {
+      await page.evaluate((url) => history.replaceState(null, "", url), entry);
+      await page.reload();
+    }
+  }
+});
+
+test("startup keeps the requested Series view covered while its code loads", async ({ page }) => {
+  await canonicalPrepaint(page, "dark");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const seriesModule = /\/SeriesOverview(?:\.tsx(?:\?.*)?|-[\w-]+\.js)$/;
+  await page.route(seriesModule, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const requested = page.waitForRequest(seriesModule);
+  try {
+    await page.goto(`${fixture}?count=2&initialLibraryView=series`);
+    await requested;
+    await expect(page.locator("[data-startup-loading]")).toBeVisible();
+    await expect(page.locator("[data-archive-workspace]")).toHaveAttribute("inert", "");
+    await expect(page.locator('#root [data-slot="spinner"]:visible')).toHaveCount(1);
+    release();
+    await expect(page.getByRole("heading", { name: "Series", exact: true })).toBeVisible();
+    await expect(page.locator("[data-startup-loading]")).toHaveCount(0);
+    await expect(page.locator("[data-archive-workspace]")).not.toHaveAttribute("inert");
+  } finally {
+    release();
+  }
+});
+
+test("startup shows an unavailable view immediately when its module fails", async ({ page }) => {
+  await canonicalPrepaint(page, "dark");
+  await page.route(/\/LibraryDuplicatesView(?:\.tsx(?:\?.*)?|-[\w-]+\.js)$/, (route) =>
+    route.abort(),
+  );
+  await page.goto(`${fixture}?count=2&initialLibraryView=duplicates&holdIntegrityRead`);
+  await expect(page.locator("html")).toHaveAttribute("data-fixture-integrity-read-started", "true");
+  await expect(page.getByText("This view could not be opened.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeEnabled();
+  await expect(page.locator("[data-startup-loading]")).toHaveCount(0);
+  await expect(page.locator("[data-archive-workspace]")).not.toHaveAttribute("inert");
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-integrity-read")));
 });
 
 for (const theme of ["dark", "light", "system-light", "system-dark", "custom"] as const) {

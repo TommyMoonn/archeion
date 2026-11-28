@@ -32,7 +32,19 @@ export async function installUIStabilityBackend(params: URLSearchParams) {
   const settingsDelay = fixtureDelay(params.get("settingsDelay"), 80);
   const sourceDelay = fixtureDelay(params.get("sourceDelay"), 100);
   const archiveDelay = fixtureDelay(params.get("archiveDelay"), 100);
+  const heldRegistry = params.has("holdArchiveRegistry")
+    ? new Promise<void>((resolve) => {
+        window.addEventListener("fixture:release-archive-registry", () => resolve(), {
+          once: true,
+        });
+      })
+    : null;
   const archiveRegistryDelay = fixtureDelay(params.get("archiveRegistryDelay"), 0);
+  const heldScan = params.has("holdInitialScan")
+    ? new Promise<void>((resolve) => {
+        window.addEventListener("fixture:release-initial-scan", () => resolve(), { once: true });
+      })
+    : null;
   const scanDelay = fixtureDelay(params.get("scanDelay"), 80);
   const progressDelay = fixtureDelay(params.get("progressDelay"), 0);
   let sourceFailure = params.get("sourceFailure") === "once";
@@ -305,6 +317,10 @@ export async function installUIStabilityBackend(params: URLSearchParams) {
           return { revision: ++revision, preferences };
         }
         case "load_archive_registry":
+          if (heldRegistry) {
+            document.documentElement.dataset.fixtureArchiveRegistryStarted = "true";
+            await heldRegistry;
+          }
           if (archiveRegistryDelay) await delay(archiveRegistryDelay);
           return registry();
         case "validate_archive_path":
@@ -321,12 +337,26 @@ export async function installUIStabilityBackend(params: URLSearchParams) {
         case "load_archive_metadata":
           return metadata;
         case "scan_archive":
+          if (heldScan) {
+            document.documentElement.dataset.fixtureScanStarted = "true";
+            await heldScan;
+          }
           await delay(scanDelay);
           if (active === "b" && scanFailure) {
             scanFailure = false;
             throw new Error("Synthetic archive scan failure");
           }
           return scan();
+        case "request_epub_duplicate_analysis":
+          if (params.has("holdIntegrityRead")) {
+            document.documentElement.dataset.fixtureIntegrityReadStarted = "true";
+            await new Promise<void>((resolve) => {
+              window.addEventListener("fixture:release-integrity-read", () => resolve(), {
+                once: true,
+              });
+            });
+          }
+          throw new Error("Synthetic duplicate analysis failure");
         case "read_epub_file":
           await delay(sourceDelay);
           if (sourceFailure) {

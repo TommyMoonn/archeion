@@ -46,7 +46,7 @@ export function SeriesOverviewHeader({
   view: LibraryView;
   searchAriaKeyShortcuts?: string;
   searchInputRef?: Ref<HTMLInputElement>;
-  resultLabel: string;
+  resultLabel?: string;
   pending?: boolean;
 }) {
   return (

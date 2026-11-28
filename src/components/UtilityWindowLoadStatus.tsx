@@ -1,6 +1,6 @@
 import { Button } from "./Button";
 import { Alert } from "./ui/alert";
-import { Spinner } from "./ui/spinner";
+import { LoadingStatus } from "./LoadingStatus";
 import {
   useUtilityWindowLoadState,
   type UtilityWindowLoadState,
@@ -33,7 +33,7 @@ export function UtilityWindowLoadStatus({
 
   return (
     <div className="grid size-full place-items-center text-muted" data-utility-stage="loading">
-      <Spinner aria-label={`Loading ${title}`} className="size-6 stroke-2" data-visible />
+      <LoadingStatus message={`Loading ${title}`} />
     </div>
   );
 }

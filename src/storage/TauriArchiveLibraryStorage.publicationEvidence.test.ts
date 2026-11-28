@@ -102,6 +102,7 @@ describe("TauriArchiveLibraryStorage snapshot publication", () => {
     expect(modelPublications).toHaveLength(1);
     expect(modelPublications[0]).toMatchObject({
       archiveGeneration: initial.archiveGeneration,
+      hasData: true,
       loadState: "ready",
       revision: initial.revision + 1,
       scanStatus: { status: "idle" },
@@ -304,6 +305,7 @@ describe("TauriArchiveLibraryStorage snapshot publication", () => {
     expect(readySnapshot).toMatchObject({
       books: [],
       folders: [],
+      hasData: true,
       loadState: "ready",
       revision: initialSnapshot.revision + 1,
       scanStatus: { status: "idle" },

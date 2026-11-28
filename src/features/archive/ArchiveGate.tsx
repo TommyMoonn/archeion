@@ -25,10 +25,25 @@ import { useArchiveIntegrityRequests } from "./useArchiveIntegrityRequests";
 
 type ArchiveGateProps = {
   children: ReactNode;
+  initialFallback?: ReactNode;
   preparedArchiveAtMount?: { id: string; rootPath: string };
 };
 
-export function ArchiveGate({ children, preparedArchiveAtMount }: ArchiveGateProps) {
+function getInitialRoute() {
+  return router.state.initialized ? router.state.location.pathname : null;
+}
+
+function subscribeToInitialRoute(notify: () => void) {
+  return router.subscribe(notify);
+}
+
+const noSubscription = () => () => undefined;
+
+export function ArchiveGate({
+  children,
+  initialFallback,
+  preparedArchiveAtMount,
+}: ArchiveGateProps) {
   const state = useSyncExternalStore(
     archiveStore.subscribe,
     archiveStore.getSnapshot,
@@ -60,6 +75,19 @@ export function ArchiveGate({ children, preparedArchiveAtMount }: ArchiveGatePro
     state.status !== "ready" ||
     state.archive.id !== presentedArchive?.archive.id ||
     state.path !== presentedArchive.path;
+  const [initialDestinationShown, setInitialDestinationShown] = useState(!initialFallback);
+  const initialRoute = useSyncExternalStore(
+    initialDestinationShown ? noSubscription : subscribeToInitialRoute,
+    getInitialRoute,
+  );
+  const publishInitialDestination = useCallback(() => setInitialDestinationShown(true), []);
+  const waitingForRoute = !initialDestinationShown && initialRoute === null;
+  const preparingLibrary = !initialDestinationShown && !blocked && initialRoute === "/";
+  const waitingForCatalog =
+    preparingLibrary &&
+    (snapshot.archiveRootPath !== archivePath || (!snapshot.hasData && !snapshotFailed));
+  if (!initialDestinationShown && !waitingForRoute && !preparingLibrary)
+    setInitialDestinationShown(true);
   const storageArchiveRef = useRef(preparedArchiveAtMount ?? null);
   const frameRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLElement>(null);
@@ -205,7 +233,10 @@ export function ArchiveGate({ children, preparedArchiveAtMount }: ArchiveGatePro
     };
   }, [archivePath, liveWatcherEnabled, scanOnStartup, storage]);
 
+  const showStartup = waitingForRoute || preparingLibrary;
+
   if (!presentedArchive) {
+    if (showStartup) return initialFallback;
     return (
       <main
         className="archive-setup grid h-full min-h-0 place-items-center bg-canvas-deep p-archive-setup in-[.window-app__content]:min-h-full"
@@ -223,18 +254,29 @@ export function ArchiveGate({ children, preparedArchiveAtMount }: ArchiveGatePro
     (navigationFailure !== null && navigationFailure === readyArchiveId) ||
     (state.status !== "loading" && state.status !== "ready");
   return (
-    <ArchivePresentationContext value={{ archive: presentedArchive, blocked }}>
+    <ArchivePresentationContext
+      value={{
+        archive: presentedArchive,
+        blocked: blocked || showStartup,
+        publishInitialDestination: preparingLibrary ? publishInitialDestination : undefined,
+      }}
+    >
       <div
         ref={frameRef}
         className="relative h-full min-h-0"
         data-archive-blocked={blocked || undefined}
       >
-        <div className="relative h-full min-h-0" data-archive-workspace inert={blocked}>
+        {showStartup ? initialFallback : null}
+        <div
+          className="relative h-full min-h-0"
+          data-archive-workspace
+          inert={blocked || showStartup}
+        >
           <CoverUrlCacheScopeContext value={presentedArchive.archive.id}>
-            {children}
+            {!waitingForRoute && !waitingForCatalog ? children : null}
           </CoverUrlCacheScopeContext>
         </div>
-        {blocked ? (
+        {blocked && !showStartup ? (
           <section
             ref={statusRef}
             className="absolute inset-0 flex flex-col items-center justify-center gap-dialog-gap-narrow bg-surface-main p-dialog-panel text-muted"

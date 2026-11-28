@@ -262,16 +262,21 @@ for (const utility of windows)
     });
   }
 
-test("Archive Manager centers the archive list spinner while the registry loads", async ({
+test("Archive Manager keeps its loading indicator in place while the registry loads", async ({
   page,
 }) => {
-  await page.clock.install();
-  await page.goto(`${fixture}?window=archive-manager&archiveRegistryDelay=10000`);
+  await page.goto(`${fixture}?window=archive-manager&holdArchiveRegistry`);
   const list = page.getByRole("complementary", { name: "Archives" });
-  const spinner = list.getByRole("status", { name: "Loading archives" });
+  const spinner = page.getByRole("status", { name: "Loading Archive Manager" });
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-fixture-archive-registry-started",
+    "true",
+  );
   await expect(spinner).toBeVisible();
-  await expectCentered(spinner, list);
-  await page.clock.fastForward(10_000);
+  await expectCentered(spinner, page.locator("[data-archive-detail]"));
+  await expect(list).toHaveCount(0);
+  await expect(page.getByText("No saved archives")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-archive-registry")));
   await expect(spinner).toHaveCount(0);
   await expect(list.getByRole("button", { name: /Synthetic a/ }).first()).toBeVisible();
 });

@@ -30,7 +30,7 @@ type LibraryToolbarProps = {
   onToggleSelectionMode: () => void;
   onViewChange: (view: LibraryView) => void;
   query: string;
-  resultCount: number;
+  resultCount: number | undefined;
   searchAriaKeyShortcuts?: string;
   searchInputRef?: Ref<HTMLInputElement>;
   selectionBarProps?: LibrarySelectionBarProps | null;
@@ -174,10 +174,16 @@ export function LibraryToolbar({
             />
             <span
               className={collectionHeader.count}
-              aria-label={`${resultCount} ${resultCount === 1 ? "book" : "books"} shown`}
+              aria-label={
+                resultCount === undefined
+                  ? undefined
+                  : `${resultCount} ${resultCount === 1 ? "book" : "books"} shown`
+              }
               aria-live="polite"
             >
-              {resultCount} {resultCount === 1 ? "book" : "books"}
+              {resultCount === undefined
+                ? null
+                : `${resultCount} ${resultCount === 1 ? "book" : "books"}`}
             </span>
           </div>
           <div className={collectionHeader.display}>

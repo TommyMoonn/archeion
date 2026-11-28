@@ -43,8 +43,9 @@ export function useLibraryWorkspaceData({
   const getSnapshot = useCallback(() => storage.getLibrarySnapshot(), [storage]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const snapshotMatchesArchive = snapshot.archiveRootPath === archiveRootPath;
-  const books = snapshotMatchesArchive ? snapshot.books : undefined;
-  const folders = snapshotMatchesArchive ? snapshot.folders : undefined;
+  const hasData = snapshotMatchesArchive && snapshot.hasData;
+  const books = hasData ? snapshot.books : undefined;
+  const folders = hasData ? snapshot.folders : undefined;
   const booksLoadState = useMemo<ArchiveBooksLoadState>(() => {
     if (!snapshotMatchesArchive) {
       return { status: "loading", archiveId, books: undefined };
@@ -55,8 +56,8 @@ export function useLibraryWorkspaceData({
     if (snapshot.loadState === "loading") {
       return { status: "loading", archiveId, books };
     }
-    return { status: "ready", archiveId, books: books ?? [] };
-  }, [archiveId, books, snapshot.loadState, snapshotMatchesArchive]);
+    return { status: "ready", archiveId, books: snapshot.books };
+  }, [archiveId, books, snapshot.books, snapshot.loadState, snapshotMatchesArchive]);
   useEffect(() => {
     if (
       snapshotMatchesArchive &&
@@ -68,10 +69,10 @@ export function useLibraryWorkspaceData({
   }, [snapshot.loadState, snapshot.scanStatus.status, snapshotMatchesArchive, storage]);
 
   useEffect(() => {
-    if (snapshotMatchesArchive && snapshot.loadState === "error") {
+    if (hasData && snapshot.loadState === "error") {
       onArchiveLoadError();
     }
-  }, [onArchiveLoadError, snapshot.loadState, snapshotMatchesArchive]);
+  }, [hasData, onArchiveLoadError, snapshot.loadState]);
 
   useEffect(() => {
     if (watcherError) {

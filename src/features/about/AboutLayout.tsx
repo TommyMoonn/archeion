@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { APPLICATION_VERSION_FALLBACK, resolveApplicationVersion } from "../../app/appVersion";
 import { BrandLogo } from "../../components/BrandLogo";
-import { Skeleton } from "../../components/ui/skeleton";
 import {
   UtilityWindowLoading,
   UtilityWindowLoadStatus,
@@ -33,9 +32,9 @@ export function AboutLoading({ failed = false }: { failed?: boolean }) {
       )}
       <div aria-hidden="true" className={aboutLinkListClassName}>
         {Array.from({ length: 4 }, (_, index) => (
-          <Skeleton className={aboutLinkRowClassName} key={index}>
+          <div className={`${aboutLinkRowClassName} invisible`} key={index}>
             <AboutLinkCopy label={"\u00a0"} location={"\u00a0"} />
-          </Skeleton>
+          </div>
         ))}
       </div>
     </>

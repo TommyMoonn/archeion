@@ -6,6 +6,7 @@ const EMPTY_SNAPSHOT: LibrarySnapshot = Object.freeze({
   archiveRootPath: null,
   books: Object.freeze([]),
   folders: Object.freeze([]),
+  hasData: true,
   loadState: "ready",
   revision: 0,
   scanStatus: Object.freeze({ status: "idle" }),

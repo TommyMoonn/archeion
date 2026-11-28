@@ -123,7 +123,9 @@ export const storageSettingsItems = [
         <Button
           disabled={context.archiveScanActive || context.integrityNavigationBusy}
           disabledReason={
-            context.archiveScanActive ? archiveScanUnavailableReason : "Opening archive diagnostics"
+            context.archiveScanActive
+              ? archiveScanUnavailableReason
+              : "Archive diagnostics are being prepared."
           }
           onClick={() => void context.openIntegrityResults("duplicates")}
           variant="secondary"
@@ -146,7 +148,9 @@ export const storageSettingsItems = [
         <Button
           disabled={context.archiveScanActive || context.integrityNavigationBusy}
           disabledReason={
-            context.archiveScanActive ? archiveScanUnavailableReason : "Opening archive diagnostics"
+            context.archiveScanActive
+              ? archiveScanUnavailableReason
+              : "Archive diagnostics are being prepared."
           }
           onClick={() => void context.openIntegrityResults("epub-issues")}
           variant="secondary"

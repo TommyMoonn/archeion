@@ -78,6 +78,8 @@ function subscribeToRouteChanges(listener: () => void): () => void {
 }
 
 export function App() {
+  const mode = resolveWindowMode();
+  const needsLaunchRequest = mode === "main" || mode === "standalone-reader";
   const [launch, setLaunch] = useState<
     | { status: "checking" }
     | { status: "ready"; request: ExternalReaderRequest | null }
@@ -85,6 +87,7 @@ export function App() {
   >({ status: "checking" });
 
   useEffect(() => {
+    if (!needsLaunchRequest) return;
     let active = true;
     void loadColdStartEpub().then(
       (request) => {
@@ -98,7 +101,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [needsLaunchRequest]);
 
   useLayoutEffect(() => installBrowserContextMenuPolicy(document), []);
 
@@ -116,9 +119,14 @@ export function App() {
   return (
     <>
       <AppearanceStatus />
-      {ready && launch.status === "checking" && <StartupLoading />}
-      {ready && launch.status === "ready" && <AppWindow externalReaderRequest={launch.request} />}
-      {ready && launch.status === "error" && <StandaloneReaderStartup request={null} />}
+      {ready && !needsLaunchRequest && <AppWindow externalReaderRequest={null} />}
+      {ready && needsLaunchRequest && launch.status === "checking" && <StartupLoading />}
+      {ready && needsLaunchRequest && launch.status === "ready" && (
+        <AppWindow externalReaderRequest={launch.request} />
+      )}
+      {ready && needsLaunchRequest && launch.status === "error" && (
+        <StandaloneReaderStartup request={null} />
+      )}
     </>
   );
 }
@@ -216,15 +224,21 @@ type InitialStartupAttempt = {
 function StartupLoading() {
   return (
     <WindowFrame mode="startup" skipTarget={MAIN_CONTENT_ID}>
-      <main
-        className="archive-setup appearance-startup-shell grid h-full min-h-full place-items-center bg-canvas-deep p-archive-setup"
-        aria-busy="true"
-        id={MAIN_CONTENT_ID}
-        tabIndex={-1}
-      >
-        <LoadingStatus message="Opening Archeion" className="font-startup text-text" />
-      </main>
+      <StartupLoadingContent />
     </WindowFrame>
+  );
+}
+
+function StartupLoadingContent() {
+  return (
+    <main
+      className="archive-setup appearance-startup-shell fixed inset-0 z-30 grid place-items-center bg-canvas-deep"
+      data-startup-loading
+      id={MAIN_CONTENT_ID}
+      tabIndex={-1}
+    >
+      <LoadingStatus message="Opening Archeion" className="font-startup text-text" showMessage />
+    </main>
   );
 }
 
@@ -477,6 +491,7 @@ function MainWindowApp() {
         <AppUpdateRuntime />
         <LibraryStorageProvider storage={startupState.preparedArchive.storage}>
           <ArchiveGate
+            initialFallback={<StartupLoadingContent />}
             preparedArchiveAtMount={{
               id: startupState.preparedArchive.archiveId,
               rootPath: startupState.preparedArchive.rootPath,

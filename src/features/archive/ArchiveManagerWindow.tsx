@@ -1,4 +1,6 @@
-import { Component, useEffect, useState } from "react";
+import { Component } from "react";
+import { useUtilityWindowLoadState } from "../../components/useUtilityWindowLoadState";
+import { ArchiveManagerWindowLoading } from "./ArchiveManagerWindowLoading";
 import type { ErrorInfo, ReactNode } from "react";
 
 import { initializeArchiveManagerStartup } from "../../app/startupController";
@@ -61,27 +63,14 @@ class ArchiveManagerErrorBoundary extends Component<
   }
 }
 
+const initializeWindow = () => initializeArchiveManagerStartup();
+
 export function ArchiveManagerWindow() {
   const archive = useArchive();
-  const [initializationError, setInitializationError] = useState<string | null>(null);
+  const initialization = useUtilityWindowLoadState(initializeWindow);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    void initializeArchiveManagerStartup().catch((error) => {
-      if (!cancelled) {
-        setInitializationError(ARCHIVE_MANAGER_OPEN_ERROR);
-      }
-      console.error("Archive Manager initialization failed", error);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (initializationError) {
-    return <ArchiveManagerFallback message={initializationError} />;
+  if (initialization !== "ready") {
+    return <ArchiveManagerWindowLoading failed={initialization === "error"} />;
   }
 
   return (

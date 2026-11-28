@@ -40,14 +40,12 @@ for (const theme of themes) {
     await expect(region.locator(".empty-state svg")).toHaveCount(0);
     await expect(region.locator(".empty-state")).toHaveCSS("padding", "24px");
     await page.getByRole("button", { name: "Loading", exact: true }).click();
-    await expect(region.getByRole("status")).toHaveText("Opening book");
-    await expect(region.locator(".reader-loading__line").first()).toHaveCSS("height", "8px");
-    await expect(region.locator(".reader-loading__line").first()).toHaveCSS("width", "288px");
+    const loading = region.getByRole("status", { name: "Opening book" });
+    await expect(loading).toBeVisible();
+    await expect(loading).toHaveCSS("width", "24px");
+    await expect(region.getByText("Opening book")).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(region.locator(".reader-loading__line").first()).toHaveCSS(
-      "animation-name",
-      "none",
-    );
+    await expect(loading).toHaveCSS("animation-name", "none");
     await expect
       .poll(() => region.evaluate((node) => node.scrollWidth <= node.clientWidth))
       .toBe(true);
@@ -73,7 +71,7 @@ for (const theme of themes) {
       await expect(item).toHaveAttribute("aria-atomic", "true");
       await expect(item.getByRole("button", { name: "Dismiss feedback" })).toBeVisible();
     }
-    await expect(page.getByRole("status").filter({ hasText: "Loading settings." })).toBeVisible();
+    await expect(page.getByText("Loading settings.")).toHaveCount(0);
     await expect(
       page.getByRole("progressbar", { name: "Known download progress", exact: true }),
     ).toHaveAttribute("aria-valuenow", "42");

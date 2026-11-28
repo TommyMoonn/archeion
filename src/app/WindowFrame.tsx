@@ -21,7 +21,7 @@ export function WindowFrame({
 
   return (
     <div
-      className="window-app flex h-dvh min-h-0 flex-col overflow-hidden bg-surface-app-frame data-[window-frame=main]:main-titlebar-height"
+      className="window-app flex h-dvh min-h-0 flex-col overflow-hidden bg-surface-app-frame data-[window-frame=main]:main-titlebar-height has-[[data-startup-loading]]:[&>.window-titlebar]:invisible"
       data-window-frame={mode}
       style={style}
     >

@@ -10,6 +10,7 @@ type PageShellProps = {
     label: string;
   };
   mainRef?: Ref<HTMLElement>;
+  mainTargetAvailable?: boolean;
   notice?: ReactNode;
   sidebar: ReactNode;
   sidebarCollapsed?: boolean;
@@ -20,6 +21,7 @@ export function PageShell({
   children,
   importDropTarget,
   mainRef,
+  mainTargetAvailable = true,
   notice,
   sidebar,
   sidebarCollapsed = false,
@@ -39,7 +41,7 @@ export function PageShell({
         data-import-drop-id={importDropTarget?.id}
         data-import-drop-label={importDropTarget?.label}
         data-import-drop-target={importDropTarget ? "true" : undefined}
-        id={MAIN_CONTENT_ID}
+        id={mainTargetAvailable ? MAIN_CONTENT_ID : undefined}
         ref={mainRef}
         tabIndex={-1}
       >

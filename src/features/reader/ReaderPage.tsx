@@ -52,7 +52,11 @@ import {
   type ReaderRelocation,
   normalizeReaderLocation,
 } from "./readerLocation";
-import { createReaderSessionController, createReaderSessionKey } from "./readerSession";
+import {
+  createReaderSessionController,
+  createReaderSessionKey,
+  type ReaderSessionIdentity,
+} from "./readerSession";
 import type { EpubSessionError } from "./useEpubSession";
 import type { ReaderSeekMapState } from "./readerSeekMap";
 import { createReaderProgressController } from "./readerProgressController";
@@ -245,9 +249,15 @@ export function ReaderPage({
         })
       : null,
   );
-  const [location, setLocation] = useState<ReaderLocation>(
-    () => progressController?.getLocation() ?? EMPTY_READER_LOCATION,
-  );
+  const [{ location, relocatedIdentity }, setRelocatedLocation] = useState<{
+    location: ReaderLocation;
+    relocatedIdentity: ReaderSessionIdentity | null;
+  }>(() => ({
+    location: progressController?.getLocation() ?? EMPTY_READER_LOCATION,
+    relocatedIdentity: null,
+  }));
+  const positionReady =
+    readerReady && relocatedIdentity !== null && relocatedIdentity === readerSessionIdentity;
 
   useLayoutEffect(() => {
     appearanceController.activate();
@@ -971,7 +981,7 @@ export function ReaderPage({
         : normalizeReaderLocation(relocation);
       if (!nextLocation) return;
 
-      setLocation(nextLocation);
+      setRelocatedLocation({ location: nextLocation, relocatedIdentity: readerSessionIdentity });
       handleAnnotationLocationChange(nextLocation);
     },
     [handleAnnotationLocationChange, progressController, readerSessionIdentity],
@@ -1194,7 +1204,7 @@ export function ReaderPage({
             onSearch={toggleSearch}
             onSettings={toggleSettings}
             onNavigation={toggleNavigation}
-            percentage={location.percentage}
+            percentage={positionReady ? location.percentage : undefined}
             progressSaveFailed={progressSaveFailed}
             nextChapterDisabled={!chapterSequence.nextChapterId}
             previousChapterDisabled={!chapterSequence.previousChapterId}
@@ -1226,13 +1236,15 @@ export function ReaderPage({
           expanded={toolbarVisibility.expanded}
           onToggle={toolbarVisibility.toggle}
         />
-        <ReaderProgressBar
-          onSeek={navigateToProgressPercentage}
-          percentage={location.percentage}
-          placement={settings.progressPlacement}
-          resolveSeekPreview={resolveProgressSeekPreview}
-          seekable={seekMapStatus === "ready"}
-        />
+        {positionReady ? (
+          <ReaderProgressBar
+            onSeek={navigateToProgressPercentage}
+            percentage={location.percentage}
+            placement={settings.progressPlacement}
+            resolveSeekPreview={resolveProgressSeekPreview}
+            seekable={seekMapStatus === "ready"}
+          />
+        ) : null}
 
         <div className="reader-content-stage" aria-busy={opening || undefined}>
           {sourceError ??

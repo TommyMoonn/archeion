@@ -14,7 +14,12 @@ const [{ App }, { archiveStore }, { router }, { getLibraryStorage }, { appPrefer
     import("../../../src/stores/appPreferencesStore"),
   ]);
 // Utility windows keep the fixture URL for recovery and do not render the Library route.
-if (backend.windowMode === "main") await router.navigate("/");
+if (backend.windowMode === "main") {
+  const view = new URLSearchParams(location.search).get("initialLibraryView");
+  await router.navigate(
+    view ? { pathname: "/", search: new URLSearchParams({ view }).toString() } : "/",
+  );
+}
 window.uiStabilityState = () => ({
   ...backend.state(),
   route:

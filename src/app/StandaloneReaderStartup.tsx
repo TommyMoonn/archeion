@@ -85,50 +85,38 @@ export function StandaloneReaderStartup({ request }: { request: ExternalReaderRe
     });
   }, []);
 
-  const router = useMemo(
-    () =>
-      createMemoryRouter([
-        {
-          path: "/",
-          HydrateFallback: () => null,
-          loader: () => null,
-          element:
-            request && resolution.status !== "checking" ? (
-              <Suspense
-                fallback={
-                  <StatusPage
-                    className="reader-status-page h-full min-h-0"
-                    id={MAIN_CONTENT_ID}
-                    aria-busy="true"
-                    tabIndex={-1}
-                  >
-                    <LoadingStatus message="Opening EPUB…" />
-                  </StatusPage>
-                }
-              >
-                {resolution.status === "managed" ? (
-                  <ReaderArchiveSessionContext
-                    value={{
-                      archiveId: resolution.session.archiveId,
-                      rootPath: resolution.session.rootPath,
-                    }}
-                  >
-                    <LibraryStorageContext value={resolution.session.storage}>
-                      <StandaloneReaderPage
-                        externalSession={request}
-                        managedBook={resolution.session.book}
-                      />
-                    </LibraryStorageContext>
-                  </ReaderArchiveSessionContext>
-                ) : (
-                  <StandaloneReaderPage externalSession={request} />
-                )}
-              </Suspense>
-            ) : null,
-        },
-      ]),
-    [request, resolution],
+  const opening = (
+    <StatusPage className="reader-status-page h-full min-h-0" id={MAIN_CONTENT_ID} tabIndex={-1}>
+      <LoadingStatus message="Opening EPUB" className="fixed inset-0 m-auto" />
+    </StatusPage>
   );
+  const router = useMemo(() => {
+    if (!request || resolution.status === "checking") return null;
+
+    return createMemoryRouter([
+      {
+        path: "/",
+        element:
+          resolution.status === "managed" ? (
+            <ReaderArchiveSessionContext
+              value={{
+                archiveId: resolution.session.archiveId,
+                rootPath: resolution.session.rootPath,
+              }}
+            >
+              <LibraryStorageContext value={resolution.session.storage}>
+                <StandaloneReaderPage
+                  externalSession={request}
+                  managedBook={resolution.session.book}
+                />
+              </LibraryStorageContext>
+            </ReaderArchiveSessionContext>
+          ) : (
+            <StandaloneReaderPage externalSession={request} />
+          ),
+      },
+    ]);
+  }, [request, resolution]);
 
   return (
     <TooltipProvider>
@@ -138,19 +126,14 @@ export function StandaloneReaderStartup({ request }: { request: ExternalReaderRe
         titlebar={<WindowTitlebar canMaximize />}
       >
         {request ? (
-          resolution.status === "checking" ? (
-            <StatusPage
-              className="reader-status-page h-full min-h-0"
-              id={MAIN_CONTENT_ID}
-              aria-busy="true"
-              tabIndex={-1}
-            >
-              <LoadingStatus message="Opening EPUB…" />
-            </StatusPage>
+          router ? (
+            <Suspense fallback={opening}>
+              <QuickActionsProvider>
+                <RouterProvider router={router} />
+              </QuickActionsProvider>
+            </Suspense>
           ) : (
-            <QuickActionsProvider>
-              <RouterProvider router={router} />
-            </QuickActionsProvider>
+            opening
           )
         ) : (
           <StatusPage className="reader-status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>

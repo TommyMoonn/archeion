@@ -50,7 +50,7 @@ type ReaderToolbarProps = {
   onSearch: () => void;
   onSettings: () => void;
   onNavigation: () => void;
-  percentage: number;
+  percentage?: number;
   previousChapterDisabled: boolean;
   progressSaveFailed: boolean;
   title: string;
@@ -114,9 +114,11 @@ export function ReaderToolbar({
   annotationButtonRef,
 }: ReaderToolbarProps) {
   const positionLabel =
-    chapterProgress === undefined
-      ? `Book ${percentage.toFixed(1)}%`
-      : `Chapter ${chapterProgress}% · Book ${percentage.toFixed(1)}%`;
+    percentage === undefined
+      ? undefined
+      : chapterProgress === undefined
+        ? `Book ${percentage.toFixed(1)}%`
+        : `Chapter ${chapterProgress}% · Book ${percentage.toFixed(1)}%`;
   const closeFailed = closeStatus === "save-failed" || closeStatus === "close-failed";
   const statusLabel =
     closeStatus === "closing"
@@ -125,11 +127,15 @@ export function ReaderToolbar({
         ? "Could not save changes. Try closing again."
         : closeStatus === "close-failed"
           ? "Could not close Reader. Try again."
-          : temporary
-            ? `Temporary · ${positionLabel}`
-            : progressSaveFailed
-              ? `Not saved · ${positionLabel}`
-              : positionLabel;
+          : positionLabel === undefined
+            ? temporary
+              ? "Temporary"
+              : undefined
+            : temporary
+              ? `Temporary · ${positionLabel}`
+              : progressSaveFailed
+                ? `Not saved · ${positionLabel}`
+                : positionLabel;
 
   return (
     <header className="reader-toolbar" id={READER_TOOLBAR_ID} ref={toolbarRef}>

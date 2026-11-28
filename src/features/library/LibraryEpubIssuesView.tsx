@@ -1,3 +1,4 @@
+import { useArchivePresentation } from "../../app/archivePresentation";
 import { collectionContent } from "../../components/collectionPresentation";
 import { Alert } from "../../components/ui/alert";
 import {
@@ -119,6 +120,7 @@ export function LibraryEpubIssuesView({
   onReveal,
   state,
 }: LibraryEpubIssuesViewProps) {
+  const parentLoading = Boolean(useArchivePresentation()?.publishInitialDestination);
   const snapshot = state.snapshot;
   const affectedBooks = resolveEpubIssueBooks(books, snapshot);
   const initialLoading = (state.status === "idle" || state.status === "loading") && !snapshot;
@@ -134,13 +136,10 @@ export function LibraryEpubIssuesView({
       <LibraryIntegrityHeader
         kind="epub-issues"
         refreshing={refreshing}
+        pending={initialLoading}
         onRefresh={onRefresh}
         resultLabel={
-          initialLoading
-            ? "Checking EPUB files"
-            : failedWithoutSnapshot
-              ? "Analysis unavailable"
-              : resultLabel
+          initialLoading ? undefined : failedWithoutSnapshot ? "Analysis unavailable" : resultLabel
         }
       />
 
@@ -165,7 +164,9 @@ export function LibraryEpubIssuesView({
         ) : null}
 
         {initialLoading ? (
-          <CollectionLoading message={"Checking EPUB files"} />
+          parentLoading ? null : (
+            <CollectionLoading message={"Checking EPUB files"} />
+          )
         ) : failedWithoutSnapshot ? (
           <EmptyState
             role="alert"

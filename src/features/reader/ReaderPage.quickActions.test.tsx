@@ -49,6 +49,8 @@ const viewerMock = vi.hoisted(() => ({
     forwardCount: 0,
   } as ReaderNavigationHistorySnapshot,
   locationPublications: vi.fn(),
+  deferInitialLocation: false,
+  publishInitialLocation: null as (() => void) | null,
   navigateBack: vi.fn().mockResolvedValue(true),
   navigateForward: vi.fn().mockResolvedValue(true),
   navigateToLocation: vi.fn().mockResolvedValue(true),
@@ -207,8 +209,12 @@ vi.mock("./EpubViewer", async () => {
           rawPercentage: 0.2,
           sectionCount: 10,
         };
-        viewerMock.locationPublications(initialLocation);
-        callbacks.onLocationChange(initialLocation);
+        const publish = () => {
+          viewerMock.locationPublications(initialLocation);
+          callbacks.onLocationChange(initialLocation);
+        };
+        if (viewerMock.deferInitialLocation) viewerMock.publishInitialLocation = publish;
+        else publish();
         callbacks.onReady(callbacks.sessionIdentity);
       }, []);
 
@@ -485,6 +491,8 @@ beforeEach(() => {
     forwardCount: 0,
   };
   viewerMock.locationPublications.mockReset();
+  viewerMock.deferInitialLocation = false;
+  viewerMock.publishInitialLocation = null;
   viewerMock.navigateBack.mockReset().mockResolvedValue(true);
   viewerMock.navigateForward.mockReset().mockResolvedValue(true);
   viewerMock.navigateToLocation.mockReset().mockResolvedValue(true);
@@ -700,6 +708,21 @@ describe("ReaderPage Quick Actions", () => {
     expect(rendered.container.querySelector(".reader-status-page")).toBeNull();
     expect(storage.loadBookFile).not.toHaveBeenCalled();
   });
+  it("waits for the first reading position after the book opens before showing progress", async () => {
+    viewerMock.deferInitialLocation = true;
+    const { container } = await renderReader(createStorage());
+    const toolbar = container.querySelector(".reader-toolbar");
+
+    expect(container.querySelector(".reader-loading")).toBeNull();
+    expect(toolbar?.textContent).not.toContain("Book 0.0%");
+    expect(container.querySelector(".reader-progress")).toBeNull();
+
+    await act(async () => viewerMock.publishInitialLocation?.());
+
+    expect(toolbar?.textContent).toContain("Book 20.0%");
+    expect(container.querySelector(".reader-progress")?.getAttribute("aria-valuenow")).toBe("20");
+  });
+
   it("keeps one themed destination and stage through slow source acquisition and retry", async () => {
     let reject!: (error: Error) => void;
     const firstSource = new Promise<Blob>((_accept, fail) => {
@@ -710,7 +733,7 @@ describe("ReaderPage Quick Actions", () => {
     const rendered = await renderReader(storage);
     const shell = rendered.container.querySelector(".reader-page");
     const stage = rendered.container.querySelector(".reader-content-stage");
-    expect(stage?.textContent).toContain("Opening book");
+    expect(stage?.querySelector('[role="status"][aria-label="Opening book"]')).not.toBeNull();
     expect(rendered.container.querySelector(".reader-status-page")).toBeNull();
     expect(rendered.container.querySelector(".reader-toolbar")).not.toBeNull();
     await act(async () => {

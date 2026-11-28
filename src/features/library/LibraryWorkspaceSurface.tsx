@@ -1,3 +1,4 @@
+import { useArchivePresentation } from "../../app/archivePresentation";
 import { CollectionLoading } from "../../components/CollectionLoading";
 import { BookOpenText, FolderOpen, Heart, Plus } from "lucide-react";
 import {
@@ -65,11 +66,9 @@ function getLibrarySurfaceState(
   books: readonly LibrarySnapshotBook[] | undefined,
   debouncedQuery: string,
   hasFilters: boolean,
-  isImporting: boolean,
-  isLoading: boolean,
   visibleBooks: readonly LibrarySnapshotBook[],
 ): LibrarySurfaceState {
-  if (books === undefined || ((isLoading || isImporting) && books.length === 0)) return "loading";
+  if (books === undefined) return "loading";
   if (visibleBooks.length > 0) return "results";
   if (debouncedQuery) return "search-empty";
   return hasFilters ? "filter-empty" : "empty";
@@ -98,8 +97,7 @@ type LibraryWorkspaceSurfaceProps = {
   folderBrowserProps: ComponentProps<typeof FolderBrowser>;
   hasFilters: boolean;
   importDropTarget: NonNullable<ComponentProps<typeof PageShell>["importDropTarget"]>;
-  isImporting: boolean;
-  isLoading: boolean;
+  loadFailed: boolean;
   location: LibraryLocation;
   mainRef: RefObject<HTMLElement | null>;
   focusOwnershipKey: string;
@@ -141,8 +139,7 @@ export function LibraryWorkspaceSurface({
   folderBrowserProps,
   hasFilters,
   importDropTarget,
-  isImporting,
-  isLoading,
+  loadFailed,
   location,
   mainRef,
   focusOwnershipKey,
@@ -159,6 +156,7 @@ export function LibraryWorkspaceSurface({
   view,
   visibleBooks,
 }: LibraryWorkspaceSurfaceProps) {
+  const publishInitialDestination = useArchivePresentation()?.publishInitialDestination;
   const sidebarState = useLibrarySidebarState();
   const expandedSidebarContentRef = useRef<HTMLDivElement>(null);
   const sidebarNavigationRef = useRef<HTMLElement>(null);
@@ -181,14 +179,7 @@ export function LibraryWorkspaceSurface({
     [sidebarCommandScope, sidebarState.collapseAvailable, sidebarState.collapsed],
   );
   useRegisterQuickActions("library-sidebar", [sidebarToggleCommand]);
-  const surfaceState = getLibrarySurfaceState(
-    books,
-    debouncedQuery,
-    hasFilters,
-    isImporting,
-    isLoading,
-    visibleBooks,
-  );
+  const surfaceState = getLibrarySurfaceState(books, debouncedQuery, hasFilters, visibleBooks);
   const surfaceKey = `${focusOwnershipKey}:${view}`;
   const bookCollectionRootRef = useRef<HTMLDivElement>(null);
   const bookSurfaceActive =
@@ -196,6 +187,10 @@ export function LibraryWorkspaceSurface({
     location.type !== "folders" &&
     location.type !== "series" &&
     location.type !== "series-detail";
+  useLayoutEffect(() => {
+    if (loadFailed || bookSurfaceActive || location.type === "folders")
+      publishInitialDestination?.();
+  }, [bookSurfaceActive, loadFailed, location.type, publishInitialDestination]);
   const bookFocusRevision = useMemo(
     () => `${surfaceKey}:${bookCardSize}:${visibleBooks.map((book) => book.id).join("\u001f")}`,
     [bookCardSize, surfaceKey, visibleBooks],
@@ -246,6 +241,7 @@ export function LibraryWorkspaceSurface({
       notice={<UpdateToast />}
       importDropTarget={importDropTarget}
       mainRef={mainRef}
+      mainTargetAvailable={!publishInitialDestination}
       sidebar={
         <>
           <LibraryTitlebarComposition
@@ -273,27 +269,46 @@ export function LibraryWorkspaceSurface({
       }
       sidebarCollapsed={sidebarState.collapsed}
     >
-      {location.type === "folders" ? (
+      {loadFailed ? (
+        <div className="grid min-h-collection-workspace-height place-items-center">
+          <EmptyState
+            role="alert"
+            title="The active archive could not be loaded."
+            description="Scan the archive again to retry."
+            action={
+              <Button onClick={() => void toolbarProps.onRescan()} variant="secondary">
+                Try again
+              </Button>
+            }
+          />
+        </div>
+      ) : location.type === "folders" ? (
         <FolderBrowser {...folderBrowserProps} />
       ) : location.type === "series" ? (
         <Suspense
           fallback={
-            <SeriesOverviewFallback {...seriesOverviewProps} resultLabel="Loading series" />
+            publishInitialDestination ? null : <SeriesOverviewFallback {...seriesOverviewProps} />
           }
         >
           <MountedReaderReturnSurface
             key={libraryLocationKey(location)}
             onReady={onMountedReturnSurfaceReady}
+            onInitialReady={publishInitialDestination}
             surfaceKey={libraryLocationKey(location)}
           >
             <SeriesOverview {...seriesOverviewProps} />
           </MountedReaderReturnSurface>
         </Suspense>
       ) : location.type === "series-detail" ? (
-        <Suspense fallback={<SeriesDetailFallback {...seriesDetailProps} />}>
+        <Suspense
+          fallback={
+            publishInitialDestination ? null : <SeriesDetailFallback {...seriesDetailProps} />
+          }
+        >
           <MountedReaderReturnSurface
             key={libraryLocationKey(location)}
             onReady={onMountedReturnSurfaceReady}
+            onInitialReady={publishInitialDestination}
             surfaceKey={libraryLocationKey(location)}
           >
             <SeriesDetail {...seriesDetailProps} />
@@ -302,17 +317,19 @@ export function LibraryWorkspaceSurface({
       ) : location.type === "duplicates" ? (
         <Suspense
           fallback={
-            <IntegrityViewFallback
-              kind="duplicates"
-              refreshing={false}
-              onRefresh={duplicatesViewProps.onRefresh}
-              resultLabel="Checking for duplicate EPUBs"
-            />
+            publishInitialDestination ? null : (
+              <IntegrityViewFallback
+                kind="duplicates"
+                refreshing={false}
+                onRefresh={duplicatesViewProps.onRefresh}
+              />
+            )
           }
         >
           <MountedReaderReturnSurface
             key={libraryLocationKey(location)}
             onReady={onMountedReturnSurfaceReady}
+            onInitialReady={publishInitialDestination}
             ready={
               duplicatesViewProps.state.snapshot !== null ||
               duplicatesViewProps.state.status === "error"
@@ -325,17 +342,19 @@ export function LibraryWorkspaceSurface({
       ) : location.type === "epub-issues" ? (
         <Suspense
           fallback={
-            <IntegrityViewFallback
-              kind="epub-issues"
-              refreshing={false}
-              onRefresh={epubIssuesViewProps.onRefresh}
-              resultLabel="Checking EPUB files"
-            />
+            publishInitialDestination ? null : (
+              <IntegrityViewFallback
+                kind="epub-issues"
+                refreshing={false}
+                onRefresh={epubIssuesViewProps.onRefresh}
+              />
+            )
           }
         >
           <MountedReaderReturnSurface
             key={libraryLocationKey(location)}
             onReady={onMountedReturnSurfaceReady}
+            onInitialReady={publishInitialDestination}
             ready={
               epubIssuesViewProps.state.snapshot !== null ||
               epubIssuesViewProps.state.status === "error"
@@ -376,9 +395,7 @@ export function LibraryWorkspaceSurface({
             {surfaceState !== "results" ? (
               <div className="collection-content__state grid place-items-center min-h-inherit [&>.empty-state]:m-0 [&>.collection-content\_\_loading]:m-0">
                 {surfaceState === "loading" ? (
-                  <CollectionLoading
-                    message={isImporting ? "Adding EPUB files" : "Loading library"}
-                  />
+                  <CollectionLoading message="Loading library" />
                 ) : surfaceState === "filter-empty" ? (
                   <EmptyState
                     action={
@@ -458,16 +475,21 @@ export function LibraryWorkspaceSurface({
 function MountedReaderReturnSurface({
   children,
   onReady,
+  onInitialReady,
   ready = true,
   surfaceKey,
 }: {
   children: ReactNode;
   onReady: (surfaceKey: string) => void;
+  onInitialReady?: () => void;
   ready?: boolean;
   surfaceKey: string;
 }) {
   useLayoutEffect(() => {
     if (ready) onReady(surfaceKey);
   }, [onReady, ready, surfaceKey]);
+  useLayoutEffect(() => {
+    if (ready) onInitialReady?.();
+  }, [onInitialReady, ready]);
   return children;
 }

@@ -1,8 +1,9 @@
+import { useArchivePresentation } from "../../app/archivePresentation";
 import { collectionContent } from "../../components/collectionPresentation";
 import { CollectionLoading } from "../../components/CollectionLoading";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
-import type { ComponentProps, ReactNode } from "react";
+import { useLayoutEffect, type ComponentProps, type ReactNode } from "react";
 import { SeriesDetailHeader } from "../series/SeriesDetailHeader";
 import type { SeriesEntry } from "../../types/series";
 import type { ReadonlyBook } from "../../types/book";
@@ -18,6 +19,11 @@ export function LibrarySecondaryViewFallback({
   loadingLabel: string;
   onRetry?: () => void;
 }) {
+  const publishInitialDestination = useArchivePresentation()?.publishInitialDestination;
+  useLayoutEffect(() => {
+    if (onRetry) publishInitialDestination?.();
+  }, [onRetry, publishInitialDestination]);
+
   return (
     <>
       {header}
