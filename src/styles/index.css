@@ -23,5 +23,6 @@
 
 @import "./forced-colors.css";
 
+@source "../../index.html";
 @source "../";
 @source "../../tests/browser/fixtures";

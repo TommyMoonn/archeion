@@ -150,7 +150,9 @@ describe("ArchiveManagerWindow", () => {
     });
 
     const main = container.querySelector("main");
-    const skipLink = container.querySelector<HTMLAnchorElement>(".skip-link");
+    const skipLink = container.querySelector<HTMLAnchorElement>(
+      `a[href="#${ARCHIVE_MANAGER_MAIN_CONTENT_ID}"]`,
+    );
 
     expect(container.querySelectorAll("main")).toHaveLength(1);
     expect(main?.id).toBe(ARCHIVE_MANAGER_MAIN_CONTENT_ID);

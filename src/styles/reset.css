@@ -1,3 +1,4 @@
+/* Desktop box model and browser-specific scrollbars, including Reader chrome. */
 * {
   box-sizing: border-box;
 }

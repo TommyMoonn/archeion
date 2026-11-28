@@ -180,6 +180,11 @@
   --spacing-titlebar-main: 38px;
   --spacing-titlebar-content: 4px;
   --spacing-window-control: 42px;
+  --spacing-desktop-host: 320px;
+  --spacing-skip-link-top: 6px;
+  --spacing-skip-link-start: 8px;
+  --spacing-skip-link-block: 7px;
+  --spacing-skip-link-inline: 11px;
   --spacing-library-wordmark: 21px;
   --spacing-library-titlebar-actions: calc(
     (var(--spacing-sidebar-collapsed) - var(--spacing-control-compact) + var(--border-width)) / 2
@@ -1396,6 +1401,50 @@
 @utility border-t-line {
   border-top: var(--border-width) solid var(--line);
 }
+@utility bg-host-glow {
+  background-image: radial-gradient(
+    circle at 78% 4%,
+    color-mix(in srgb, var(--accent) 4%, transparent),
+    transparent 28rem
+  );
+}
+
+@utility skip-link-offscreen {
+  transform: translateY(calc(-100% - 2 * var(--spacing-skip-link-top)));
+}
+
+@utility icon-slot {
+  --icon-slot-size: var(--spacing-icon-slot-standard);
+  --icon-glyph-size: var(--spacing-icon-glyph-standard);
+
+  display: inline-grid;
+  flex: none;
+  width: var(--icon-slot-size);
+  height: var(--icon-slot-size);
+  place-items: center;
+  font-size: var(--icon-glyph-size);
+  line-height: 0;
+
+  & > svg {
+    display: block;
+    flex: none;
+    width: var(--icon-glyph-size);
+    height: var(--icon-glyph-size);
+    max-width: 100%;
+    max-height: 100%;
+  }
+}
+
+@utility icon-slot--compact {
+  --icon-slot-size: var(--spacing-icon-slot-compact);
+  --icon-glyph-size: var(--spacing-icon-glyph-compact);
+}
+
+@utility icon-slot--prominent {
+  --icon-slot-size: var(--spacing-icon-slot-prominent);
+  --icon-glyph-size: var(--spacing-icon-glyph-prominent);
+}
+
 @utility text-body-only {
   font-size: var(--text-body);
 }
@@ -1453,8 +1502,6 @@
   --type-meta: var(--text-meta);
   --type-meta-line-height: var(--text-meta--line-height);
   --type-body: var(--text-body);
-  --type-body-line-height: var(--text-body--line-height);
-  --type-body-weight: var(--text-body--font-weight);
   --type-body-large: var(--text-body-large);
   --type-body-large-line-height: var(--text-body-large--line-height);
   --type-body-large-weight: var(--text-body-large--font-weight);
@@ -1498,12 +1545,7 @@
   --type-display-weight: var(--font-weight-regular);
   --type-display-letter-spacing: var(--tracking-display);
 
-  --icon-glyph-compact: var(--spacing-icon-glyph-compact);
-  --icon-glyph-standard: var(--spacing-icon-glyph-standard);
-  --icon-glyph-prominent: var(--spacing-icon-glyph-prominent);
-  --icon-slot-compact: var(--spacing-icon-slot-compact);
   --icon-slot-standard: var(--spacing-icon-slot-standard);
-  --icon-slot-prominent: var(--spacing-icon-slot-prominent);
   --control-height-compact: var(--spacing-control-compact);
   --control-height-standard: var(--spacing-control-standard);
   --control-height-prominent: var(--spacing-control-prominent);

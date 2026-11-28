@@ -1,11 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { startUIStabilityCapture } from "./ui-stability-capture";
+import { waitForLibraryFixture } from "./ui-stability-readiness";
 
 const fixture = "/tests/browser/fixtures/ui-stability.html";
 test.afterEach(async ({ page }) => {
   await page.evaluate(() => window.uiStabilityProbe?.stop()).catch(() => undefined);
 });
 async function ready(page: Page) {
+  await waitForLibraryFixture(page);
   await expect(page.locator("[data-window-total]")).toBeVisible();
 }
 async function frames(page: Page, count = 15) {
@@ -71,8 +73,10 @@ for (const count of [0, 2, 48, 49, 50, 500, 3000]) {
   test(`catalog baseline ${count} books`, async ({ page }, info) => {
     const finish = await startUIStabilityCapture(page, info);
     await page.goto(`${fixture}?count=${count}`, { waitUntil: "domcontentloaded" });
-    if (count === 0) await expect(page.locator("[data-surface-state=empty]")).toBeVisible();
-    else {
+    if (count === 0) {
+      await waitForLibraryFixture(page);
+      await expect(page.locator("[data-surface-state=empty]")).toBeVisible();
+    } else {
       await ready(page);
       await expect
         .poll(() =>

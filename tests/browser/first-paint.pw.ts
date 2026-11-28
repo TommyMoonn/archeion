@@ -59,6 +59,35 @@ async function ready(page: Page) {
 
 const fixtureScript = /\/ui-stability(?:-main\.tsx(?:\?.*)?|-[\w-]+\.js)$/;
 
+test("forced-colors skip link enters the viewport on Tab and focuses the main landmark", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await canonicalPrepaint(page, "dark");
+  await page.goto(`${fixture}?theme=dark&count=0`);
+  await ready(page);
+
+  const skip = page.getByRole("link", { name: "Skip to content", exact: true });
+  await expect(skip).not.toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  await expect(skip).toHaveCSS("outline-style", "solid");
+  await expect(skip).toHaveCSS("outline-width", "2px");
+  await expect(skip).toHaveCSS("box-shadow", "none");
+  const canvas = await page.locator("body").evaluate((body) => {
+    const styles = getComputedStyle(body);
+    return { background: styles.backgroundColor, text: styles.color };
+  });
+  await expect(skip).toHaveCSS("background-color", canvas.background);
+  await expect(skip).toHaveCSS("border-top-color", canvas.text);
+  await expect(skip).toHaveCSS("color", canvas.text);
+
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+  await expect(skip).not.toBeInViewport();
+});
+
 test("startup spinner and label retain their position through the appearance handoff", async ({
   page,
 }) => {

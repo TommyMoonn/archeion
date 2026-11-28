@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { waitForLibraryFixture } from "./ui-stability-readiness";
 
 const fixture = "/tests/browser/fixtures/ui-stability.html";
 
@@ -12,6 +13,7 @@ for (const view of ["grid", "list"] as const) {
       };
     });
     await page.goto(`${fixture}?count=2`, { waitUntil: "domcontentloaded" });
+    await waitForLibraryFixture(page);
     await expect(page.locator(".book-grid")).toBeVisible();
     await page.evaluate((view) => window.uiStabilityFixture.setView(view), view);
     const card = page.locator("[data-reader-book-id]").first();
@@ -38,6 +40,7 @@ for (const view of ["grid", "list"] as const) {
 test("populated Library grid and list fill the same width as their toolbar", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(`${fixture}?count=50&motion=off`, { waitUntil: "domcontentloaded" });
+  await waitForLibraryFixture(page);
   await expect(page.locator(".book-grid")).toHaveAttribute("data-window-total", "50");
   await expect(page.locator(".library-result-count")).toHaveCSS(
     "font-variant-numeric",
@@ -91,6 +94,7 @@ test("list columns retain their fixed spacing and use all available identity wid
   page,
 }) => {
   await page.goto(`${fixture}?count=50&motion=off&longBookMetadata`);
+  await waitForLibraryFixture(page);
   await expect(page.locator(".book-grid")).toBeVisible();
   await page.evaluate(() => {
     window.uiStabilityFixture.setView("list");
@@ -131,6 +135,7 @@ test("bulk action menu preserves selection and hands focus back from the metadat
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${fixture}?count=2&motion=off`);
+  await waitForLibraryFixture(page);
   await expect(page.locator(".book-grid")).toBeVisible();
   await page.evaluate(() => window.uiStabilityFixture.setView("list"));
   await page.getByRole("button", { name: "Select books", exact: true }).click();
@@ -193,6 +198,7 @@ test("cancelling bulk file dialogs returns focus and preserves the selected book
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${fixture}?count=2&motion=off`, { waitUntil: "domcontentloaded" });
+  await waitForLibraryFixture(page);
   await expect(page.locator(".book-grid")).toBeVisible();
   await page.getByRole("button", { name: "Select books", exact: true }).click();
   const bar = page.getByRole("group", { name: "Book selection actions" });
@@ -226,6 +232,7 @@ for (const width of [1280, 900]) {
   test(`selection header morphs without moving the collection at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(`${fixture}?count=2`, { waitUntil: "domcontentloaded" });
+    await waitForLibraryFixture(page);
 
     const header = page.locator(".library-header");
     const collection = page.locator(".library-content--books");
@@ -337,6 +344,7 @@ test("keeps Library empty states static while preserving result entrance motion"
   });
 
   await page.goto(`${fixture}?count=0`, { waitUntil: "domcontentloaded" });
+  await waitForLibraryFixture(page);
   const root = page.locator(".library-content--books");
   await expect(root).toHaveAttribute("data-surface-state", "empty");
   await expect(root.locator(".empty-state")).toBeVisible();
@@ -373,6 +381,7 @@ test("archive, view and Reader handoffs retire ownership with one entrance", asy
     });
   });
   await page.goto(`${fixture}?count=2`, { waitUntil: "domcontentloaded" });
+  await waitForLibraryFixture(page);
   const root = page.locator(".library-content--books");
   await expect(root).toHaveAttribute("data-surface-state", "results");
   await expect(page.locator("html")).toHaveAttribute("data-collection-entrances", "1");
@@ -403,6 +412,7 @@ for (const view of ["grid", "list"] as const) {
       }, info) => {
         await page.setViewportSize({ width: 1100, height });
         await page.goto(`${fixture}?count=50`, { waitUntil: "domcontentloaded" });
+        await waitForLibraryFixture(page);
         await expect(page.locator(".book-grid")).toBeVisible();
         await page.evaluate((scale) => {
           document.documentElement.style.fontSize = `${16 * scale}px`;
@@ -497,6 +507,7 @@ test("grid card sizes and fixed spacing survive narrow layouts and larger text",
   ] as const) {
     await page.setViewportSize({ width: 1280, height: 850 });
     await page.goto(`${fixture}?count=50&cardSize=${cardSize}&motion=off`);
+    await waitForLibraryFixture(page);
     const grid = page.locator(".book-grid");
     await expect(grid).toHaveAttribute("data-book-card-size", cardSize);
     await expect(grid).toBeVisible();
