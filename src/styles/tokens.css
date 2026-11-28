@@ -107,6 +107,8 @@
   --container-empty-state: 410px;
   --container-empty-copy: 350px;
   --container-status-copy: 460px;
+  --container-readable-copy: 65ch;
+  --spacing-utility-recovery: 12px;
   --spacing-collection-loading: 18px;
   --spacing-page-top: 42px;
   --spacing-page-bottom: 36px;
@@ -487,7 +489,6 @@
   --tracking-cover-editor-label: 0.02em;
   --spacing-skeleton-label-width: min(8rem, 75%);
   --spacing-skeleton-label-height: 0.65em;
-  --container-dialog-description: 65ch;
   --spacing-dialog-inset: 32px;
   --spacing-dialog-inset-narrow: 20px;
   --spacing-menu-min: 168px;

@@ -218,18 +218,26 @@ test("failed settings retain an explicit fallback and accessible diagnostic", as
 test("late preference hydration preserves fallback until explicit refresh recovery", async ({
   page,
 }, info) => {
+  await page.clock.install({ time: new Date("2030-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2030-01-01T00:00:01Z"));
   await canonicalPrepaint(page, "light");
   const finish = await capture(page, info);
   await page.goto(`${fixture}?theme=light&window=about&settingsDelay=6500`, {
     waitUntil: "domcontentloaded",
   });
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("utility-settings-reads")))
+    .toBe("1");
   const notice = page.getByRole("status").filter({ hasText: "Appearance settings" });
-  await expect(notice).toBeVisible({ timeout: 7000 });
+  await page.clock.fastForward(5_000);
+  await expect(notice).toBeVisible();
+  await page.clock.fastForward(1_500);
   await expect
     .poll(() => page.evaluate(() => window.uiStabilityFixture.getStoredAppTheme()))
     .toEqual({ kind: "builtin", id: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
   await expect(notice).toBeVisible();
+  await page.clock.resume();
   await page.evaluate(() => window.uiStabilityFixture.recoverAppearance());
   await expect(page.locator("html")).toHaveAttribute("data-app-theme", "light");
   await expect(notice).toHaveCount(0);

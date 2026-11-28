@@ -21,9 +21,7 @@ export function SettingsSectionHeader({
       <div className="settings-section__header-copy grid min-w-0 gap-control-gap-compact">
         <h2 className="m-0 text-text-strong text-title-small">{title}</h2>
         {description ? (
-          <p className="m-0 max-w-dialog-description text-muted text-body text-pretty">
-            {description}
-          </p>
+          <p className="m-0 max-w-readable-copy text-muted text-body text-pretty">{description}</p>
         ) : null}
       </div>
       {actions}
