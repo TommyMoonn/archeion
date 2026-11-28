@@ -8,7 +8,6 @@
 @import "./reset.css";
 @import "./base.css";
 
-@import "./layout/window-frame.css";
 @import "./layout/app-shell.css";
 @import "./layout/collection-content.css";
 

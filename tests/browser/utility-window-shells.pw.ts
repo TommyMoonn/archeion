@@ -166,6 +166,7 @@ for (const utility of windows)
           `${fixture}?window=${utility.mode}&windowInstance=7&theme=${theme}&settingsDelay=350&themeDelay=100`,
           { waitUntil: "commit" },
         );
+        await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
         await expect
           .poll(() => page.evaluate(() => window.uiStabilityFixture?.utilityEvents.length))
           .toBe(2);
@@ -300,6 +301,7 @@ for (const utility of windows) {
       page.waitForEvent("domcontentloaded"),
       page.getByRole("button", { name: "Reload window", exact: true }).click(),
     ]);
+    await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
     await expect(page.locator("[data-utility-ready=true]")).toHaveCount(1);
     const after = await geometry(page, utility.plane);
     expectStableFrame(after, before);
@@ -332,6 +334,7 @@ for (const utility of windows) {
       await page.goto(`${fixture}?window=${utility.mode}&windowInstance=8&settingsDelay=0`, {
         waitUntil: "commit",
       });
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect
         .poll(() => page.evaluate(() => window.uiStabilityFixture?.utilityEvents.length))
         .toBe(2);
@@ -359,6 +362,7 @@ for (const utility of windows) {
         await page.keyboard.press("Tab");
       await expect(reload).toBeFocused();
       await Promise.all([page.waitForEvent("domcontentloaded"), page.keyboard.press("Enter")]);
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect(page.locator("[data-utility-ready=true]")).toHaveCount(1);
       expect(imports).toBeGreaterThan(1);
       await expect(page.locator(".window-titlebar")).not.toHaveAttribute("data-persistent-test");
@@ -385,6 +389,7 @@ for (const mode of ["settings", "theme-manager"] as const)
         `${fixture}?window=${mode}&windowInstance=9&settingsFailure=${failure}&settingsDelay=0`,
         { waitUntil: "commit" },
       );
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect
         .poll(() => page.evaluate(() => sessionStorage.getItem("utility-settings-reads")))
         .not.toBeNull();
@@ -407,6 +412,7 @@ for (const mode of ["settings", "theme-manager"] as const)
         page.waitForEvent("domcontentloaded"),
         page.getByRole("button", { name: "Reload window", exact: true }).click(),
       ]);
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect(page.locator("[data-utility-ready=true]")).toHaveCount(1);
       await expect(page.locator("html")).not.toHaveAttribute("data-document-test");
       expect(

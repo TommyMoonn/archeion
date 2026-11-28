@@ -5,6 +5,14 @@ test("temporary Reader opens a publication with navigation and appearance but no
 }) => {
   await page.goto("/tests/browser/fixtures/standalone-reader.html");
   await expect(page.locator(".epub-container iframe").first()).toBeAttached({ timeout: 15_000 });
+  const windowControls = page.getByRole("group", { name: "Window controls" });
+  await expect(
+    windowControls.getByRole("button", { name: "Maximize or restore window" }),
+  ).toBeVisible();
+  await expect(windowControls.getByRole("button", { name: "Close window" })).toHaveCSS(
+    "height",
+    "32px",
+  );
   await expect(page.getByRole("button", { name: "Close Reader" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Annotations", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Bookmark", exact: true })).toHaveCount(0);

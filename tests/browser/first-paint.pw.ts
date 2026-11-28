@@ -52,9 +52,12 @@ function rgb(hex: string) {
   return `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 }
 async function ready(page: Page) {
+  await page.waitForFunction(() => Boolean(window.uiStabilityState));
   await expect(page.locator("html")).not.toHaveAttribute("data-appearance-pending");
   await expect.poll(() => page.evaluate(() => window.uiStabilityState?.().ready)).toBe(true);
 }
+
+const fixtureScript = /\/ui-stability(?:-main\.tsx(?:\?.*)?|-[\w-]+\.js)$/;
 
 test("startup spinner and label retain their position through the appearance handoff", async ({
   page,
@@ -63,12 +66,15 @@ test("startup spinner and label retain their position through the appearance han
   await canonicalPrepaint(page, "dark");
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/ui-stability-main.tsx*", async (route) => {
+  await page.route(fixtureScript, async (route) => {
     await held;
     await route.continue();
   });
   try {
-    await page.goto(`${fixture}?count=0&holdColdStart`, { waitUntil: "commit" });
+    await Promise.all([
+      page.waitForRequest(fixtureScript),
+      page.goto(`${fixture}?count=0&holdColdStart`, { waitUntil: "commit" }),
+    ]);
     const prepaint = page.locator("#appearance-startup");
     await expect(prepaint).toBeVisible();
     const before = await prepaint.getByText("Opening Archeion", { exact: true }).boundingBox();
@@ -122,11 +128,11 @@ for (const theme of ["dark", "light", "system-light", "system-dark", "custom"] a
     const finish = await capture(page, info);
     let release!: () => void;
     const held = new Promise<void>((done) => (release = done));
-    await page.route("**/ui-stability-main.tsx*", async (route) => {
+    await page.route(fixtureScript, async (route) => {
       await held;
       await route.continue();
     });
-    await page.reload({ waitUntil: "commit" });
+    await Promise.all([page.waitForRequest(fixtureScript), page.reload({ waitUntil: "commit" })]);
     await expect(page.locator("#appearance-startup")).toBeVisible();
     await expect(page.locator("#root")).toHaveAttribute("inert", "");
     await expect(page.locator("body")).toHaveCSS("background-color", expected.color);

@@ -166,6 +166,15 @@
   --spacing-sidebar-expanded: 248px;
   --spacing-sidebar-narrow: 220px;
   --spacing-sidebar-collapsed: 56px;
+  --spacing-titlebar-main: 38px;
+  --spacing-titlebar-content: 4px;
+  --spacing-window-control: 42px;
+  --spacing-library-wordmark: 21px;
+  --spacing-library-titlebar-actions: calc(
+    (var(--spacing-sidebar-collapsed) - var(--spacing-control-compact) + var(--border-width)) / 2
+  );
+  --color-window-close: #c42b3a;
+  --color-window-close-text: #fff;
   --spacing-collection-header-gap: 24px;
   --spacing-collection-title-top: 2px;
   --spacing-collection-actions: min(680px, 58vw);
@@ -651,6 +660,9 @@
     calc(var(--radius-control) - var(--spacing-segment-inset) - var(--border-width))
   );
   --spacing-sidebar: var(--sidebar-width);
+  --spacing-sidebar-current: var(--library-sidebar-current-width, var(--sidebar-width));
+  --spacing-window-titlebar: var(--window-titlebar-height, var(--spacing-control-compact));
+  --spacing-standard-line: var(--border-width);
   --spacing-collection-content: var(--collection-content-offset);
   --default-transition-duration: var(--motion-duration-standard);
   --default-transition-timing-function: var(--ease-standard);
@@ -882,6 +894,24 @@
 }
 
 /* These utilities have no native Tailwind theme namespace. */
+@utility main-titlebar-height {
+  --window-titlebar-height: var(--spacing-titlebar-main);
+}
+
+@utility grid-cols-app-shell {
+  grid-template-columns:
+    var(--library-sidebar-current-width, var(--sidebar-width)) minmax(0, 1fr)
+    var(--library-details-track,);
+}
+
+@utility grid-cols-app-shell-stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@utility grid-rows-app-shell-stacked {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 @utility border-standard {
   border-width: var(--border-width);
 }

@@ -2,7 +2,6 @@ import { createRoot } from "react-dom/client";
 import { installUIStabilityBackend } from "./ui-stability-backend";
 import "../../../src/styles/index.css";
 
-const fixtureLocation = location.href;
 const backend = await installUIStabilityBackend(new URLSearchParams(location.search));
 window.installCoverReadinessProbe?.();
 // App/router must be imported after mock Windows/IPC installation. Production owners are unchanged.
@@ -14,11 +13,8 @@ const [{ App }, { archiveStore }, { router }, { getLibraryStorage }, { appPrefer
     import("../../../src/storage/defaultLibraryStorage"),
     import("../../../src/stores/appPreferencesStore"),
   ]);
-await router.navigate(
-  backend.windowMode === "main" ? "/" : { pathname: "/", search: location.search },
-);
-// Utility recovery must reload this instrumented entry, not the unmocked production index.
-if (backend.windowMode !== "main") history.replaceState(history.state, "", fixtureLocation);
+// Utility windows keep the fixture URL for recovery and do not render the Library route.
+if (backend.windowMode === "main") await router.navigate("/");
 window.uiStabilityState = () => ({
   ...backend.state(),
   route:

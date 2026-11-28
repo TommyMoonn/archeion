@@ -1,3 +1,11 @@
+.window-app__content .reader-page {
+  height: 100%;
+}
+
+.window-app__content .reader-status-page {
+  min-height: 100%;
+}
+
 .reader-page,
 .reader-status-page {
   --text-caption: var(--text-reader-caption);

@@ -30,16 +30,10 @@ describe("form semantics and control hit-area contract", () => {
   const forms = read("src/styles/components/forms.css");
   const base = read("src/styles/base.css");
   const tokens = read("src/styles/tokens.css");
-  const windowFrame = read("src/styles/layout/window-frame.css");
   const forcedColors = read("src/styles/forced-colors.css");
-  const windowTitlebar = read("src/components/WindowTitlebar.tsx");
 
-  it("retains existing compact and native-window target geometry", () => {
+  it("retains compact control sizing and touch activation", () => {
     expect(tokens).toContain("--spacing-control-compact: 32px");
-    const titlebarControls = cssBlock(windowFrame, ".window-titlebar__controls button");
-    expect(titlebarControls).toContain("width: 42px");
-    expect(titlebarControls).toContain("height: var(--window-titlebar-height)");
-    expect(windowTitlebar).toContain("data-tauri-drag-region");
     expect(cssBlock(base, ":where(button, a, summary)")).toContain("touch-action: manipulation");
   });
 

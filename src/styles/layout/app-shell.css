@@ -1,4 +1,4 @@
-/* The shell width drives both the sidebar edge and the navigation highlight. */
+/* The interpolated track is shared by the sidebar, its highlight, and native titlebar. */
 @property --library-sidebar-current-width {
   syntax: "<length>";
   inherits: true;
@@ -24,23 +24,6 @@
 .window-app:has(.sidebar__resize-handle[data-resizing="true"]) {
   transition: none;
   transition-delay: 0s;
-}
-
-:root {
-  --library-sidebar-inset-start: 12px;
-  --library-sidebar-inset-end: 4px;
-  --library-sidebar-nav-inset-end: 8px;
-}
-
-.app-shell {
-  display: grid;
-  grid-template-columns:
-    var(--library-sidebar-current-width, var(--sidebar-width)) minmax(0, 1fr)
-    var(--library-details-track,);
-  height: 100dvh;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--surface-main);
 }
 
 /* Sidebar container thresholds coordinate with the shared native titlebar track. */
@@ -107,7 +90,6 @@
 @media (max-width: 820px) {
   :root {
     --sidebar-width: var(--spacing-sidebar-narrow);
-    --library-sidebar-inset-end: 12px;
   }
 }
 
@@ -123,10 +105,5 @@
     opacity: 1;
     visibility: visible;
     transition: none;
-  }
-
-  .app-shell {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
   }
 }

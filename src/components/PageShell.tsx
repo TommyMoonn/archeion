@@ -27,7 +27,7 @@ export function PageShell({
 }: PageShellProps) {
   return (
     <div
-      className="app-shell has-[>[data-page-notice]]:relative data-[details-pinned=true]:docked-details-track"
+      className="app-shell grid h-dvh min-h-0 grid-cols-app-shell overflow-hidden bg-surface-main in-[[data-window-frame-content]]:h-full has-[>[data-page-notice]]:relative data-[details-pinned=true]:docked-details-track page-mobile:grid-cols-app-shell-stacked page-mobile:grid-rows-app-shell-stacked"
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-details-pinned={detailsPanel ? true : undefined}
     >

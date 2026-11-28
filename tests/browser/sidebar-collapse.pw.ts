@@ -9,6 +9,16 @@ test.beforeEach(async ({ page }) => {
 
 const fixture = "/tests/browser/fixtures/ui-stability.html?count=3000";
 
+async function openLibrary(page: Page, url = fixture) {
+  await page.goto(url);
+  const main = page.getByRole("main");
+  await main.getByRole("heading", { name: "Library", exact: true }).waitFor();
+  await main
+    .getByRole("status", { name: "Loading library", exact: true })
+    .waitFor({ state: "hidden" });
+  await expect(main.getByRole("region", { name: "Books", exact: true })).toBeVisible();
+}
+
 test.beforeEach(async ({ browser }, info) => {
   await info.attach("environment.json", {
     body: JSON.stringify({
@@ -110,9 +120,11 @@ async function frames(
             animation instanceof CSSTransition &&
             animation.transitionProperty === "--library-sidebar-current-width",
         );
-      const held = controlled && travel;
+      // The first travel must reach the requested reversal width even if
+      // the browser skips a frame. Let the reversed travel run naturally.
+      let heldTravel = controlled || reverse ? travel : undefined;
       const travelRunning = travel?.playState === "running";
-      if (held) travel.pause();
+      heldTravel?.pause();
       const revealStarts = new Map<Animation, number>();
       const checkpoints = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 149, 150, 165, 180, 240];
       const ownedNodes = [
@@ -143,8 +155,8 @@ async function frames(
             `Sidebar motion timed out: ${JSON.stringify(window.animationWaits.describe(ownedNodes))}`,
           );
         const checkpoint = checkpoints[checkpointIndex];
-        if (held) {
-          travel.currentTime = checkpoint;
+        if (heldTravel) {
+          heldTravel.currentTime = checkpoint;
           // Container queries create reveal transitions as travel crosses their
           // fit gates. Advance those clocks with travel, never with runner time.
           for (const node of document.querySelectorAll(
@@ -152,8 +164,8 @@ async function frames(
           ))
             getComputedStyle(node).getPropertyValue("opacity");
         }
-        if (!held) await new Promise(requestAnimationFrame);
-        if (held) {
+        if (!heldTravel) await new Promise(requestAnimationFrame);
+        if (heldTravel) {
           for (const animation of document.getAnimations()) {
             if (animation === travel || !(animation instanceof CSSTransition)) continue;
             if (!revealStarts.has(animation)) {
@@ -182,6 +194,10 @@ async function frames(
             before,
             after: document.querySelector(".sidebar")!.getBoundingClientRect().width,
           };
+          heldTravel = undefined;
+          for (const animation of revealStarts.keys()) {
+            if (animation.playState === "paused") animation.play();
+          }
           reversed = true;
           // Sample all geometry in the next frame, after the reversal commit.
           continue;
@@ -191,7 +207,7 @@ async function frames(
         if (label) wordmarkText.selectNodeContents(label);
         samples.push({
           time: performance.now() - start,
-          checkpoint: held ? checkpoint : null,
+          checkpoint: heldTravel ? checkpoint : null,
           travelCreated: Boolean(travel),
           travelRunning,
           turn,
@@ -276,7 +292,7 @@ async function frames(
         });
         checkpointIndex += 1;
       } while (
-        held
+        heldTravel
           ? checkpointIndex < checkpoints.length
           : performance.now() - start < duration ||
             [
@@ -288,8 +304,8 @@ async function frames(
               .flatMap((node) => node.getAnimations())
               .some((animation) => animation.playState === "running" || animation.pending)
       );
-      if (held) {
-        travel.finish();
+      if (heldTravel) {
+        heldTravel.finish();
         for (const animation of revealStarts.keys()) animation.finish();
       }
       return samples;
@@ -445,8 +461,7 @@ for (const scale of [1, 1.25, 1.5]) {
     });
     await context.addInitScript(installAnimationWaits);
     const page = await context.newPage();
-    await page.goto(fixture);
-    await expect(page.locator(".book-grid")).toBeVisible();
+    await openLibrary(page);
     await expect(page.locator(".book-cover img").first()).toBeVisible();
     await page.locator(".library-content--books").evaluate(async (node) => {
       await window.animationWaits.finish([node]);
@@ -577,8 +592,7 @@ for (const scale of [1, 1.25, 1.5]) {
 }
 
 test("natural sidebar travel runs to both endpoints", async ({ page }) => {
-  await page.goto(fixture);
-  await expect(page.locator(".book-grid")).toBeVisible();
+  await openLibrary(page);
   const collapse = await frames(page, false, "pointer", 240, [90, 200], false);
   const expand = await frames(page, false, "keyboard", 240, [90, 200], false);
   expectMotion(collapse, true, false, false);
@@ -588,8 +602,7 @@ test("natural sidebar travel runs to both endpoints", async ({ page }) => {
 for (const mode of ["off", "reduced"] as const) {
   test(`${mode} motion settles immediately`, async ({ page }) => {
     if (mode === "reduced") await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto(`${fixture}${mode === "off" ? "&motion=off" : ""}`);
-    await expect(page.locator(".book-grid")).toBeVisible();
+    await openLibrary(page, `${fixture}${mode === "off" ? "&motion=off" : ""}`);
     const trace = await frames(page);
     expectMotion(trace, true, true);
   });
@@ -603,8 +616,7 @@ test("touch reversal and responsive crossing preserve the collapse request", asy
     hasTouch: true,
   });
   const page = await context.newPage();
-  await page.goto(fixture);
-  await expect(page.locator(".book-grid")).toBeVisible();
+  await openLibrary(page);
   await page.getByRole("button", { name: "Collapse sidebar", exact: true }).tap();
   await page.getByRole("button", { name: "Expand sidebar", exact: true }).tap();
   await page.getByRole("button", { name: "Collapse sidebar", exact: true }).tap();
@@ -623,8 +635,7 @@ test("touch reversal and responsive crossing preserve the collapse request", asy
 
 for (const variant of ["list", "compact", "list-compact"] as const) {
   test(`${variant} collection retains geometry and identity`, async ({ page }, testInfo) => {
-    await page.goto(fixture);
-    await expect(page.locator(".book-grid")).toBeVisible();
+    await openLibrary(page);
     if (variant.includes("list")) {
       await page.evaluate(() => window.uiStabilityFixture.setView("list"));
       await expect(page.locator(".book-list")).toBeVisible();
@@ -660,8 +671,7 @@ for (const variant of ["list", "compact", "list-compact"] as const) {
 test("rapid pointer and keyboard toggles keep navigation highlights synchronized", async ({
   page,
 }, testInfo) => {
-  await page.goto(fixture);
-  await expect(page.locator(".book-grid")).toBeVisible();
+  await openLibrary(page);
   const traces = [];
   const tracePath = testInfo.outputPath("rapid-first-frames.json");
   for (let index = 0; index < 6; index++) {
@@ -682,8 +692,7 @@ for (const scenario of [
   test(`${scenario.name} reversal has continuous width and no stale reveal`, async ({
     page,
   }, testInfo) => {
-    await page.goto(fixture);
-    await expect(page.locator(".book-grid")).toBeVisible();
+    await openLibrary(page);
     if (scenario.startingCollapsed) expectMotion(await frames(page), true);
     const trace = await frames(page, true, "programmatic", 360, scenario.range);
     await writeFile(testInfo.outputPath("reversal.json"), JSON.stringify(trace, null, 2));
@@ -702,8 +711,7 @@ for (const scenario of [
 test("record actual overlapping reveal as a natural browser filmstrip", async ({
   page,
 }, testInfo) => {
-  await page.goto(fixture);
-  await expect(page.locator(".book-grid")).toBeVisible();
+  await openLibrary(page);
   await page.locator(".library-content--books").evaluate(async (node) => {
     await window.animationWaits.finish([node]);
   });
@@ -778,8 +786,7 @@ test("narrow desktop reveals content during expansion before its 220px endpoint"
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 800, height: 900 });
-  await page.goto(fixture);
-  await expect(page.locator(".book-grid")).toBeVisible();
+  await openLibrary(page);
   await frames(page);
   const trace = await frames(page);
   expectStableNavigation(trace);
@@ -803,8 +810,7 @@ for (const viewportWidth of [1280, 800]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: viewportWidth, height: 900 });
-    await page.goto(fixture);
-    await expect(page.locator(".book-grid")).toBeVisible();
+    await openLibrary(page);
     await frames(page);
     const owner = await page.evaluateHandle(async () => {
       document.querySelector<HTMLButtonElement>(".library-titlebar-composition button")!.click();
@@ -878,8 +884,7 @@ for (const viewportWidth of [1280, 800]) {
 
 test("sidebar width can be resized with pointer and keyboard and persists", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(fixture);
-  await expect(page.locator(".book-grid")).toBeVisible();
+  await openLibrary(page);
 
   const sidebar = page.locator(".sidebar");
   const shell = page.locator(".app-shell");
@@ -932,8 +937,7 @@ test("sidebar width can be resized with pointer and keyboard and persists", asyn
   await expect(handle).toHaveAttribute("aria-valuenow", "352");
   // The app router replaces the fixture entry URL with `/`. Re-enter the
   // instrumented fixture to exercise persistence across a real document reload.
-  await page.goto(fixture);
-  await expect(page.locator(".book-grid")).toBeVisible();
+  await openLibrary(page);
   await expect(page.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute(
     "aria-valuenow",
     "352",

@@ -444,14 +444,6 @@ describe("theme token baseline", () => {
           /className="sidebar [^"]*\bbg-surface-sidebar\b/,
         ],
         [
-          "src/styles/layout/window-frame.css",
-          /\.window-titlebar:has\(\[data-window-titlebar-presentation="split"\]\)\s*{[^}]*background:\s*var\(--surface-main\);/,
-        ],
-        [
-          "src/styles/layout/window-frame.css",
-          /\.window-titlebar__navigation-plane\s*{[^}]*background:\s*var\(--surface-sidebar\);/,
-        ],
-        [
           "src/features/library/LibrarySelectionBar.tsx",
           /className="library-selection-bar [^"]*\bbg-surface\b/,
         ],

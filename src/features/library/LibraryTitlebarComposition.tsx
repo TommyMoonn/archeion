@@ -80,13 +80,16 @@ export const LibraryTitlebarComposition = forwardRef<
   return (
     <WindowTitlebarAppActions presentation={collapseAvailable ? "split" : undefined}>
       <div
-        className="library-titlebar-composition"
+        className={`library-titlebar-composition relative h-full overflow-hidden text-muted ${collapseAvailable ? "@container/library-titlebar w-sidebar-current" : "px-sidebar-inset"}`}
         data-collapse-available={collapseAvailable}
         data-sidebar-collapsed={isCollapsed}
       >
-        <div className="library-titlebar-composition__drag-region" data-tauri-drag-region />
+        <div
+          className="library-titlebar-composition__drag-region absolute inset-0"
+          data-tauri-drag-region
+        />
         <span
-          className="library-titlebar-composition__wordmark"
+          className={`library-titlebar-composition__wordmark flex w-max items-center text-ellipsis whitespace-nowrap font-app-display text-application-title text-text ${collapseAvailable ? "absolute inset-bs-titlebar-content inset-be-0 start-library-wordmark" : "relative h-full"}`}
           data-tauri-drag-region
           aria-hidden={isCollapsed || undefined}
         >
@@ -95,12 +98,12 @@ export const LibraryTitlebarComposition = forwardRef<
         {collapseAvailable ? (
           <div
             aria-label="Library window actions"
-            className="library-titlebar-composition__actions"
+            className="absolute inset-bs-titlebar-content inset-be-0 end-library-titlebar-actions flex items-center justify-end gap-standard-line"
             role="group"
           >
             <IconButton
               aria-keyshortcuts={sidebarToggleAriaKeyShortcuts}
-              className="library-titlebar-composition__button"
+              className="control-hover:bg-surface-shell-hover control-active:bg-surface-shell-active [&_.icon-slot]:collection-utility-icon"
               data-sidebar-direction={isCollapsed ? "expand-right" : "collapse-left"}
               key="sidebar-toggle"
               label={sidebarToggleLabel}
@@ -112,7 +115,7 @@ export const LibraryTitlebarComposition = forwardRef<
             >
               <PanelLeft
                 aria-hidden="true"
-                className="library-titlebar-composition__sidebar-icon"
+                className={`library-titlebar-composition__sidebar-icon translate-y-standard-line ${isCollapsed ? "-scale-x-100" : ""}`}
               />
             </IconButton>
           </div>

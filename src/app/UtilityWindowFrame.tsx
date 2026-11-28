@@ -14,9 +14,9 @@ import {
   ABOUT_MAIN_CONTENT_ID,
   SETTINGS_MAIN_CONTENT_ID,
   THEME_MANAGER_MAIN_CONTENT_ID,
-  SkipLink,
 } from "../components/SkipLink";
 import { WindowTitlebar } from "../components/WindowTitlebar";
+import { WindowFrame } from "./WindowFrame";
 
 const windows = {
   about: { title: "About Archeion", mainId: ABOUT_MAIN_CONTENT_ID, Layout: AboutLayout },
@@ -56,40 +56,40 @@ export function UtilityWindowFrame({
 }) {
   const { title, mainId, Layout } = windows[mode];
   return (
-    <div className={`window-app window-app--${mode}`}>
-      <SkipLink targetId={windows[mode].mainId} />
-      <WindowTitlebar canMaximize={mode !== "about"} utility />
-      <div className="window-app__content">
-        <main
-          className={
-            mode === "about"
-              ? aboutWindowShellClassName
-              : `${mode}-window-shell size-full min-w-0 min-h-0${mode === "theme-manager" ? " flex" : ""}`
-          }
-          id={mainId}
-          tabIndex={-1}
-        >
-          <Layout>
-            <UtilityWindowContentBoundary
+    <WindowFrame
+      mode={mode}
+      skipTarget={mainId}
+      titlebar={<WindowTitlebar canMaximize={mode !== "about"} utility />}
+    >
+      <main
+        className={
+          mode === "about"
+            ? aboutWindowShellClassName
+            : `${mode}-window-shell size-full min-w-0 min-h-0${mode === "theme-manager" ? " flex" : ""}`
+        }
+        id={mainId}
+        tabIndex={-1}
+      >
+        <Layout>
+          <UtilityWindowContentBoundary
+            fallback={
+              mode === "about" ? (
+                <AboutLoading failed />
+              ) : (
+                <UtilityWindowLoadStatus title={title} state="error" />
+              )
+            }
+          >
+            <Suspense
               fallback={
-                mode === "about" ? (
-                  <AboutLoading failed />
-                ) : (
-                  <UtilityWindowLoadStatus title={title} state="error" />
-                )
+                mode === "about" ? <AboutLoading /> : <UtilityWindowLoading title={title} />
               }
             >
-              <Suspense
-                fallback={
-                  mode === "about" ? <AboutLoading /> : <UtilityWindowLoading title={title} />
-                }
-              >
-                {children}
-              </Suspense>
-            </UtilityWindowContentBoundary>
-          </Layout>
-        </main>
-      </div>
-    </div>
+              {children}
+            </Suspense>
+          </UtilityWindowContentBoundary>
+        </Layout>
+      </main>
+    </WindowFrame>
   );
 }

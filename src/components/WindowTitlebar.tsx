@@ -42,8 +42,8 @@ export function WindowTitlebarAppActions({
         <div
           className={
             presentation === "split"
-              ? "window-titlebar__composition window-titlebar__navigation-plane"
-              : "window-titlebar__composition"
+              ? "window-titlebar__navigation-plane relative h-full bg-surface-sidebar after:pointer-events-none after:absolute after:inset-bs-0 after:inset-be-0 after:end-0 after:w-standard-line after:bg-line-subtle"
+              : "h-full"
           }
           data-window-titlebar-presentation={presentation}
         >
@@ -57,7 +57,7 @@ export function WindowTitlebarAppActions({
 export function WindowTitlebarAppActionsHost() {
   return (
     <div
-      className="window-titlebar__app-actions"
+      className="window-titlebar__app-actions flex h-window-titlebar flex-none items-stretch empty:hidden"
       data-window-titlebar-app-actions
       ref={setAppActionsHost}
     />
@@ -96,6 +96,12 @@ function RestoreWindowIcon() {
     </svg>
   );
 }
+
+const windowControlClass =
+  "grid h-window-titlebar w-window-control cursor-pointer place-items-center rounded-none border-0 bg-transparent p-0 text-muted";
+const windowControlHover = "control-hover:bg-surface-shell-hover control-hover:text-text-strong";
+const windowControlIconClass =
+  "grid size-icon-slot-standard place-items-center [&>svg]:block [&>svg]:size-icon-glyph-standard";
 
 function WindowTitlebarControls({
   appWindow,
@@ -156,16 +162,21 @@ function WindowTitlebarControls({
   }, [appWindow, canMaximize]);
 
   return (
-    <div className="window-titlebar__controls" role="group" aria-label="Window controls">
+    <div
+      className="window-titlebar__controls flex h-window-titlebar self-stretch"
+      role="group"
+      aria-label="Window controls"
+    >
       <Tooltip content="Minimize window" placement="bottom">
         <button
           aria-label="Minimize window"
+          className={`${windowControlClass} ${windowControlHover}`}
           onClick={() => void appWindow.minimize()}
           type="button"
         >
           <span
             aria-hidden="true"
-            className="window-titlebar__icon"
+            className={windowControlIconClass}
             data-window-control-icon="minimize"
           >
             <Minus strokeWidth={1.7} />
@@ -176,13 +187,14 @@ function WindowTitlebarControls({
         <Tooltip content={maximized ? "Restore window" : "Maximize window"} placement="bottom">
           <button
             aria-label="Maximize or restore window"
+            className={`${windowControlClass} ${windowControlHover}`}
             data-window-control-state={maximized ? "maximized" : "normal"}
             onClick={() => void appWindow.toggleMaximize()}
             type="button"
           >
             <span
               aria-hidden="true"
-              className="window-titlebar__icon"
+              className={windowControlIconClass}
               data-window-control-icon={maximized ? "restore" : "maximize"}
             >
               {maximized ? <RestoreWindowIcon /> : <MaximizeWindowIcon />}
@@ -193,13 +205,13 @@ function WindowTitlebarControls({
       <Tooltip content="Close window" placement="bottom">
         <button
           aria-label="Close window"
-          className="window-titlebar__close"
+          className={`${windowControlClass} control-hover:bg-window-close control-hover:text-window-close-text`}
           onClick={() => void appWindow.close()}
           type="button"
         >
           <span
             aria-hidden="true"
-            className="window-titlebar__icon"
+            className={windowControlIconClass}
             data-window-control-icon="close"
           >
             <X strokeWidth={1.7} />
@@ -220,10 +232,13 @@ export function WindowTitlebar({ canMaximize, utility = false }: WindowTitlebarP
   return (
     <header
       aria-label="Window titlebar"
-      className={`window-titlebar border-0 border-b border-solid ${utility ? "bg-canvas-deep border-line-subtle" : "bg-surface-app-frame border-line"}`}
+      className={`window-titlebar relative z-20 flex h-window-titlebar flex-none select-none items-center justify-between border-0 border-b border-solid text-muted has-data-[window-titlebar-presentation=split]:border-b-0 has-data-[window-titlebar-presentation=split]:bg-surface-main ${utility ? "bg-canvas-deep border-line-subtle" : "bg-surface-app-frame border-line"}`}
     >
       <WindowTitlebarAppActionsHost />
-      <div className="window-titlebar__drag-region" data-tauri-drag-region />
+      <div
+        className="window-titlebar__drag-region flex min-w-0 flex-1 items-center self-stretch"
+        data-tauri-drag-region
+      />
       <WindowTitlebarControls appWindow={appWindow} canMaximize={canMaximize} />
     </header>
   );

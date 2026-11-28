@@ -3,8 +3,9 @@ import { StatusPage } from "../components/StatusPage";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 
-import { MAIN_CONTENT_ID, SkipLink } from "../components/SkipLink";
+import { MAIN_CONTENT_ID } from "../components/SkipLink";
 import { WindowTitlebar } from "../components/WindowTitlebar";
+import { WindowFrame } from "./WindowFrame";
 import { TooltipProvider } from "../components/Tooltip";
 import { QuickActionsProvider } from "../features/quick-actions/QuickActionsProvider";
 import { ReaderArchiveSessionContext } from "../features/archive/readerArchiveSession";
@@ -131,33 +132,33 @@ export function StandaloneReaderStartup({ request }: { request: ExternalReaderRe
 
   return (
     <TooltipProvider>
-      <div className="window-app">
-        <SkipLink targetId={MAIN_CONTENT_ID} />
-        <WindowTitlebar canMaximize />
-        <div className="window-app__content">
-          {request ? (
-            resolution.status === "checking" ? (
-              <StatusPage
-                className="reader-status-page h-full min-h-0"
-                id={MAIN_CONTENT_ID}
-                aria-busy="true"
-                tabIndex={-1}
-              >
-                <LoadingStatus message="Opening EPUB…" />
-              </StatusPage>
-            ) : (
-              <QuickActionsProvider>
-                <RouterProvider router={router} />
-              </QuickActionsProvider>
-            )
-          ) : (
-            <StatusPage className="reader-status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>
-              <h1>Unable to read the launch request</h1>
-              <p role="alert">Close Archeion and try opening the EPUB again.</p>
+      <WindowFrame
+        mode="standalone-reader"
+        skipTarget={MAIN_CONTENT_ID}
+        titlebar={<WindowTitlebar canMaximize />}
+      >
+        {request ? (
+          resolution.status === "checking" ? (
+            <StatusPage
+              className="reader-status-page h-full min-h-0"
+              id={MAIN_CONTENT_ID}
+              aria-busy="true"
+              tabIndex={-1}
+            >
+              <LoadingStatus message="Opening EPUB…" />
             </StatusPage>
-          )}
-        </div>
-      </div>
+          ) : (
+            <QuickActionsProvider>
+              <RouterProvider router={router} />
+            </QuickActionsProvider>
+          )
+        ) : (
+          <StatusPage className="reader-status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>
+            <h1>Unable to read the launch request</h1>
+            <p role="alert">Close Archeion and try opening the EPUB again.</p>
+          </StatusPage>
+        )}
+      </WindowFrame>
     </TooltipProvider>
   );
 }

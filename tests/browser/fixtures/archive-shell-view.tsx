@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 
-import { SkipLink, ARCHIVE_MANAGER_MAIN_CONTENT_ID } from "../../../src/components/SkipLink";
+import { ARCHIVE_MANAGER_MAIN_CONTENT_ID } from "../../../src/components/SkipLink";
 import { TooltipProvider } from "../../../src/components/Tooltip";
+import { WindowFrame } from "../../../src/app/WindowFrame";
 import { WindowTitlebar } from "../../../src/components/WindowTitlebar";
 import { ArchiveManagerFallback } from "../../../src/features/archive/ArchiveManagerWindow";
 import { ArchiveManagerWindowContent } from "../../../src/features/archive/ArchiveManagerWindowContent";
@@ -69,19 +70,20 @@ export function ArchiveShellFixture() {
 
   return (
     <TooltipProvider>
-      <div className="window-app window-app--archive-manager" style={style}>
-        <SkipLink targetId={ARCHIVE_MANAGER_MAIN_CONTENT_ID} />
-        <WindowTitlebar canMaximize={false} utility />
-        <div className="window-app__content">
-          {view === "fallback" ? (
-            <ArchiveManagerFallback message="Fixture initialization failure." />
-          ) : view === "loading" || view === "load-error" ? (
-            <ArchiveManagerWindowLoading failed={view === "load-error"} />
-          ) : (
-            <ArchiveManagerWindowContent state={archiveState} />
-          )}
-        </div>
-      </div>
+      <WindowFrame
+        mode="archive-manager"
+        skipTarget={ARCHIVE_MANAGER_MAIN_CONTENT_ID}
+        style={style}
+        titlebar={<WindowTitlebar canMaximize={false} utility />}
+      >
+        {view === "fallback" ? (
+          <ArchiveManagerFallback message="Fixture initialization failure." />
+        ) : view === "loading" || view === "load-error" ? (
+          <ArchiveManagerWindowLoading failed={view === "load-error"} />
+        ) : (
+          <ArchiveManagerWindowContent state={archiveState} />
+        )}
+      </WindowFrame>
     </TooltipProvider>
   );
 }

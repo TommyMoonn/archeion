@@ -117,7 +117,9 @@ function renderResponsiveComposition() {
 
 function actionLabels(container: HTMLElement): Array<string | null> {
   return Array.from(
-    container.querySelectorAll<HTMLButtonElement>(".library-titlebar-composition__actions button"),
+    container.querySelectorAll<HTMLButtonElement>(
+      '[role="group"][aria-label="Library window actions"] button',
+    ),
   ).map((button) => button.getAttribute("aria-label"));
 }
 
@@ -139,7 +141,9 @@ describe("LibraryTitlebarComposition", () => {
   it("renders the expanded wordmark and actions with draggable space outside the controls", () => {
     const { container } = renderComposition();
     const composition = container.querySelector(".library-titlebar-composition");
-    const actionGroup = container.querySelector(".library-titlebar-composition__actions");
+    const actionGroup = container.querySelector(
+      '[role="group"][aria-label="Library window actions"]',
+    );
 
     expect(composition?.getAttribute("data-sidebar-collapsed")).toBe("false");
     expect(composition?.getAttribute("data-collapse-available")).toBe("true");
@@ -163,11 +167,6 @@ describe("LibraryTitlebarComposition", () => {
         .querySelector('button[aria-label="Collapse sidebar"]')
         ?.getAttribute("aria-keyshortcuts"),
     ).toBe("Control+B");
-    expect(
-      Array.from(actionGroup?.querySelectorAll("button") ?? []).every((button) =>
-        button.classList.contains("icon-button--compact"),
-      ),
-    ).toBe(true);
     expect(actionGroup?.closest(".window-titlebar__app-actions")).not.toBeNull();
     expect(actionGroup?.closest("[data-tauri-drag-region]")).toBeNull();
     for (const action of actionGroup?.querySelectorAll("button") ?? []) {

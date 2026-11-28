@@ -218,7 +218,7 @@ for (const windowMode of ["about", "settings", "archive-manager", "theme-manager
     await page.goto(`${fixture}?window=${windowMode}&theme=light`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(page.locator(`.window-app--${windowMode}`)).toBeVisible();
+    await expect(page.locator(`[data-window-frame="${windowMode}"]`)).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await frames(page);
     await finish({

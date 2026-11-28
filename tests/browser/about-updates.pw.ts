@@ -41,7 +41,7 @@ for (const appearance of ["dark", "light"] as const) {
     await page.setViewportSize({ width: 520, height: 620 });
     await page.goto(`${fixture}${appearance === "light" ? "&light" : ""}`);
     const status = page.getByRole("region", { name: "Application updates", exact: true });
-    const previewWindow = page.locator(".window-app--about");
+    const previewWindow = page.locator('[data-window-frame="about"]');
     const heading = page.getByRole("heading", { name: "Archeion", exact: true });
     await expect(heading).toBeVisible();
     expect(await heading.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(

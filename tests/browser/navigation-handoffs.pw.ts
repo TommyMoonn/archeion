@@ -14,7 +14,12 @@ test.beforeEach(({ page }) => {
 test.afterEach(({ page }) => expect(pageErrors.get(page)).toEqual([]));
 
 async function library(page: Page) {
-  await expect(page.locator("[data-window-total]")).toBeVisible();
+  const main = page.getByRole("main");
+  await main.getByRole("heading", { name: "Library", exact: true }).waitFor();
+  await main
+    .getByRole("status", { name: "Loading library", exact: true })
+    .waitFor({ state: "hidden" });
+  await expect(main.locator("[data-window-total]")).toBeVisible();
 }
 
 async function openBook(page: Page) {
