@@ -42,6 +42,8 @@ Archeion's desktop UI uses React, Tailwind CSS v4, existing shared tokens, and `
 
 `components.json` configures the shadcn Base UI registry. Generated primitives belong in `src/components/ui/` and use the desktop `@/` alias. Use an explicitly versioned shadcn CLI when generating primitives. Adopt components through existing shared APIs as their consumers migrate; add registry dependencies and the class merge helper only when needed. Preserve Archeion's theme runtime and visual roles rather than adopting registry defaults.
 
+Quick Actions uses the native modal lifecycle, shared Input and Kbd, and Tailwind presentation. Its input owns the active row so keyboard users can reach unavailable commands and hear their reasons. The shadcn Command registry uses cmdk, which skips disabled items during arrow navigation and manages the input's active descendant and scrolling even with automatic filtering disabled. Quick Actions keeps its existing combobox and listbox for those contracts.
+
 ## Desktop styling and token ownership
 
 `tokens.css` defines the canonical Tailwind theme. `@theme static` emits shared static values even when only legacy CSS or JavaScript reads them. `@theme inline` exposes live application and Reader properties without resolving them at the document root. The default Tailwind palette and design scales are reset; shadcn components use Archeion roles instead of a second palette or theme provider.

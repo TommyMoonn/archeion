@@ -94,32 +94,19 @@ describe("QuickActionsPalette", () => {
     const second = createCommand("second", "Second action", { order: 2 });
     const rendered = await renderPalette([first, second]);
     const input = rendered.container.querySelector<HTMLInputElement>('input[type="search"]')!;
-    const panel = rendered.container.querySelector<HTMLElement>(".quick-actions__panel")!;
     const listbox = rendered.container.querySelector<HTMLElement>('[role="listbox"]')!;
     const options = [...rendered.container.querySelectorAll<HTMLElement>('[role="option"]')];
 
     expect(document.activeElement).toBe(input);
-    expect(rendered.container.querySelector('input[type="search"]')).toBe(input);
     expect(input.getAttribute("role")).toBe("combobox");
     expect(input.getAttribute("aria-autocomplete")).toBe("list");
     expect(input.getAttribute("aria-expanded")).toBe("true");
     expect(input.getAttribute("aria-controls")).toBe(listbox.id);
     expect(input.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
     expect(options).toHaveLength(2);
-    expect(options.every((option) => option.tagName === "DIV" && option.tabIndex === -1)).toBe(
-      true,
-    );
+    expect(options.every((option) => option.tabIndex === -1)).toBe(true);
     expect(options[0]?.getAttribute("aria-selected")).toBe("true");
-    expect([...panel.children].map((child) => child.className)).toEqual([
-      "quick-actions__search",
-      "quick-actions__results",
-      "quick-actions__footer",
-    ]);
-    expect(rendered.container.querySelector(".quick-actions__search > kbd")).toBeNull();
-    expect(rendered.container.querySelector(".quick-actions__command strong")?.textContent).toBe(
-      "Library: First action",
-    );
-    expect(rendered.container.querySelector(".quick-actions__command-group")).toBeNull();
+    expect(options[0]?.textContent).toBe("Library: First action");
   });
 
   it("executes the active available command once through Enter", async () => {
@@ -165,7 +152,7 @@ describe("QuickActionsPalette", () => {
     );
     const rendered = await renderPalette(commands);
     const input = rendered.container.querySelector<HTMLInputElement>('input[type="search"]')!;
-    const results = rendered.container.querySelector<HTMLElement>(".quick-actions__results")!;
+    const results = rendered.container.querySelector<HTMLElement>("[data-quick-actions-results]")!;
     const options = [...rendered.container.querySelectorAll<HTMLElement>('[role="option"]')];
     Object.defineProperty(results, "clientHeight", { configurable: true, value: 100 });
     for (const option of options) {
@@ -191,10 +178,10 @@ describe("QuickActionsPalette", () => {
       createCommand("second", "Second action", { order: 2 }),
     ]);
     const input = rendered.container.querySelector<HTMLInputElement>('input[type="search"]')!;
-    const results = rendered.container.querySelector<HTMLElement>(".quick-actions__results")!;
+    const results = rendered.container.querySelector<HTMLElement>("[data-quick-actions-results]")!;
     const options = [...rendered.container.querySelectorAll<HTMLElement>('[role="option"]')];
     const scrollIntoView = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    Object.defineProperty(options[1], "scrollIntoView", {
       configurable: true,
       value: scrollIntoView,
     });
@@ -241,10 +228,17 @@ describe("QuickActionsPalette", () => {
   it("keeps disabled commands visible with a reason and does not execute them", async () => {
     const disabled = createCommand("disabled", "Open reader TOC", {
       availability: { available: false, reason: "Select a book first." },
+      order: 2,
     });
-    const rendered = await renderPalette([disabled]);
+    const rendered = await renderPalette([
+      createCommand("first", "First action", { order: 1 }),
+      disabled,
+      createCommand("third", "Third action", { order: 3 }),
+    ]);
     const input = rendered.container.querySelector<HTMLInputElement>('input[type="search"]')!;
-    const option = rendered.container.querySelector<HTMLElement>('[role="option"]')!;
+    const option = rendered.container.querySelector<HTMLElement>(
+      '[role="option"][aria-disabled="true"]',
+    )!;
     const reasonId = option.getAttribute("aria-describedby")!;
 
     expect(rendered.container.textContent).toContain("Select a book first.");
@@ -252,10 +246,11 @@ describe("QuickActionsPalette", () => {
     expect(option.getAttribute("aria-label")).toContain("Library: Open reader TOC");
     expect(document.getElementById(reasonId)?.textContent).toBe("Select a book first.");
 
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
-    });
+    await act(async () => pressKey(input, "ArrowDown"));
+    expect(input.getAttribute("aria-activedescendant")).toBe(option.id);
+    expect(option.getAttribute("aria-selected")).toBe("true");
 
+    await act(async () => pressKey(input, "Enter"));
     expect(rendered.onExecute).not.toHaveBeenCalled();
 
     await act(async () => option.click());
@@ -368,7 +363,6 @@ describe("QuickActionsPalette", () => {
     expect(document.activeElement).toBe(input);
     expect(rendered.container.querySelector('input[type="search"]')).toBe(input);
     expect(input.placeholder).toBe("Search archives…");
-    expect(rendered.container.querySelector(".quick-actions__mode-heading")).toBeNull();
     expect(rendered.container.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe(
       "Switch archive",
     );

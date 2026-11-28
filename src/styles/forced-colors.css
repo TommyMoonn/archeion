@@ -144,7 +144,7 @@
     background: Highlight;
   }
 
-  .quick-actions__command[data-active="true"] {
+  .quick-actions [role="option"][aria-selected="true"] {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
@@ -204,8 +204,7 @@
     .app-select__option[data-highlighted],
     .menu-item[aria-selected="true"],
     .segmented-control__option[aria-checked="true"],
-    .toggle-control[aria-checked="true"],
-    .quick-actions__command[data-active="true"]
+    .toggle-control[aria-checked="true"]
   ) {
     border-color: Highlight;
     color: HighlightText;

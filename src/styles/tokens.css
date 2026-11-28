@@ -109,6 +109,15 @@
   --container-status-copy: 460px;
   --container-readable-copy: 65ch;
   --spacing-utility-recovery: 12px;
+  --spacing-quick-actions-width: min(640px, calc(100% - 24px));
+  --spacing-quick-actions-top: clamp(20px, 10dvh, 96px);
+  --spacing-quick-actions-panel: 520px;
+  --spacing-quick-actions-panel-max: 70dvh;
+  --spacing-quick-actions-panel-short: calc(100dvh - 2 * var(--spacing-overlay-viewport-inset));
+  --spacing-quick-actions-results-min: 96px;
+  --spacing-quick-actions-feedback-top: 3px;
+  --spacing-quick-actions-option: 46px;
+  --spacing-quick-actions-motion: 4px;
   --spacing-collection-loading: 18px;
   --spacing-page-top: 42px;
   --spacing-page-bottom: 36px;
@@ -847,6 +856,35 @@
   --animate-dialog-enter: dialog-presence-enter var(--surface-duration) var(--motion-ease-standard);
   --animate-dialog-exit: dialog-exit var(--surface-exit-duration) var(--motion-ease-standard)
     forwards;
+  --animate-quick-actions-enter: quick-actions-enter var(--surface-duration)
+    var(--motion-ease-standard);
+  --animate-quick-actions-exit: quick-actions-exit var(--surface-duration)
+    var(--motion-ease-standard) forwards;
+
+  @keyframes quick-actions-enter {
+    from {
+      opacity: var(--surface-from-opacity, 0);
+      transform: var(
+        --surface-from-transform,
+        translateY(calc(-1 * var(--spacing-quick-actions-motion)))
+      );
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes quick-actions-exit {
+    from {
+      opacity: var(--surface-from-opacity, 1);
+      transform: var(--surface-from-transform, translateY(0));
+    }
+    to {
+      opacity: 0;
+      transform: translateY(calc(-1 * var(--spacing-quick-actions-motion)));
+    }
+  }
   @keyframes dialog-exit {
     from {
       opacity: var(--surface-from-opacity, 1);
@@ -1228,6 +1266,26 @@
 @custom-variant details-focus-visible (&:focus:focus-visible:not(:disabled):not([aria-disabled="true"]));
 
 @custom-variant app-motion (&:where(html[data-motion="on"] *));
+
+@custom-variant quick-actions-short {
+  @media (max-height: 560px) {
+    @slot;
+  }
+}
+
+@custom-variant quick-actions-narrow {
+  @media (max-width: 520px) {
+    @slot;
+  }
+}
+
+@utility quick-actions-rows {
+  grid-template-rows: auto minmax(var(--spacing-quick-actions-results-min), 1fr) auto;
+}
+
+@utility quick-actions-surface-duration {
+  --surface-duration: var(--motion-duration-fast);
+}
 @custom-variant update-notice-narrow {
   @media (max-width: 560px) {
     @slot;

@@ -39,3 +39,22 @@ test("malformed external publication stays in the Reader and can be closed", asy
   await page.getByRole("button", { name: "Close Reader" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-closed-reader", "true");
 });
+
+test("temporary Reader opens Quick Actions from the keyboard and restores toolbar focus", async ({
+  page,
+}) => {
+  await page.goto("/tests/browser/fixtures/standalone-reader.html");
+  const opener = page.getByRole("button", { name: "Book navigation", exact: true });
+  await expect(opener).toBeVisible({ timeout: 15_000 });
+  await opener.focus();
+  await page.keyboard.press("Control+Shift+P");
+
+  const dialog = page.getByRole("dialog", { name: "Quick Actions" });
+  const search = dialog.getByRole("combobox", { name: "Search Quick Actions" });
+  await expect(search).toBeFocused();
+  await search.fill("book navigation");
+  await expect(dialog.getByRole("option", { name: /Reader:.*navigation/i })).toBeVisible();
+  await search.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await expect(opener).toBeFocused();
+});

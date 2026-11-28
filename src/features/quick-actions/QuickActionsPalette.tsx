@@ -14,6 +14,7 @@ import {
 
 import { focusPresentationRuntime } from "../../app/inputModality";
 import { Input } from "../../components/Input";
+import { Kbd } from "../../components/ui/kbd";
 import { useModalDialogLifecycle } from "../../components/useModalDialogLifecycle";
 import type { FocusReturnRecord } from "../../utils/focusRestoration";
 import {
@@ -49,6 +50,13 @@ type QuickActionsPaletteProps = {
 const EMPTY_MODE_SNAPSHOT: QuickActionModeSnapshot = { options: [] };
 const subscribeToNothing = () => () => undefined;
 const getEmptyModeSnapshot = () => EMPTY_MODE_SNAPSHOT;
+const feedbackClassName =
+  "mx-menu-padding mt-quick-actions-feedback-top mb-menu-padding rounded-small border-0 bg-surface px-field-compact-inline py-menu-item-block text-caption text-muted [&[role=alert]]:text-danger data-warning:border-s-3 data-warning:border-solid data-warning:border-warning";
+const optionClassName =
+  "flex min-h-quick-actions-option w-full cursor-pointer items-center justify-between gap-icon-slot-compact rounded-small bg-transparent px-field-standard-inline py-menu-item-block text-start text-text aria-selected:bg-surface-hover aria-disabled:cursor-default quick-actions-narrow:items-start quick-actions-narrow:gap-field-standard-inline";
+const optionCopyClassName = "grid min-w-0 gap-standard-line wrap-anywhere";
+const keycapClassName =
+  "whitespace-nowrap rounded-small border-standard border-solid border-line bg-surface text-caption font-regular text-muted";
 
 export function QuickActionsPalette({
   focusReturn,
@@ -406,15 +414,15 @@ export function QuickActionsPalette({
   return (
     <dialog
       aria-label="Quick Actions"
-      className="quick-actions"
+      className="quick-actions quick-actions-surface-duration mx-auto mt-quick-actions-top mb-auto w-quick-actions-width max-w-none overflow-hidden rounded-menu border-standard border-solid border-line bg-surface-main p-0 text-text shadow-app-popover quick-actions-short:mt-overlay-viewport-inset motion-safe:app-motion:open:animate-quick-actions-enter app-motion:open:data-[surface-state=closing]:animate-quick-actions-exit"
       data-reader-ignore-shortcuts
       onCancel={modal.onCancel}
       onClick={handleClick}
       onPointerDown={handlePointerDown}
       ref={dialogRef}
     >
-      <div className="quick-actions__panel">
-        <div className="quick-actions__search">
+      <div className="grid h-quick-actions-panel max-h-quick-actions-panel-max quick-actions-rows quick-actions-short:h-quick-actions-panel-short quick-actions-short:max-h-none">
+        <div className="border-x-0 border-t-0 border-b border-solid border-line px-dialog-gap-narrow py-field-standard-block">
           <Input
             aria-activedescendant={activeResultId}
             aria-autocomplete="list"
@@ -424,6 +432,7 @@ export function QuickActionsPalette({
             autoCapitalize="none"
             autoComplete="off"
             autoCorrect="off"
+            className="w-full min-w-0 min-h-control-standard! rounded-none border-0 bg-transparent px-field-required py-0 shadow-none focus-within:bg-transparent focus-within:shadow-none [&_input]:h-control-standard [&_input]:p-0 [&_input]:text-title-small [&_input]:font-regular [&_input]:text-text-strong"
             label={activeMode ? `Search ${activeMode.title}` : "Search Quick Actions"}
             onChange={(event) => {
               if (activeModeRef.current) {
@@ -491,21 +500,25 @@ export function QuickActionsPalette({
           />
         </div>
 
-        <div className="quick-actions__results" ref={resultsRef}>
+        <div
+          className="scrollbar-gutter-stable min-h-0 overflow-y-auto overscroll-contain p-menu-padding"
+          data-quick-actions-results
+          ref={resultsRef}
+        >
           {modeError ? (
-            <p className="quick-actions__mode-feedback" role="alert">
+            <p className={feedbackClassName} role="alert">
               {modeError}
             </p>
           ) : activeMode && modeSnapshot.feedback ? (
             <p
-              className="quick-actions__mode-feedback"
-              data-tone={modeSnapshot.feedback.tone}
+              className={feedbackClassName}
+              data-warning={modeSnapshot.feedback.tone === "warning" || undefined}
               role={modeSnapshot.feedback.tone === "error" ? "alert" : "status"}
             >
               {modeSnapshot.feedback.message}
             </p>
           ) : activeMode && modeSnapshot.unavailableReason ? (
-            <p className="quick-actions__mode-feedback" role="status">
+            <p className={feedbackClassName} role="status">
               {modeSnapshot.unavailableReason}
             </p>
           ) : null}
@@ -537,13 +550,19 @@ export function QuickActionsPalette({
           <div
             aria-atomic="true"
             aria-live="polite"
-            className={resultCount === 0 ? "quick-actions__empty" : "sr-only"}
+            className={
+              resultCount === 0
+                ? "grid min-h-full place-content-center gap-menu-padding p-dialog-panel text-center text-muted"
+                : "sr-only"
+            }
             role="status"
           >
             {resultCount === 0 ? (
               <>
-                <p>{activeMode ? "No matching options" : "No matching commands"}</p>
-                <span>
+                <p className="m-0 text-body text-text-strong">
+                  {activeMode ? "No matching options" : "No matching commands"}
+                </p>
+                <span className="text-caption">
                   {activeMode ? "Try a shorter search." : "Try a shorter action or destination."}
                 </span>
               </>
@@ -553,16 +572,16 @@ export function QuickActionsPalette({
           </div>
         </div>
 
-        <footer className="quick-actions__footer">
-          <span>
-            <kbd>↑</kbd>
-            <kbd>↓</kbd> Navigate
+        <footer className="flex min-h-field-standard items-center justify-end gap-button-standard border-x-0 border-t border-b-0 border-solid border-line px-field-standard-inline py-menu-padding text-caption text-muted quick-actions-narrow:justify-start quick-actions-narrow:gap-field-standard-inline quick-actions-narrow:overflow-x-auto">
+          <span className="inline-flex items-center gap-field-required">
+            <PaletteKeycap>↑</PaletteKeycap>
+            <PaletteKeycap>↓</PaletteKeycap> Navigate
           </span>
-          <span>
-            <kbd>Enter</kbd> {activeMode ? "Select" : "Run"}
+          <span className="inline-flex items-center gap-field-required">
+            <PaletteKeycap>Enter</PaletteKeycap> {activeMode ? "Select" : "Run"}
           </span>
-          <span>
-            <kbd>Esc</kbd> {activeMode ? "Back" : "Close"}
+          <span className="inline-flex items-center gap-field-required">
+            <PaletteKeycap>Esc</PaletteKeycap> {activeMode ? "Back" : "Close"}
           </span>
         </footer>
       </div>
@@ -597,25 +616,33 @@ function CommandOption({
       aria-describedby={reasonId}
       aria-disabled={!availability.available ? "true" : undefined}
       aria-selected={active}
-      className="quick-actions__command"
-      data-active={active || undefined}
+      className={optionClassName}
       id={optionDomId(listId, command.id)}
       onClick={onExecute}
       onMouseEnter={onActivate}
       onPointerDown={(event) => event.preventDefault()}
       role="option"
     >
-      <span className="quick-actions__command-copy">
-        <strong>
+      <span className={optionCopyClassName}>
+        <strong
+          className={`text-body ${availability.available ? "text-text-strong" : "text-muted"}`}
+        >
           {command.group}: {command.label}
         </strong>
         {!availability.available ? (
-          <span className="quick-actions__command-reason" id={reasonId}>
+          <span className="text-caption text-muted" id={reasonId}>
             {availability.reason}
           </span>
         ) : null}
       </span>
-      {shortcut ? <kbd>{shortcut}</kbd> : null}
+      {shortcut ? (
+        <Kbd
+          variant="inline"
+          className={`${keycapClassName} min-w-field-standard flex-none px-control-gap-compact py-control-inset text-center`}
+        >
+          {shortcut}
+        </Kbd>
+      ) : null}
     </div>
   );
 }
@@ -646,8 +673,7 @@ function ModeOption({
       aria-disabled={unavailable ? "true" : undefined}
       aria-label={option.label}
       aria-selected={active}
-      className="quick-actions__command"
-      data-active={active || undefined}
+      className={optionClassName}
       data-committed={committed || undefined}
       id={optionDomId(listId, option.id)}
       onClick={onConfirm}
@@ -655,15 +681,25 @@ function ModeOption({
       onPointerDown={(event) => event.preventDefault()}
       role="option"
     >
-      <span className="quick-actions__command-copy">
-        <strong>{option.label}</strong>
+      <span className={optionCopyClassName}>
+        <strong className={`text-body ${unavailable ? "text-muted" : "text-text-strong"}`}>
+          {option.label}
+        </strong>
         {detail ? (
-          <span className="quick-actions__command-reason" id={detailId}>
+          <span className="text-caption text-muted" id={detailId}>
             {detail}
           </span>
         ) : null}
       </span>
     </div>
+  );
+}
+
+function PaletteKeycap({ children }: { children: string }) {
+  return (
+    <Kbd variant="inline" className={`${keycapClassName} px-field-required py-standard-line`}>
+      {children}
+    </Kbd>
   );
 }
 

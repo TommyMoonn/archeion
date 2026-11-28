@@ -286,6 +286,7 @@ export async function installUIStabilityBackend(params: URLSearchParams) {
           return { revision, preferences };
         }
         case "update_app_settings": {
+          if (params.has("settingsSaveFailure")) throw new Error("Synthetic settings save failure");
           // Exercise the real normalization/mutation owner, preserving snapshot revisions.
           const { applyAppSettingsMutation } =
             await import("../../../src/stores/appPreferencesStore");
