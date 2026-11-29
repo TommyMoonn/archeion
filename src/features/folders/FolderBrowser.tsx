@@ -304,11 +304,17 @@ export const FolderBrowser = memo(function FolderBrowser({
           className={`${collectionHeader.controls} folder-browser__controls box-border w-full min-w-0 max-w-none`}
         >
           <span
-            aria-label={`${visibleEntries.length} ${visibleEntries.length === 1 ? "folder" : "folders"} shown`}
+            aria-label={
+              isLoading
+                ? undefined
+                : `${visibleEntries.length} ${visibleEntries.length === 1 ? "folder" : "folders"} shown`
+            }
             aria-live="polite"
             className={collectionHeader.count}
           >
-            {visibleEntries.length} {visibleEntries.length === 1 ? "folder" : "folders"}
+            {isLoading
+              ? null
+              : `${visibleEntries.length} ${visibleEntries.length === 1 ? "folder" : "folders"}`}
           </span>
           <div
             className={`${collectionHeader.display} flex-initial flex-nowrap min-w-0 max-w-full justify-end [&>.segmented-control]:flex-none`}

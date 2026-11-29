@@ -49,6 +49,7 @@ function createStorage(): LibraryStorage {
       archiveRootPath: "D:\\Books",
       books: [],
       folders: [],
+      hasData: true,
       loadState: "ready" as const,
       revision: 1,
       scanStatus: { status: "idle" as const },

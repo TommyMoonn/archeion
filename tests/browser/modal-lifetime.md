@@ -89,7 +89,7 @@ Modified:
 - `src/styles/base.css`
 - `src/styles/components/dialogs.css`
 - `src/styles/features/library.css`
-- `src/styles/features/quick-actions.css`
+- `src/styles/tokens.css`
 
 Added:
 

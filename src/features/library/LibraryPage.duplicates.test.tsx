@@ -163,6 +163,7 @@ describe("LibraryPage duplicate review integration", () => {
       archiveRootPath: "D:\\Books",
       books: [alpha, alphaCopy],
       folders: [],
+      hasData: true,
       loadState: "ready",
       revision: 1,
       scanStatus: { status: "idle" },

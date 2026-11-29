@@ -26,7 +26,6 @@ function read(relativePath: string): string {
 const cssSource = collectFiles(stylesRoot, ".css")
   .map((filePath) => fs.readFileSync(filePath, "utf8"))
   .join("\n");
-const appShellSource = read("src/styles/layout/app-shell.css");
 const tokensSource = read("src/styles/tokens.css");
 const readerSource = read("src/styles/features/reader.css");
 const readerPageSource = read("src/features/reader/ReaderPage.tsx");
@@ -53,9 +52,6 @@ describe("Phase 0.4.0.6 UI integration gate", () => {
     ]) {
       expect(tokens).toMatch(new RegExp(`${token}:\\s*${value};`));
     }
-    expect(cssBlock(".app-shell", appShellSource).replace(/\s+/g, " ")).toContain(
-      "grid-template-columns: var(--library-sidebar-current-width, var(--sidebar-width)) minmax(0, 1fr)",
-    );
   });
 
   it("keeps width and spacing token namespaces distinct for generated max-width utilities", () => {

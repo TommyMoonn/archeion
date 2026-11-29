@@ -1,3 +1,4 @@
+import { LoadingStatus } from "./LoadingStatus";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/utils/cn";
 import { focusElementIfUsable } from "../utils/focusRestoration";
@@ -307,9 +308,13 @@ export function FontPicker<TValue extends string>({
             </ComboboxList>
             <ComboboxEmpty
               className={visibleRows.length ? "sr-only" : "px-3 py-2 text-muted text-meta"}
-              role="status"
+              role={catalogLoading ? undefined : "status"}
             >
-              {catalogLoading ? "Loading fonts…" : "No fonts found."}
+              {catalogLoading ? (
+                <LoadingStatus message="Loading fonts" className="mx-auto" />
+              ) : (
+                "No fonts found."
+              )}
             </ComboboxEmpty>
           </ComboboxContent>
         ) : null}

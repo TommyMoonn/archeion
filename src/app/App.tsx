@@ -15,7 +15,7 @@ import { RouterProvider } from "react-router-dom";
 
 import { AppErrorBoundary } from "../components/AppErrorBoundary";
 import { Button } from "../components/Button";
-import { ARCHIVE_MANAGER_MAIN_CONTENT_ID, MAIN_CONTENT_ID, SkipLink } from "../components/SkipLink";
+import { ARCHIVE_MANAGER_MAIN_CONTENT_ID, MAIN_CONTENT_ID } from "../components/SkipLink";
 import { TooltipProvider } from "../components/Tooltip";
 import { WindowTitlebar } from "../components/WindowTitlebar";
 import { ArchiveGate } from "../features/archive/ArchiveGate";
@@ -46,6 +46,7 @@ import { focusPresentationRuntime } from "./inputModality";
 import { AppUpdateRuntime } from "../features/updates/AppUpdateRuntime";
 import { AppearanceStatus } from "./AppearanceStatus";
 import { UtilityWindowContentBoundary, UtilityWindowFrame } from "./UtilityWindowFrame";
+import { WindowFrame } from "./WindowFrame";
 import { useManagedWindowShellReady } from "./useManagedWindowShellReady";
 import { installBrowserContextMenuPolicy } from "./browserContextMenuPolicy";
 import { loadColdStartEpub, type ExternalReaderRequest } from "./coldStartEpubClient";
@@ -77,6 +78,8 @@ function subscribeToRouteChanges(listener: () => void): () => void {
 }
 
 export function App() {
+  const mode = resolveWindowMode();
+  const needsLaunchRequest = mode === "main" || mode === "standalone-reader";
   const [launch, setLaunch] = useState<
     | { status: "checking" }
     | { status: "ready"; request: ExternalReaderRequest | null }
@@ -84,6 +87,7 @@ export function App() {
   >({ status: "checking" });
 
   useEffect(() => {
+    if (!needsLaunchRequest) return;
     let active = true;
     void loadColdStartEpub().then(
       (request) => {
@@ -97,7 +101,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [needsLaunchRequest]);
 
   useLayoutEffect(() => installBrowserContextMenuPolicy(document), []);
 
@@ -115,9 +119,14 @@ export function App() {
   return (
     <>
       <AppearanceStatus />
-      {ready && launch.status === "checking" && <StartupLoading />}
-      {ready && launch.status === "ready" && <AppWindow externalReaderRequest={launch.request} />}
-      {ready && launch.status === "error" && <StandaloneReaderStartup request={null} />}
+      {ready && !needsLaunchRequest && <AppWindow externalReaderRequest={null} />}
+      {ready && needsLaunchRequest && launch.status === "checking" && <StartupLoading />}
+      {ready && needsLaunchRequest && launch.status === "ready" && (
+        <AppWindow externalReaderRequest={launch.request} />
+      )}
+      {ready && needsLaunchRequest && launch.status === "error" && (
+        <StandaloneReaderStartup request={null} />
+      )}
     </>
   );
 }
@@ -139,17 +148,17 @@ function AppWindow({
   if (windowMode === "archive-manager") {
     return (
       <TooltipProvider subscribeToRouteChanges={subscribeToRouteChanges}>
-        <div className="window-app window-app--archive-manager">
-          <SkipLink targetId={ARCHIVE_MANAGER_MAIN_CONTENT_ID} />
-          <WindowTitlebar canMaximize={false} utility />
-          <div className="window-app__content">
-            <UtilityWindowContentBoundary fallback={<ArchiveManagerWindowLoading failed />}>
-              <Suspense fallback={<ArchiveManagerWindowLoading />}>
-                <ArchiveManagerWindow />
-              </Suspense>
-            </UtilityWindowContentBoundary>
-          </div>
-        </div>
+        <WindowFrame
+          mode="archive-manager"
+          skipTarget={ARCHIVE_MANAGER_MAIN_CONTENT_ID}
+          titlebar={<WindowTitlebar canMaximize={false} utility />}
+        >
+          <UtilityWindowContentBoundary fallback={<ArchiveManagerWindowLoading failed />}>
+            <Suspense fallback={<ArchiveManagerWindowLoading />}>
+              <ArchiveManagerWindow />
+            </Suspense>
+          </UtilityWindowContentBoundary>
+        </WindowFrame>
       </TooltipProvider>
     );
   }
@@ -214,19 +223,22 @@ type InitialStartupAttempt = {
 
 function StartupLoading() {
   return (
-    <div className="window-app">
-      <SkipLink targetId={MAIN_CONTENT_ID} />
-      <div className="window-app__content">
-        <main
-          className="archive-setup appearance-startup-shell grid h-full min-h-full place-items-center bg-canvas-deep p-archive-setup"
-          aria-busy="true"
-          id={MAIN_CONTENT_ID}
-          tabIndex={-1}
-        >
-          <LoadingStatus message="Opening Archeion" className="font-startup text-text" />
-        </main>
-      </div>
-    </div>
+    <WindowFrame mode="startup" skipTarget={MAIN_CONTENT_ID}>
+      <StartupLoadingContent />
+    </WindowFrame>
+  );
+}
+
+function StartupLoadingContent() {
+  return (
+    <main
+      className="archive-setup appearance-startup-shell fixed inset-0 z-30 grid place-items-center bg-canvas-deep"
+      data-startup-loading
+      id={MAIN_CONTENT_ID}
+      tabIndex={-1}
+    >
+      <LoadingStatus message="Opening Archeion" className="font-startup text-text" showMessage />
+    </main>
   );
 }
 
@@ -436,68 +448,65 @@ function MainWindowApp() {
 
   if (startupState.status === "error") {
     return (
-      <div className="window-app">
-        <SkipLink targetId={MAIN_CONTENT_ID} />
-        <WindowTitlebar canMaximize />
-        <div className="window-app__content">
-          <StatusPage className="reader-status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>
-            <h1>{startupState.message}</h1>
-            <p data-tone="error" role="alert">
-              Retry the startup window or quit Archeion.
-            </p>
-            <div className={statusActionsClass}>
-              <Button
-                onClick={() => {
-                  void hideMainWindowForStartup().then((hidden) => {
-                    if (hidden) {
-                      return runStartup();
-                    }
+      <WindowFrame
+        mode="startup"
+        skipTarget={MAIN_CONTENT_ID}
+        titlebar={<WindowTitlebar canMaximize />}
+      >
+        <StatusPage className="reader-status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>
+          <h1>{startupState.message}</h1>
+          <p data-tone="error" role="alert">
+            Retry the startup window or quit Archeion.
+          </p>
+          <div className={statusActionsClass}>
+            <Button
+              onClick={() => {
+                void hideMainWindowForStartup().then((hidden) => {
+                  if (hidden) {
+                    return runStartup();
+                  }
 
-                    setStartupState({
-                      message: "Archive Manager window failed to open.",
-                      status: "error",
-                    });
+                  setStartupState({
+                    message: "Archive Manager window failed to open.",
+                    status: "error",
                   });
-                }}
-                variant="secondary"
-              >
-                Retry
-              </Button>
-              <Button onClick={() => void quitFromStartup()} variant="secondary">
-                Quit
-              </Button>
-            </div>
-          </StatusPage>
-        </div>
-      </div>
+                });
+              }}
+              variant="secondary"
+            >
+              Retry
+            </Button>
+            <Button onClick={() => void quitFromStartup()} variant="secondary">
+              Quit
+            </Button>
+          </div>
+        </StatusPage>
+      </WindowFrame>
     );
   }
 
   return (
-    <div className="window-app window-app--main-shell">
-      <SkipLink targetId={MAIN_CONTENT_ID} />
-      <WindowTitlebar canMaximize />
-      <div className="window-app__content">
-        <AppErrorBoundary>
-          <AppUpdateRuntime />
-          <LibraryStorageProvider storage={startupState.preparedArchive.storage}>
-            <ArchiveGate
-              preparedArchiveAtMount={{
-                id: startupState.preparedArchive.archiveId,
-                rootPath: startupState.preparedArchive.rootPath,
-              }}
-            >
-              <QuickActionsProvider>
-                <ReaderExitFrameContext
-                  value={{ frame: readerExitFrame, setFrame: setReaderExitFrame }}
-                >
-                  <RouterProvider router={router} />
-                </ReaderExitFrameContext>
-              </QuickActionsProvider>
-            </ArchiveGate>
-          </LibraryStorageProvider>
-        </AppErrorBoundary>
-      </div>
-    </div>
+    <WindowFrame mode="main" skipTarget={MAIN_CONTENT_ID} titlebar={<WindowTitlebar canMaximize />}>
+      <AppErrorBoundary>
+        <AppUpdateRuntime />
+        <LibraryStorageProvider storage={startupState.preparedArchive.storage}>
+          <ArchiveGate
+            initialFallback={<StartupLoadingContent />}
+            preparedArchiveAtMount={{
+              id: startupState.preparedArchive.archiveId,
+              rootPath: startupState.preparedArchive.rootPath,
+            }}
+          >
+            <QuickActionsProvider>
+              <ReaderExitFrameContext
+                value={{ frame: readerExitFrame, setFrame: setReaderExitFrame }}
+              >
+                <RouterProvider router={router} />
+              </ReaderExitFrameContext>
+            </QuickActionsProvider>
+          </ArchiveGate>
+        </LibraryStorageProvider>
+      </AppErrorBoundary>
+    </WindowFrame>
   );
 }

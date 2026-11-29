@@ -46,48 +46,50 @@ export function SeriesOverviewHeader({
   view: LibraryView;
   searchAriaKeyShortcuts?: string;
   searchInputRef?: Ref<HTMLInputElement>;
-  resultLabel: string;
+  resultLabel?: string;
   pending?: boolean;
 }) {
   return (
     <header className={`${collectionHeader.root} series-header`}>
-      <div className="library-header__title">
-        <p className={collectionHeader.eyebrow}>Your collection</p>
-        <h1 className={collectionHeader.title} id="series-overview-title">
-          Series
-        </h1>
-      </div>
-      <div
-        className={`${collectionHeader.actions} ${collectionHeader.actionsSearch} series-header__actions justify-self-end`}
-      >
-        <div aria-label="Series search" className={collectionHeader.search} role="search">
-          <Input
-            disabled={pending}
-            aria-keyshortcuts={searchAriaKeyShortcuts}
-            autoCapitalize="none"
-            autoComplete="off"
-            autoCorrect="off"
-            icon={<Search aria-hidden="true" />}
-            label="Search series"
-            name="archeion-series-search"
-            onChange={(event) => onQueryChange(event.currentTarget.value)}
-            placeholder="Search series"
-            ref={searchInputRef}
-            size="standard"
-            spellCheck={false}
-            type="search"
-            value={query}
-          />
-          {query ? (
-            <IconButton
-              className={collectionHeader.clear}
+      <div className="grid col-span-full collection-header-columns items-end gap-collection-header-gap min-w-0 collection-viewport-stacked:collection-single-column collection-header-stacked:grid-cols-1">
+        <div className="library-header__title">
+          <p className={collectionHeader.eyebrow}>Your collection</p>
+          <h1 className={collectionHeader.title} id="series-overview-title">
+            Series
+          </h1>
+        </div>
+        <div
+          className={`${collectionHeader.actions} ${collectionHeader.actionsSearch} series-header__actions justify-self-end`}
+        >
+          <div aria-label="Series search" className={collectionHeader.search} role="search">
+            <Input
               disabled={pending}
-              label="Clear series search"
-              onClick={onClearSearch}
-            >
-              <X aria-hidden="true" />
-            </IconButton>
-          ) : null}
+              aria-keyshortcuts={searchAriaKeyShortcuts}
+              autoCapitalize="none"
+              autoComplete="off"
+              autoCorrect="off"
+              icon={<Search aria-hidden="true" />}
+              label="Search series"
+              name="archeion-series-search"
+              onChange={(event) => onQueryChange(event.currentTarget.value)}
+              placeholder="Search series"
+              ref={searchInputRef}
+              size="standard"
+              spellCheck={false}
+              type="search"
+              value={query}
+            />
+            {query ? (
+              <IconButton
+                className={collectionHeader.clear}
+                disabled={pending}
+                label="Clear series search"
+                onClick={onClearSearch}
+              >
+                <X aria-hidden="true" />
+              </IconButton>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -99,7 +101,7 @@ export function SeriesOverviewHeader({
           <AppSelect
             disabled={pending}
             ariaLabel="Sort series"
-            className="series-sort-select"
+            className="series-sort-select min-w-collection-sort-min"
             onChange={onSortChange}
             options={seriesSortOptions}
             value={sort}

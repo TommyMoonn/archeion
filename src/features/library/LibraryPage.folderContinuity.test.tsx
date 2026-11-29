@@ -40,6 +40,7 @@ function createFolderObserver(initialFolders: Folder[]) {
     archiveRootPath: readyState.archive.rootPath,
     books: [],
     folders: initialFolders,
+    hasData: true,
     loadState: "ready",
     revision: 1,
     scanStatus: { status: "idle" },

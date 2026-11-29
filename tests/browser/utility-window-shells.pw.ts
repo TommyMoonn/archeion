@@ -9,6 +9,7 @@ const fixture = "/tests/browser/fixtures/ui-stability.html";
 const windows = [
   {
     mode: "about",
+    title: "About Archeion",
     module: "AboutWindow",
     slot: "identity",
     plane: "#about-main-content",
@@ -17,6 +18,7 @@ const windows = [
   },
   {
     mode: "settings",
+    title: "Settings",
     module: "StandaloneSettingsWindow",
     slot: "navigation",
     plane: ".settings-window",
@@ -25,6 +27,7 @@ const windows = [
   },
   {
     mode: "theme-manager",
+    title: "Theme Manager",
     module: "ThemeManagerWindow",
     slot: "workspace",
     plane: 'section[aria-label="Theme Manager"]',
@@ -33,6 +36,7 @@ const windows = [
   },
   {
     mode: "archive-manager",
+    title: "Archive Manager",
     module: "ArchiveManagerWindow",
     slot: null,
     plane: "[data-archive-detail]",
@@ -166,6 +170,7 @@ for (const utility of windows)
           `${fixture}?window=${utility.mode}&windowInstance=7&theme=${theme}&settingsDelay=350&themeDelay=100`,
           { waitUntil: "commit" },
         );
+        await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
         await expect
           .poll(() => page.evaluate(() => window.uiStabilityFixture?.utilityEvents.length))
           .toBe(2);
@@ -174,12 +179,11 @@ for (const utility of windows)
         expect(events.every((event) => event.shell)).toBe(true);
         await expect(page.locator("[data-utility-ready]")).toHaveCount(0);
         await expect(page.locator(".reader-status-page")).toHaveCount(0);
-        const spinner = page.locator('.utility-load-status [data-slot="spinner"]');
+        const spinner = page.getByRole("status", { name: `Loading ${utility.title}`, exact: true });
         await expect(spinner).toBeVisible();
-        await expect(spinner).toHaveAccessibleName(/^Loading /);
         const loadingArea = page.locator(
           utility.mode === "about"
-            ? '.utility-load-status[data-utility-stage="loading"]'
+            ? '[data-utility-stage="loading"]'
             : utility.mode === "settings"
               ? '[data-utility-slot="content"]'
               : utility.mode === "theme-manager"
@@ -226,7 +230,7 @@ for (const utility of windows)
           await page.evaluate(() => window.uiStabilityFixture.releaseUtilityInitialization());
         }
         await expect(page.locator("[data-utility-ready=true]")).toHaveCount(1);
-        await expect(page.locator(".utility-load-status")).toHaveCount(0);
+        await expect(page.locator("[data-utility-stage]")).toHaveCount(0);
         for (const selector of selectors)
           await expect(page.locator(selector)).toHaveAttribute("data-persistent-test", "original");
         const after = await geometry(page, utility.plane);
@@ -258,16 +262,21 @@ for (const utility of windows)
     });
   }
 
-test("Archive Manager centers the archive list spinner while the registry loads", async ({
+test("Archive Manager keeps its loading indicator in place while the registry loads", async ({
   page,
 }) => {
-  await page.clock.install();
-  await page.goto(`${fixture}?window=archive-manager&archiveRegistryDelay=10000`);
+  await page.goto(`${fixture}?window=archive-manager&holdArchiveRegistry`);
   const list = page.getByRole("complementary", { name: "Archives" });
-  const spinner = list.getByRole("status", { name: "Loading archives" });
+  const spinner = page.getByRole("status", { name: "Loading Archive Manager" });
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-fixture-archive-registry-started",
+    "true",
+  );
   await expect(spinner).toBeVisible();
-  await expectCentered(spinner, list);
-  await page.clock.fastForward(10_000);
+  await expectCentered(spinner, page.locator("[data-archive-detail]"));
+  await expect(list).toHaveCount(0);
+  await expect(page.getByText("No saved archives")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-archive-registry")));
   await expect(spinner).toHaveCount(0);
   await expect(list.getByRole("button", { name: /Synthetic a/ }).first()).toBeVisible();
 });
@@ -287,7 +296,9 @@ for (const utility of windows) {
       `${fixture}?window=${utility.mode}&windowInstance=10&theme=light&settingsDelay=0`,
       { waitUntil: "commit" },
     );
-    await expect(page.getByRole("alert")).toContainText("could not be loaded");
+    const recovery = page.locator('[data-utility-stage="error"]');
+    await expect(recovery.getByRole("alert")).toContainText(`${utility.title} could not be loaded`);
+    await expect(recovery).toHaveCSS("row-gap", "12px");
     await expect
       .poll(() => page.evaluate(() => window.uiStabilityFixture?.utilityEvents.length))
       .toBe(2);
@@ -300,6 +311,7 @@ for (const utility of windows) {
       page.waitForEvent("domcontentloaded"),
       page.getByRole("button", { name: "Reload window", exact: true }).click(),
     ]);
+    await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
     await expect(page.locator("[data-utility-ready=true]")).toHaveCount(1);
     const after = await geometry(page, utility.plane);
     expectStableFrame(after, before);
@@ -332,6 +344,7 @@ for (const utility of windows) {
       await page.goto(`${fixture}?window=${utility.mode}&windowInstance=8&settingsDelay=0`, {
         waitUntil: "commit",
       });
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect
         .poll(() => page.evaluate(() => window.uiStabilityFixture?.utilityEvents.length))
         .toBe(2);
@@ -339,7 +352,9 @@ for (const utility of windows) {
         .locator(".window-titlebar")
         .evaluate((node) => node.setAttribute("data-persistent-test", "original"));
       const before = await geometry(page, utility.plane);
-      await expect(page.locator(".utility-load-status")).toBeVisible();
+      await expect(
+        page.getByRole("status", { name: `Loading ${utility.title}`, exact: true }),
+      ).toBeVisible();
       await page.clock.fastForward(10_100);
       await expect(page.getByRole("alert")).toContainText("could not be loaded");
       await expect(page.locator(".window-titlebar")).toHaveAttribute(
@@ -359,6 +374,7 @@ for (const utility of windows) {
         await page.keyboard.press("Tab");
       await expect(reload).toBeFocused();
       await Promise.all([page.waitForEvent("domcontentloaded"), page.keyboard.press("Enter")]);
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect(page.locator("[data-utility-ready=true]")).toHaveCount(1);
       expect(imports).toBeGreaterThan(1);
       await expect(page.locator(".window-titlebar")).not.toHaveAttribute("data-persistent-test");
@@ -385,6 +401,7 @@ for (const mode of ["settings", "theme-manager"] as const)
         `${fixture}?window=${mode}&windowInstance=9&settingsFailure=${failure}&settingsDelay=0`,
         { waitUntil: "commit" },
       );
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect
         .poll(() => page.evaluate(() => sessionStorage.getItem("utility-settings-reads")))
         .not.toBeNull();
@@ -407,6 +424,7 @@ for (const mode of ["settings", "theme-manager"] as const)
         page.waitForEvent("domcontentloaded"),
         page.getByRole("button", { name: "Reload window", exact: true }).click(),
       ]);
+      await page.waitForFunction(() => Boolean(window.uiStabilityFixture));
       await expect(page.locator("[data-utility-ready=true]")).toHaveCount(1);
       await expect(page.locator("html")).not.toHaveAttribute("data-document-test");
       expect(

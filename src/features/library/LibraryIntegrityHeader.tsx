@@ -13,7 +13,7 @@ export function LibraryIntegrityHeader({
   refreshing: boolean;
   pending?: boolean;
   onRefresh: () => Promise<boolean>;
-  resultLabel: string;
+  resultLabel?: string;
 }) {
   const title = kind === "duplicates" ? "Duplicates" : "EPUB Issues";
   return (

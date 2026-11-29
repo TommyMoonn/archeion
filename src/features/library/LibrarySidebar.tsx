@@ -80,6 +80,7 @@ type LibrarySidebarProps = {
   expandedContentRef: RefObject<HTMLDivElement | null>;
   navigationRef?: RefObject<HTMLElement | null>;
   folderEntries: readonly FolderBrowserEntry[];
+  foldersKnown?: boolean;
   location: LibraryLocation;
   canManageFolders?: boolean;
   onCreateFolder: () => void;
@@ -112,6 +113,7 @@ export const LibrarySidebar = memo(function LibrarySidebar({
   expandedContentRef,
   navigationRef,
   folderEntries,
+  foldersKnown = true,
   location,
   canManageFolders = true,
   onCreateFolder,
@@ -281,9 +283,9 @@ export const LibrarySidebar = memo(function LibrarySidebar({
                 showReveal={canRevealFolders}
                 onSelect={(folder) => onLocationChange({ type: "folder", folderId: folder.id })}
               />
-            ) : (
+            ) : foldersKnown ? (
               <p className="mt-input-gap px-field-inline text-muted text-body">No folders found</p>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

@@ -165,7 +165,7 @@ export function DialogPanel({
         >
           {description ? (
             <p
-              className="dialog__description m-0 mb-dialog-gap max-w-dialog-description text-body text-muted last:mb-0"
+              className="dialog__description m-0 mb-dialog-gap max-w-readable-copy text-body text-muted last:mb-0"
               id={descriptionId}
             >
               {description}

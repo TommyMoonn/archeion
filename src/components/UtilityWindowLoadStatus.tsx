@@ -1,5 +1,6 @@
 import { Button } from "./Button";
-import { Spinner } from "./ui/spinner";
+import { Alert } from "./ui/alert";
+import { LoadingStatus } from "./LoadingStatus";
 import {
   useUtilityWindowLoadState,
   type UtilityWindowLoadState,
@@ -14,24 +15,25 @@ export function UtilityWindowLoadStatus({
   state: UtilityWindowLoadState;
   errorMessageClassName?: string;
 }) {
-  const failed = state === "error";
+  if (state === "error") {
+    return (
+      <div
+        className="grid min-w-0 max-w-readable-copy content-start justify-items-start gap-utility-recovery text-body text-error-strong wrap-anywhere"
+        data-utility-stage="error"
+      >
+        <Alert className={errorMessageClassName}>
+          {title} could not be loaded. Reload this window to try again.
+        </Alert>
+        <Button onClick={() => location.reload()} variant="secondary">
+          Reload window
+        </Button>
+      </div>
+    );
+  }
+
   return (
-    <div
-      className={`utility-load-status${failed ? "" : " grid size-full place-items-center text-muted"}`}
-      data-utility-stage={failed ? "error" : "loading"}
-    >
-      {failed ? (
-        <>
-          <p className={errorMessageClassName} role="alert">
-            {title} could not be loaded. Reload this window to try again.
-          </p>
-          <Button onClick={() => location.reload()} variant="secondary">
-            Reload window
-          </Button>
-        </>
-      ) : (
-        <Spinner aria-label={`Loading ${title}`} className="size-6 stroke-2" data-visible />
-      )}
+    <div className="grid size-full place-items-center text-muted" data-utility-stage="loading">
+      <LoadingStatus message={`Loading ${title}`} />
     </div>
   );
 }

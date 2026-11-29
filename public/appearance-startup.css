@@ -28,13 +28,17 @@ html[data-appearance-pending] #appearance-startup {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.75rem;
   box-sizing: border-box;
   padding: 1rem;
   font:
     0.875rem/1.5 "Segoe UI",
     system-ui,
     sans-serif;
+}
+
+#appearance-startup span {
+  position: absolute;
+  top: calc(50% + 24px);
 }
 
 @media (prefers-reduced-motion: no-preference) {

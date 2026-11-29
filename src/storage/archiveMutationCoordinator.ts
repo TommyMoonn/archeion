@@ -102,6 +102,7 @@ export class ArchiveMutationCoordinator {
     archiveRootPath: null,
     books: Object.freeze([]),
     folders: Object.freeze([]),
+    hasData: false,
     loadState: "loading",
     revision: 0,
     scanStatus: Object.freeze({ status: "idle" }),
@@ -646,6 +647,7 @@ export class ArchiveMutationCoordinator {
       books: booksChanged || archiveChanged ? Object.freeze([...this.books]) : current.books,
       folders:
         foldersChanged || archiveChanged ? Object.freeze([...this.folders]) : current.folders,
+      hasData: loadState === "ready" || (!archiveChanged && current.hasData),
       loadState,
       revision: this.libraryRevision,
       scanStatus: Object.freeze({ ...nextScanStatus }),

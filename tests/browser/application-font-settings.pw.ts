@@ -242,9 +242,11 @@ test("pending catalog does not mislabel a saved family and unavailable choices r
   await expect(fontTrigger(page, "Display")).toHaveAttribute("aria-busy", "true");
   await fontTrigger(page, "Display").click();
   await fontSearch(page, "Display").fill("Missing");
-  await expect(page.locator(".font-picker__popover").getByRole("status")).toHaveText(
-    "Loading fonts…",
-  );
+  await expect(
+    page
+      .locator(".font-picker__popover")
+      .getByRole("status", { name: "Loading fonts", exact: true }),
+  ).toBeVisible();
   await page.evaluate(() => window.applicationFontSettingsFixture.releaseCatalog());
   const missing = page.getByRole("option", { name: "Missing Display (Unavailable)" });
   await expect(missing).toHaveAttribute("aria-disabled", "true");

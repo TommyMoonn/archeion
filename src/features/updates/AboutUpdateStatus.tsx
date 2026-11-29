@@ -1,3 +1,4 @@
+import { LoadingStatus } from "../../components/LoadingStatus";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "../../components/Button";
@@ -46,7 +47,7 @@ export function AboutUpdateStatus({ client = appUpdateClient }: { client?: AppUp
   const operating = update && ["checking", "downloading", "installing"].includes(update.status);
   const message =
     snapshot.status === "loading"
-      ? "Loading update status…"
+      ? null
       : snapshot.status === "error"
         ? "Update status could not be loaded. Try again."
         : !supported
@@ -138,6 +139,9 @@ export function AboutUpdateStatus({ client = appUpdateClient }: { client?: AppUp
         aria-atomic="true"
         ref={announcement}
       />
+      {snapshot.status === "loading" ? (
+        <LoadingStatus message="Loading update status" className="self-center" />
+      ) : null}
       {message ? (
         <p className="m-0 wrap-anywhere text-body-only leading-update-message text-text-strong in-data-[state=available]:font-semibold">
           {message}

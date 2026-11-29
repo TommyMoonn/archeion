@@ -17,6 +17,8 @@ async function libraryShellGeometry(page: import("@playwright/test").Page) {
       mainLeft: mainRect.left,
       mainTop: mainRect.top,
       mainRight: mainRect.right,
+      mainBottom: mainRect.bottom,
+      viewportBottom: window.innerHeight,
       titlebarRight: titlebar.getBoundingClientRect().right,
       planeRight: plane?.getBoundingClientRect().right,
       titlebarBackground: getComputedStyle(titlebar).backgroundColor,
@@ -60,6 +62,7 @@ for (const shellColors of ["equal", "distinct"]) {
       expect(geometry.planeRight).toBe(geometry.sidebarRight);
       expect(geometry.mainLeft).toBe(geometry.sidebarRight);
       expect(geometry.mainRight).toBe(geometry.titlebarRight);
+      expect(geometry.mainBottom).toBe(geometry.viewportBottom);
       expect(geometry.titlebarBackground).toBe(geometry.mainBackground);
       expect(geometry.planeBackground).toBe(geometry.sidebarBackground);
       expect(geometry.sidebarBackground).toBe(
@@ -106,6 +109,7 @@ for (const shellColors of ["equal", "distinct"]) {
     await page.goto(`/tests/browser/fixtures/?view=library&shellColors=${shellColors}`);
     const geometry = await libraryShellGeometry(page);
     expect(geometry.mainTop).toBe(geometry.sidebarBottom);
+    expect(geometry.mainBottom).toBe(geometry.viewportBottom);
     expect(geometry.mainLeft).toBe(0);
     expect(geometry.sidebarRightBorder).toBe("0px");
     expect(geometry.sidebarBottomBorder).toBe("1px");

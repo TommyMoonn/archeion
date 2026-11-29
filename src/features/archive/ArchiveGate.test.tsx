@@ -75,6 +75,7 @@ async function render(
 ) {
   storageMock.getLibrarySnapshot.mockReturnValue({
     archiveRootPath: archiveState.path,
+    hasData: true,
     loadState: "ready",
     ...snapshot,
   } as LibrarySnapshot);
@@ -260,7 +261,7 @@ describe("ArchiveGate ready archive replacement", () => {
 
     expect(rendered.querySelector('[data-testid="reader"]')).toBeInstanceOf(HTMLElement);
     expect(rendered.querySelector("[data-archive-workspace]")?.hasAttribute("inert")).toBe(true);
-    expect(rendered.textContent).toContain("Opening archive");
+    expect(rendered.querySelector('[role="status"][aria-label="Opening archive"]')).not.toBeNull();
     expect(routerMock.navigate).toHaveBeenCalledWith(
       {
         pathname: "/",

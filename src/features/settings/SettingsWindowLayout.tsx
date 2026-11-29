@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsWindowLayoutContext } from "./settingsWindowLayoutContext";
 
 export function SettingsSidebarFrame({ children }: { children: ReactNode }) {
@@ -31,22 +30,10 @@ export function SettingsWindowLayout({ children }: { children: ReactNode }) {
       <div className="settings-window relative grid settings-window-columns size-full min-h-0 overflow-hidden border-0 rounded-none bg-canvas shadow-none settings-window-narrow:settings-window-columns-narrow settings-window-mobile:grid-cols-1 settings-window-mobile:settings-window-mobile-rows [&_.button]:text-meta-size [&_.button]:whitespace-normal [&_.button\_\_label]:min-w-0 [&_.button\_\_label]:wrap-anywhere [&_.button--prominent]:min-h-control-standard [&_.button--prominent]:px-button-standard">
         <SettingsSidebarFrame>
           <div
-            className="settings-sidebar__body flex min-h-0 flex-col gap-dialog-gap"
+            className="settings-sidebar__body flex min-h-0 flex-col gap-dialog-gap empty:min-h-control-standard"
             data-utility-slot="navigation"
             ref={setNavigationHost}
-          >
-            <div
-              aria-hidden="true"
-              className="settings-navigation-placeholder grid gap-dialog-gap [&:not(:only-child)]:hidden"
-            >
-              <Skeleton className="h-control-standard" />
-              <div className="grid gap-settings-nav-gap">
-                {Array.from({ length: 8 }, (_, i) => (
-                  <Skeleton className="h-control-standard" key={i} />
-                ))}
-              </div>
-            </div>
-          </div>
+          />
         </SettingsSidebarFrame>
         <section
           aria-label="Settings content"

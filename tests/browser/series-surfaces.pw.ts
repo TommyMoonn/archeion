@@ -2,6 +2,43 @@ import { expect, test } from "@playwright/test";
 
 const fixture = "/tests/browser/fixtures/ui-stability.html?count=48&motion=off&series";
 
+test("Series header keeps search and view controls aligned with its divider", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 800 });
+  await page.goto(fixture);
+  await page
+    .getByRole("navigation", { name: "Library navigation" })
+    .getByRole("button", { name: "Series", exact: true })
+    .click();
+
+  const overview = page.getByRole("region", { name: "Series", exact: true });
+  const search = overview.getByRole("searchbox", { name: "Search series" });
+  await expect(search).toBeVisible();
+
+  for (const width of [1920, 1280, 1101, 900, 560]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect
+      .poll(() =>
+        overview.locator("header").evaluate((header) => {
+          const bounds = header.getBoundingClientRect();
+          const search = header.querySelector('[role="search"]')!.getBoundingClientRect();
+          const divider = header.querySelector(".library-controls")!.getBoundingClientRect();
+          const sort = header.querySelector('[role="combobox"]')!.getBoundingClientRect();
+          const grid = header.querySelector('[aria-label="Grid"]')!.getBoundingClientRect();
+          const list = header.querySelector('[aria-label="List"]')!.getBoundingClientRect();
+          return Math.max(
+            Math.abs(bounds.right - search.right),
+            Math.abs(bounds.right - divider.right),
+            Math.abs(bounds.right - list.right),
+            bounds.left - sort.left,
+            sort.right - grid.left,
+            grid.right - list.left,
+          );
+        }),
+      )
+      .toBeLessThan(1);
+  }
+});
+
 for (const [size, coverWidth, cardInset, cardGap] of [
   ["small", 58, 10, 12],
   ["medium", 72, 13, 16],

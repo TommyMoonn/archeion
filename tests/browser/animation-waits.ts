@@ -61,25 +61,42 @@ export function installAnimationWaits() {
         tick();
       }),
     finish: async (nodes: Element[], timeout = 3000) => {
-      const animations = nodes
-        .flatMap((node) => node.getAnimations({ subtree: true }))
-        .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          Promise.all(animations.map((animation) => animation.finished)),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () =>
-                reject(
-                  new Error(`Animation completion timed out: ${JSON.stringify(describe(nodes))}`),
-                ),
-              timeout,
-            );
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
+      const deadline = performance.now() + timeout;
+      const timeoutError = () =>
+        new Error(`Animation completion timed out: ${JSON.stringify(describe(nodes))}`);
+      for (;;) {
+        const animations = nodes
+          .flatMap((node) => node.getAnimations({ subtree: true }))
+          .filter(
+            (animation) =>
+              Number.isFinite(animation.effect?.getComputedTiming().endTime) &&
+              (animation.pending ||
+                (animation.playState !== "finished" && animation.playState !== "idle")),
+          );
+        if (!animations.length) return;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw timeoutError();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.all(
+              animations.map(async (animation) => {
+                try {
+                  await animation.finished;
+                } catch (error) {
+                  // Style changes can cancel a transition and start a replacement.
+                  // Recheck the subtree before declaring it settled.
+                  if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+                }
+              }),
+            ),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(timeoutError()), remaining);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
       }
     },
   };

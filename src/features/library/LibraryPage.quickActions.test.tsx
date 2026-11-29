@@ -78,6 +78,7 @@ function createStorage(books: Book[] = []): LibraryStorage {
     archiveRootPath: "D:\\Books",
     books,
     folders: [folder],
+    hasData: true,
     loadState: "ready",
     revision: 1,
     scanStatus: { status: "idle" },

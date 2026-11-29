@@ -44,6 +44,7 @@ export function createBooksLoadController(
     archiveRootPath: readyState.archive.rootPath,
     books: initialBooks,
     folders: initialFolders,
+    hasData: initialBooks.length > 0 || initialFolders.length > 0,
     loadState: "loading",
     revision: 0,
     scanStatus: { status: "idle" },
@@ -81,6 +82,7 @@ export function createBooksLoadController(
         archiveRootPath,
         books: [],
         folders: [],
+        hasData: false,
         loadState: "loading",
         revision: snapshot.revision + 1,
         scanStatus: { status: "idle" },
@@ -99,6 +101,7 @@ export function createBooksLoadController(
       snapshot = {
         ...snapshot,
         books,
+        hasData: true,
         loadState: "ready",
         revision: snapshot.revision + 1,
       };
@@ -109,6 +112,7 @@ export function createBooksLoadController(
         ...snapshot,
         books,
         folders,
+        hasData: true,
         loadState: "ready",
         revision: snapshot.revision + 1,
       };

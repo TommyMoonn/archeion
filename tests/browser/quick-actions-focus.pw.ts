@@ -18,7 +18,7 @@ for (const motion of ["off", "on"]) {
       await expect(search).toHaveAttribute("placeholder", "Change theme…");
       await search.fill("Light");
       await search.press("Enter");
-      await expect(page.locator(".quick-actions")).toHaveCount(0);
+      await expect(search).not.toBeVisible();
       await expect(main).not.toBeFocused();
       await expect(main).toHaveCSS("outline-style", "none");
       if (origin === "control") await expect(opener).toBeFocused();
@@ -30,6 +30,104 @@ for (const motion of ["off", "on"]) {
     });
   }
 }
+
+test("short Quick Actions window keeps navigation within the results and resets on reopen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 500, height: 520 });
+  await page.goto("/tests/browser/fixtures/ui-stability.html?count=2&motion=off");
+  await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.keyboard.press("Control+Shift+P");
+  const dialog = page.getByRole("dialog", { name: "Quick Actions" });
+  const search = dialog.getByRole("combobox");
+  const results = dialog.locator("[data-quick-actions-results]");
+  const commands = dialog.getByRole("listbox", { name: "Available commands" });
+  await expect(search).toBeFocused();
+  await expect(dialog).toHaveCSS("width", "476px");
+  await expect(dialog).toHaveCSS("height", "486px");
+  await expect(dialog).toHaveCSS("margin-top", "16px");
+
+  await search.press("End");
+  const selected = commands.getByRole("option", { selected: true });
+  await expect(selected).toBeInViewport();
+  await expect
+    .poll(() =>
+      results.evaluate((list) => {
+        const active = list.querySelector('[role="option"][aria-selected="true"]');
+        if (!active) return false;
+        const panel = list.getBoundingClientRect();
+        const row = active.getBoundingClientRect();
+        return list.scrollTop > 0 && row.top >= panel.top && row.bottom <= panel.bottom;
+      }),
+    )
+    .toBe(true);
+  await expect(search).toBeFocused();
+
+  await search.fill("no matching action");
+  await expect(dialog.getByRole("status")).toContainText("No matching commands");
+  await expect(search).not.toHaveAttribute("aria-activedescendant");
+  await search.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await page.keyboard.press("Control+Shift+P");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(commands.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+});
+
+test("keyboard selection keeps a full-row indicator and restores the root after a child mode", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/tests/browser/fixtures/ui-stability.html?count=2&motion=off");
+  await waitForLibrary(page);
+  await page.keyboard.press("Control+Shift+P");
+  const dialog = page.getByRole("dialog", { name: "Quick Actions" });
+  const search = dialog.getByRole("combobox");
+  await search.fill("Change theme");
+  await search.press("Enter");
+
+  const mode = dialog.getByRole("listbox", { name: "Change theme", exact: true });
+  const selected = mode.getByRole("option", { selected: true });
+  const initial = await selected.getAttribute("id");
+  await search.press("ArrowDown");
+  await expect(selected).not.toHaveAttribute("id", initial ?? "");
+  await expect(selected).toHaveCSS("outline-style", "solid");
+  await expect(selected).toHaveCSS("outline-width", "1px");
+  await expect(selected).toHaveCSS("outline-offset", "-1px");
+  await expect(search).toBeFocused();
+
+  await search.press("Escape");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("Change theme");
+  await expect(dialog.getByRole("option", { name: /Change theme/, selected: true })).toBeVisible();
+});
+
+test("Quick Actions theme save failure retains a readable alert in forced colors", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto(
+    "/tests/browser/fixtures/ui-stability.html?count=2&theme=dark&motion=off&settingsSaveFailure",
+  );
+  await waitForLibrary(page);
+  await page.keyboard.press("Control+Shift+P");
+  const dialog = page.getByRole("dialog", { name: "Quick Actions" });
+  const search = dialog.getByRole("combobox");
+  await search.fill("Change theme");
+  await search.press("Enter");
+  await search.fill("Light");
+  await search.press("Enter");
+
+  const feedback = dialog.getByRole("alert");
+  await expect(feedback).toContainText(/could not be saved/i);
+  await expect(feedback).toHaveCSS(
+    "background-color",
+    await dialog.evaluate((element) => getComputedStyle(element).backgroundColor),
+  );
+  await expect(search).toBeFocused();
+});
 
 for (const theme of ["dark", "light", "custom", "forced-colors"]) {
   test(`Skip to content uses themed keyboard focus in ${theme}`, async ({ page }) => {

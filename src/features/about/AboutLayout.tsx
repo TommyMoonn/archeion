@@ -32,9 +32,9 @@ export function AboutLoading({ failed = false }: { failed?: boolean }) {
       )}
       <div aria-hidden="true" className={aboutLinkListClassName}>
         {Array.from({ length: 4 }, (_, index) => (
-          <span className={`block bg-surface-raised ${aboutLinkRowClassName}`} key={index}>
+          <div className={`${aboutLinkRowClassName} invisible`} key={index}>
             <AboutLinkCopy label={"\u00a0"} location={"\u00a0"} />
-          </span>
+          </div>
         ))}
       </div>
     </>

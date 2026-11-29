@@ -47,6 +47,8 @@ export type LibrarySnapshot = Readonly<{
   archiveRootPath: string | null;
   books: readonly LibrarySnapshotBook[];
   folders: readonly LibrarySnapshotFolder[];
+  /** A model has been published for this archive generation, even if both collections are empty. */
+  hasData: boolean;
   loadState: LibraryLoadState;
   revision: number;
   scanStatus: Readonly<ScanStatus>;

@@ -4,6 +4,7 @@ import { focusPresentationRuntime } from "../../../src/app/inputModality";
 import { Dialog } from "../../../src/components/Dialog";
 import { PageShell } from "../../../src/components/PageShell";
 import { TooltipProvider } from "../../../src/components/Tooltip";
+import { WindowFrame } from "../../../src/app/WindowFrame";
 import { WindowTitlebar } from "../../../src/components/WindowTitlebar";
 import { LibrarySidebar } from "../../../src/features/library/LibrarySidebar";
 import { LibraryTitlebarComposition } from "../../../src/features/library/LibraryTitlebarComposition";
@@ -112,79 +113,80 @@ function LibraryFixture({ updates = false }: { updates?: boolean }) {
 
   return (
     <TooltipProvider>
-      <div className="window-app window-app--main-shell" style={style as CSSProperties}>
-        <WindowTitlebar canMaximize />
-        <div className="window-app__content">
-          {readerOpen ? (
-            <main className="reader-page">
-              <h1>Reader fixture</h1>
-              <button type="button" onClick={() => setReaderOpen(false)}>
-                Return to Library
-              </button>
-            </main>
-          ) : (
-            <PageShell
-              notice={updateFixture ? <UpdateToast client={updateFixture.client} /> : undefined}
-              sidebarCollapsed={collapsed}
-              sidebar={
-                <>
-                  <LibraryTitlebarComposition
-                    collapseAvailable={collapseAvailable}
-                    collapsed={collapsed}
-                    expandedSidebarContentRef={expandedContentRef}
-                    sidebarNavigationRef={sidebarNavigationRef}
-                    onCollapsedChange={setCollapsed}
-                  />
-                  <LibrarySidebar
-                    activeArchive={archive}
-                    archives={[archive]}
-                    collapsed={collapsed}
-                    expandedContentRef={expandedContentRef}
-                    resizable={collapseAvailable}
-                    width={width}
-                    onWidthChange={setWidth}
-                    onWidthCommit={commitWidth}
-                    navigationRef={sidebarNavigationRef}
-                    folderEntries={[]}
-                    folderSort="name"
-                    location={location}
-                    onCreateFolder={() => undefined}
-                    onDeleteFolder={() => undefined}
-                    onFolderSortChange={() => undefined}
-                    onLocationChange={setLocation}
-                    onManageArchives={() => undefined}
-                    onRevealArchive={() => undefined}
-                    onMoveFolder={() => undefined}
-                    onOpenAbout={() => undefined}
-                    onOpenSettings={() => undefined}
-                    onRenameFolder={() => undefined}
-                    onSwitchArchive={() => undefined}
-                  />
-                </>
-              }
-            >
-              <h1>Library fixture</h1>
-              <button type="button" onClick={() => setReaderOpen(true)}>
-                Enter Reader
-              </button>
-              {updates ? (
-                <>
-                  <button type="button" onClick={() => setDialogOpen(true)}>
-                    Open Library overlay
-                  </button>
-                  <div style={{ height: 1400 }} />
-                  <button type="button">Last Library action</button>
-                </>
-              ) : null}
-            </PageShell>
-          )}
-          {dialogOpen ? (
-            <Dialog title="Library overlay" onClose={() => setDialogOpen(false)}>
-              <p>Overlay content</p>
-            </Dialog>
-          ) : null}
-        </div>
-      </div>
+      <WindowFrame
+        mode="main"
+        style={style as CSSProperties}
+        titlebar={<WindowTitlebar canMaximize />}
+      >
+        {readerOpen ? (
+          <main className="reader-page">
+            <h1>Reader fixture</h1>
+            <button type="button" onClick={() => setReaderOpen(false)}>
+              Return to Library
+            </button>
+          </main>
+        ) : (
+          <PageShell
+            notice={updateFixture ? <UpdateToast client={updateFixture.client} /> : undefined}
+            sidebarCollapsed={collapsed}
+            sidebar={
+              <>
+                <LibraryTitlebarComposition
+                  collapseAvailable={collapseAvailable}
+                  collapsed={collapsed}
+                  expandedSidebarContentRef={expandedContentRef}
+                  sidebarNavigationRef={sidebarNavigationRef}
+                  onCollapsedChange={setCollapsed}
+                />
+                <LibrarySidebar
+                  activeArchive={archive}
+                  archives={[archive]}
+                  collapsed={collapsed}
+                  expandedContentRef={expandedContentRef}
+                  resizable={collapseAvailable}
+                  width={width}
+                  onWidthChange={setWidth}
+                  onWidthCommit={commitWidth}
+                  navigationRef={sidebarNavigationRef}
+                  folderEntries={[]}
+                  folderSort="name"
+                  location={location}
+                  onCreateFolder={() => undefined}
+                  onDeleteFolder={() => undefined}
+                  onFolderSortChange={() => undefined}
+                  onLocationChange={setLocation}
+                  onManageArchives={() => undefined}
+                  onRevealArchive={() => undefined}
+                  onMoveFolder={() => undefined}
+                  onOpenAbout={() => undefined}
+                  onOpenSettings={() => undefined}
+                  onRenameFolder={() => undefined}
+                  onSwitchArchive={() => undefined}
+                />
+              </>
+            }
+          >
+            <h1>Library fixture</h1>
+            <button type="button" onClick={() => setReaderOpen(true)}>
+              Enter Reader
+            </button>
+            {updates ? (
+              <>
+                <button type="button" onClick={() => setDialogOpen(true)}>
+                  Open Library overlay
+                </button>
+                <div style={{ height: 1400 }} />
+                <button type="button">Last Library action</button>
+              </>
+            ) : null}
+          </PageShell>
+        )}
+        {dialogOpen ? (
+          <Dialog title="Library overlay" onClose={() => setDialogOpen(false)}>
+            <p>Overlay content</p>
+          </Dialog>
+        ) : null}
+      </WindowFrame>
     </TooltipProvider>
   );
 }

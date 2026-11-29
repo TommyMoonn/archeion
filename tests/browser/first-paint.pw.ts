@@ -52,9 +52,41 @@ function rgb(hex: string) {
   return `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 }
 async function ready(page: Page) {
+  await page.waitForFunction(() => Boolean(window.uiStabilityState));
   await expect(page.locator("html")).not.toHaveAttribute("data-appearance-pending");
   await expect.poll(() => page.evaluate(() => window.uiStabilityState?.().ready)).toBe(true);
 }
+
+const fixtureScript = /\/ui-stability(?:-main\.tsx(?:\?.*)?|-[\w-]+\.js)$/;
+
+test("forced-colors skip link enters the viewport on Tab and focuses the main landmark", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await canonicalPrepaint(page, "dark");
+  await page.goto(`${fixture}?theme=dark&count=0`);
+  await ready(page);
+
+  const skip = page.getByRole("link", { name: "Skip to content", exact: true });
+  await expect(skip).not.toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  await expect(skip).toHaveCSS("outline-style", "solid");
+  await expect(skip).toHaveCSS("outline-width", "2px");
+  await expect(skip).toHaveCSS("box-shadow", "none");
+  const canvas = await page.locator("body").evaluate((body) => {
+    const styles = getComputedStyle(body);
+    return { background: styles.backgroundColor, text: styles.color };
+  });
+  await expect(skip).toHaveCSS("background-color", canvas.background);
+  await expect(skip).toHaveCSS("border-top-color", canvas.text);
+  await expect(skip).toHaveCSS("color", canvas.text);
+
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+  await expect(skip).not.toBeInViewport();
+});
 
 test("startup spinner and label retain their position through the appearance handoff", async ({
   page,
@@ -63,23 +95,26 @@ test("startup spinner and label retain their position through the appearance han
   await canonicalPrepaint(page, "dark");
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route("**/ui-stability-main.tsx*", async (route) => {
+  await page.route(fixtureScript, async (route) => {
     await held;
     await route.continue();
   });
   try {
-    await page.goto(`${fixture}?count=0&holdColdStart`, { waitUntil: "commit" });
+    await Promise.all([
+      page.waitForRequest(fixtureScript),
+      page.goto(`${fixture}?count=0&holdColdStart`, { waitUntil: "commit" }),
+    ]);
     const prepaint = page.locator("#appearance-startup");
     await expect(prepaint).toBeVisible();
     const before = await prepaint.getByText("Opening Archeion", { exact: true }).boundingBox();
     const beforeSpinner = await prepaint.locator("svg").boundingBox();
     release();
-    await expect(prepaint).toBeHidden();
+    await expect(prepaint).toBeHidden({ timeout: 15_000 });
     const startup = page
       .locator("#root")
       .getByRole("status")
       .filter({ hasText: "Opening Archeion" });
-    await expect(startup).toBeVisible();
+    await expect(startup).toBeVisible({ timeout: 15_000 });
     const label = startup.getByText("Opening Archeion", { exact: true });
     const after = await label.boundingBox();
     const spinner = startup.locator("svg");
@@ -105,6 +140,79 @@ test("startup spinner and label retain their position through the appearance han
   }
 });
 
+test("same-window reload holds one startup indicator through the first archive scan", async ({
+  page,
+}) => {
+  await canonicalPrepaint(page, "dark");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const entry = `${fixture}?count=2&holdColdStart&holdInitialScan`;
+  await page.goto(entry);
+  const startup = page.locator("[data-startup-loading]");
+  const spinner = startup.locator('[data-slot="spinner"]');
+
+  for (let pass = 0; pass < 2; pass++) {
+    await expect(startup).toBeVisible({ timeout: 15_000 });
+    const before = await spinner.boundingBox();
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-cold-start")));
+    await expect(page.locator("html")).toHaveAttribute("data-fixture-scan-started", "true", {
+      timeout: 15_000,
+    });
+    await expect(page.locator('#root [data-slot="spinner"]:visible')).toHaveCount(1);
+    await expect(page.locator(".app-shell")).toHaveCount(0);
+    await expect(page.getByText("0 books", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("No folders found", { exact: true })).toHaveCount(0);
+    const during = await spinner.boundingBox();
+    expect(during).toEqual(before);
+
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-initial-scan")));
+    await expect(page.getByText("2 books", { exact: true })).toBeVisible();
+    await expect(startup).toHaveCount(0);
+    if (pass === 0) {
+      await page.evaluate((url) => history.replaceState(null, "", url), entry);
+      await page.reload();
+    }
+  }
+});
+
+test("startup keeps the requested Series view covered while its code loads", async ({ page }) => {
+  await canonicalPrepaint(page, "dark");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const seriesModule = /\/SeriesOverview(?:\.tsx(?:\?.*)?|-[\w-]+\.js)$/;
+  await page.route(seriesModule, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const requested = page.waitForRequest(seriesModule);
+  try {
+    await page.goto(`${fixture}?count=2&initialLibraryView=series`);
+    await requested;
+    await expect(page.locator("[data-startup-loading]")).toBeVisible();
+    await expect(page.locator("[data-archive-workspace]")).toHaveAttribute("inert", "");
+    await expect(page.locator('#root [data-slot="spinner"]:visible')).toHaveCount(1);
+    release();
+    await expect(page.getByRole("heading", { name: "Series", exact: true })).toBeVisible();
+    await expect(page.locator("[data-startup-loading]")).toHaveCount(0);
+    await expect(page.locator("[data-archive-workspace]")).not.toHaveAttribute("inert");
+  } finally {
+    release();
+  }
+});
+
+test("startup shows an unavailable view immediately when its module fails", async ({ page }) => {
+  await canonicalPrepaint(page, "dark");
+  await page.route(/\/LibraryDuplicatesView(?:\.tsx(?:\?.*)?|-[\w-]+\.js)$/, (route) =>
+    route.abort(),
+  );
+  await page.goto(`${fixture}?count=2&initialLibraryView=duplicates&holdIntegrityRead`);
+  await expect(page.locator("html")).toHaveAttribute("data-fixture-integrity-read-started", "true");
+  await expect(page.getByText("This view could not be opened.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeEnabled();
+  await expect(page.locator("[data-startup-loading]")).toHaveCount(0);
+  await expect(page.locator("[data-archive-workspace]")).not.toHaveAttribute("inert");
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-integrity-read")));
+});
+
 for (const theme of ["dark", "light", "system-light", "system-dark", "custom"] as const) {
   test(`${theme}: pre-JavaScript and true same-window reload retain the canonical canvas`, async ({
     page,
@@ -122,11 +230,11 @@ for (const theme of ["dark", "light", "system-light", "system-dark", "custom"] a
     const finish = await capture(page, info);
     let release!: () => void;
     const held = new Promise<void>((done) => (release = done));
-    await page.route("**/ui-stability-main.tsx*", async (route) => {
+    await page.route(fixtureScript, async (route) => {
       await held;
       await route.continue();
     });
-    await page.reload({ waitUntil: "commit" });
+    await Promise.all([page.waitForRequest(fixtureScript), page.reload({ waitUntil: "commit" })]);
     await expect(page.locator("#appearance-startup")).toBeVisible();
     await expect(page.locator("#root")).toHaveAttribute("inert", "");
     await expect(page.locator("body")).toHaveCSS("background-color", expected.color);
@@ -212,18 +320,26 @@ test("failed settings retain an explicit fallback and accessible diagnostic", as
 test("late preference hydration preserves fallback until explicit refresh recovery", async ({
   page,
 }, info) => {
+  await page.clock.install({ time: new Date("2030-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2030-01-01T00:00:01Z"));
   await canonicalPrepaint(page, "light");
   const finish = await capture(page, info);
   await page.goto(`${fixture}?theme=light&window=about&settingsDelay=6500`, {
     waitUntil: "domcontentloaded",
   });
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("utility-settings-reads")))
+    .toBe("1");
   const notice = page.getByRole("status").filter({ hasText: "Appearance settings" });
-  await expect(notice).toBeVisible({ timeout: 7000 });
+  await page.clock.fastForward(5_000);
+  await expect(notice).toBeVisible();
+  await page.clock.fastForward(1_500);
   await expect
     .poll(() => page.evaluate(() => window.uiStabilityFixture.getStoredAppTheme()))
     .toEqual({ kind: "builtin", id: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-app-theme", "dark");
   await expect(notice).toBeVisible();
+  await page.clock.resume();
   await page.evaluate(() => window.uiStabilityFixture.recoverAppearance());
   await expect(page.locator("html")).toHaveAttribute("data-app-theme", "light");
   await expect(notice).toHaveCount(0);

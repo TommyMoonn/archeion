@@ -1,5 +1,5 @@
-/* The global focus outline belongs to the label, not its nested input.
- * Keep this unlayered until the global focus rules migrate in F.4. */
+/* The label owns the shared Input's keyboard focus indicator.
+ * This override suppresses the global outline on its nested input. */
 :root[data-focus-presentation="keyboard-navigation"] .input-shell input:focus-visible {
   outline: 0;
 }

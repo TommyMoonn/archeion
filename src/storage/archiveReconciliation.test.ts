@@ -27,6 +27,7 @@ function snapshot(rootPath: string, archiveGeneration: number): LibrarySnapshot 
     archiveRootPath: rootPath,
     books: [],
     folders: [],
+    hasData: true,
     loadState: "ready",
     revision: archiveGeneration,
     scanStatus: { status: "idle" },

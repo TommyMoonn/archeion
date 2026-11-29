@@ -1,3 +1,4 @@
+import { LoadingStatus } from "../../components/LoadingStatus";
 import { appearanceNoticeClass } from "../../components/statusStyles";
 import { SurfacePresence } from "../../components/SurfacePresence";
 import {
@@ -405,8 +406,10 @@ function createArchiveSwitchMode(archive: ArchiveState): QuickActionPaletteOutco
 function QuickActionsLoadingFallback() {
   return (
     <DeferredTransientFallback>
-      <div className="quick-actions-loading" role="status">
-        <span>Opening Quick Actions</span>
+      <div className="fixed inset-0 z-1000 grid items-start justify-items-center bg-backdrop pt-quick-actions-top">
+        <div className="rounded-menu border-standard border-solid border-line bg-surface-main px-button-standard py-field-standard-inline shadow-app-popover">
+          <LoadingStatus message="Opening Quick Actions" />
+        </div>
       </div>
     </DeferredTransientFallback>
   );

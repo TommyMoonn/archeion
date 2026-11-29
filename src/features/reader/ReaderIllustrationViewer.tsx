@@ -1,3 +1,4 @@
+import { LoadingStatus } from "../../components/LoadingStatus";
 import { Maximize2, Download, ZoomOut, ZoomIn, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
@@ -131,7 +132,7 @@ function ReaderIllustrationViewerInstance({
           tabIndex={0}
         >
           <div className="reader-illustration-viewer__canvas" style={interaction.canvasStyle}>
-            {loading ? <p role="status">Opening illustration…</p> : null}
+            {loading ? <LoadingStatus message="Opening illustration" /> : null}
             {error ? (
               <p data-tone="error" role="alert">
                 {error}

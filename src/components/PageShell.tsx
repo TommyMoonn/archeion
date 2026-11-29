@@ -10,6 +10,7 @@ type PageShellProps = {
     label: string;
   };
   mainRef?: Ref<HTMLElement>;
+  mainTargetAvailable?: boolean;
   notice?: ReactNode;
   sidebar: ReactNode;
   sidebarCollapsed?: boolean;
@@ -20,6 +21,7 @@ export function PageShell({
   children,
   importDropTarget,
   mainRef,
+  mainTargetAvailable = true,
   notice,
   sidebar,
   sidebarCollapsed = false,
@@ -27,7 +29,7 @@ export function PageShell({
 }: PageShellProps) {
   return (
     <div
-      className="app-shell has-[>[data-page-notice]]:relative data-[details-pinned=true]:docked-details-track"
+      className="app-shell grid h-dvh min-h-0 grid-cols-app-shell overflow-hidden bg-surface-main in-[[data-window-frame-content]]:h-full has-[>[data-page-notice]]:relative data-[details-pinned=true]:docked-details-track page-mobile:grid-cols-app-shell-stacked page-mobile:grid-rows-app-shell-stacked"
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-details-pinned={detailsPanel ? true : undefined}
     >
@@ -39,7 +41,7 @@ export function PageShell({
         data-import-drop-id={importDropTarget?.id}
         data-import-drop-label={importDropTarget?.label}
         data-import-drop-target={importDropTarget ? "true" : undefined}
-        id={MAIN_CONTENT_ID}
+        id={mainTargetAvailable ? MAIN_CONTENT_ID : undefined}
         ref={mainRef}
         tabIndex={-1}
       >

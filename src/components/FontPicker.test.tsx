@@ -101,7 +101,9 @@ describe("FontPicker", () => {
     expect(trigger().getAttribute("aria-busy")).toBe("true");
     await open();
     await query("Arial");
-    expect(container.querySelector('[role="status"]')?.textContent).toBe("Loading fonts…");
+    expect(
+      container.querySelector('[role="status"][aria-label="Loading fonts"]')?.textContent,
+    ).toBe("");
     expect(options()).toEqual([]);
     render({ catalogLoading: false, installedFamilies: ["Arial"] });
     expect(trigger().getAttribute("aria-busy")).toBeNull();

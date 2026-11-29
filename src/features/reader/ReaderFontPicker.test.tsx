@@ -104,7 +104,7 @@ describe("Reader font picker", () => {
     expect(trigger().textContent).toBe("Missing Family");
     act(() => trigger().click());
     await query("Missing");
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("Loading fonts…");
+    expect(host.querySelector('[role="status"][aria-label="Loading fonts"]')?.textContent).toBe("");
     render({ catalogLoading: false });
     expect(trigger().textContent).toBe("Missing Family (Unavailable)");
     expect(options()[0].getAttribute("aria-disabled")).toBe("true");

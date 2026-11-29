@@ -23,6 +23,7 @@ function createScanStatusSource() {
     archiveRootPath: "D:\\Books",
     books: [],
     folders: [],
+    hasData: true,
     loadState: "ready",
     revision: 1,
     scanStatus: { status: "idle" },

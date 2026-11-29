@@ -163,9 +163,7 @@ export const SeriesOverview = memo(function SeriesOverview({
           searchAriaKeyShortcuts,
         }}
         searchInputRef={setSeriesSearchRef}
-        resultLabel={
-          surfaceState === "loading" ? "Loading series" : `${visibleEntries.length} series`
-        }
+        resultLabel={surfaceState === "loading" ? undefined : `${visibleEntries.length} series`}
       />
 
       <div

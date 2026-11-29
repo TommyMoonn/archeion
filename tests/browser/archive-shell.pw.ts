@@ -60,6 +60,8 @@ test("Archive Manager retains native control calls and real drag hit areas", asy
     ["Close window", "plugin:window|close"],
   ]) {
     const button = page.getByRole("button", { name, exact: true });
+    await expect(button).toHaveCSS("width", "42px");
+    await expect(button).toHaveCSS("height", "32px");
     expect(
       await button.evaluate((element) => element.closest("[data-tauri-drag-region]")),
     ).toBeNull();
@@ -128,6 +130,7 @@ test("Archive Manager keeps create validation visible and associated in forced c
 test("Archive rescan keeps its warning and native confirmation focus", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 620 });
   await page.goto("/tests/browser/fixtures/ui-stability.html?count=2&motion=off");
+  await page.waitForFunction(() => Boolean(window.uiStabilityState?.().ready));
   const trigger = page.getByRole("button", { name: "Rescan archive", exact: true });
   await expect(trigger).toHaveCSS("height", "32px");
   await trigger.press("Enter");
@@ -277,6 +280,7 @@ test("Archive Manager keeps its registry error and recovery actions readable in 
   );
   const mark = await systemColor(page, "Mark");
   await expect(message).toHaveCSS("background-color", mark);
-  await expect(page.getByText("No saved archives", { exact: true })).toBeInViewport();
+  await expect(message).toBeInViewport();
+  await expect(page.getByText("No saved archives", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open folder as archive" })).toBeVisible();
 });

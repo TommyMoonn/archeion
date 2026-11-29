@@ -98,6 +98,10 @@ test("dictionary search and keyboard filtering distinguish an empty catalog from
   await expect(page.getByRole("button", { name: "Refresh catalog" })).toBeVisible();
   await page.goto(`${dictionaryFixture}&dictionary-state=loading`);
   await expect(
-    page.getByRole("status").filter({ hasText: "Loading available dictionaries" }),
+    page.getByRole("status", { name: "Loading dictionaries", exact: true }),
   ).toBeVisible();
+  await expect(page.getByText("No catalog has been loaded yet.", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("No dictionaries match this search.", { exact: true })).toHaveCount(
+    0,
+  );
 });

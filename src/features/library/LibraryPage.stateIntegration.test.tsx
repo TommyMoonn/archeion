@@ -42,8 +42,13 @@ describe("LibraryPage shell state integration", () => {
       loadingContent?.querySelector('[role="status"][aria-label="Loading library"]'),
     ).not.toBeNull();
 
+    expect(shell?.textContent).not.toContain("0 books");
+    expect(sidebar?.textContent).not.toContain("No folders found");
+
     act(() => loadController.publishModel([], []));
 
+    expect(shell?.textContent).toContain("0 books");
+    expect(sidebar?.textContent).toContain("No folders found");
     expect(session.container.querySelector(".app-shell")).toBe(outerShell);
     expect(session.container.querySelector(".page-shell")).toBe(shell);
     expect(session.container.querySelector(".sidebar")).toBe(sidebar);
@@ -53,6 +58,11 @@ describe("LibraryPage shell state integration", () => {
     expect(emptyContent?.className).toBe(loadingContent?.className);
     expect(emptyContent?.getAttribute("data-surface-state")).toBe("empty");
     expect(emptyContent?.querySelector(".empty-state")).not.toBeNull();
+
+    act(() => loadController.startLoading());
+    expect(emptyContent?.getAttribute("data-surface-state")).toBe("empty");
+    expect(shell?.textContent).toContain("0 books");
+    expect(sidebar?.textContent).toContain("No folders found");
   });
 
   it("keeps the last ready books rendered while a rescan is active", async () => {
@@ -190,6 +200,7 @@ describe("LibraryPage shell state integration", () => {
       loadingContent?.querySelector('[role="status"][aria-label="Loading folders"]'),
     ).not.toBeNull();
     expect(loadingContent?.textContent).not.toContain("No folders");
+    expect(shell?.textContent).not.toContain("0 folders");
 
     act(() => loadController.publishModel([], []));
 
@@ -263,6 +274,8 @@ describe("LibraryPage shell state integration", () => {
       loadingContent?.querySelector('[role="status"][aria-label="Loading series"]'),
     ).not.toBeNull();
     expect(loadingContent?.textContent).not.toContain("No series metadata");
+    expect(shell?.textContent).not.toContain("0 series");
+    expect(shell?.textContent).not.toContain("Loading series");
 
     act(() => loadController.publishModel([], []));
 

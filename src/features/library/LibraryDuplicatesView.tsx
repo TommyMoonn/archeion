@@ -1,3 +1,4 @@
+import { useArchivePresentation } from "../../app/archivePresentation";
 import { collectionContent } from "../../components/collectionPresentation";
 import { Alert } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
@@ -144,6 +145,7 @@ export function LibraryDuplicatesView({
   onReveal,
   state,
 }: LibraryDuplicatesViewProps) {
+  const parentLoading = Boolean(useArchivePresentation()?.publishInitialDestination);
   const snapshot = state.snapshot;
   const groups = resolveDuplicateGroups(books, snapshot);
   const initialLoading = (state.status === "idle" || state.status === "loading") && !snapshot;
@@ -159,10 +161,11 @@ export function LibraryDuplicatesView({
       <LibraryIntegrityHeader
         kind="duplicates"
         refreshing={refreshing}
+        pending={initialLoading}
         onRefresh={onRefresh}
         resultLabel={
           initialLoading
-            ? "Checking EPUB files"
+            ? undefined
             : failedWithoutSnapshot
               ? "Analysis unavailable"
               : groupCountLabel
@@ -189,7 +192,9 @@ export function LibraryDuplicatesView({
           </Alert>
         ) : null}
         {initialLoading ? (
-          <CollectionLoading message={"Checking for duplicate EPUBs"} />
+          parentLoading ? null : (
+            <CollectionLoading message={"Checking for duplicate EPUBs"} />
+          )
         ) : failedWithoutSnapshot ? (
           <EmptyState
             role="alert"

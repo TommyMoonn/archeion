@@ -91,6 +91,7 @@ const merge = extendTailwindMerge({
     },
     classGroups: {
       "border-w": ["border-standard"],
+      "font-weight": ["font-regular"],
       leading: ["leading-inherit", "leading-archive-form-description"],
       transition: ["transition-icon-action", "details-cover-action-transition"],
     },

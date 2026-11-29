@@ -217,11 +217,20 @@ describe("DictionarySettingsView", () => {
     expect(button(container, "Installed (2)")).toBeInstanceOf(HTMLButtonElement);
   });
 
-  it("does not present an unknown registry count as zero", () => {
-    const container = renderView(controller({ registry: null, registryState: "loading" }));
+  it("waits for the installed registry before classifying catalog entries", () => {
+    for (const catalogState of ["loading", "ready"] as const) {
+      const container = renderView(
+        controller({ catalogState, registry: null, registryState: "loading" }),
+      );
 
-    expect(button(container, "Installed")).toBeInstanceOf(HTMLButtonElement);
-    expect(container.textContent).not.toContain("Installed (0)");
+      expect(button(container, "Installed")).toBeInstanceOf(HTMLButtonElement);
+      expect(container.textContent).not.toContain("Installed (0)");
+      expect(container.textContent).not.toContain("Loading dictionaries");
+      expect(
+        container.querySelectorAll('[role="status"][aria-label="Loading dictionaries"]'),
+      ).toHaveLength(1);
+      expect(renderedCatalogIds(container)).toEqual([]);
+    }
   });
 
   it("shows zero only after an empty registry is known", () => {
@@ -730,7 +739,7 @@ describe("DictionarySettingsView", () => {
       },
     });
     const container = renderView(value);
-    act(() => button(container, "Installed (0)").click());
+    act(() => button(container, "Installed").click());
 
     expect(container.textContent).toContain("Recovery failed");
     act(() => button(container, "Try recovery").click());

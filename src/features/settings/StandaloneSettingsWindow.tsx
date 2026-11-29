@@ -13,7 +13,7 @@ export function SettingsWindow() {
 
   return (
     <div
-      className="utility-window-ready contents"
+      className="contents"
       data-utility-content
       data-utility-ready={initializationState === "ready" || undefined}
     >

@@ -1,3 +1,4 @@
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
@@ -404,6 +405,15 @@ export function DictionarySettingsView({
   const successfulRemovalFocusRef = useRef<readonly string[] | null>(null);
   const dictionaries = controller.registry?.dictionaries ?? EMPTY_DICTIONARIES;
   const catalogEntries = controller.catalog?.entries ?? [];
+  const registryReady =
+    controller.registryState === "ready" && controller.registry?.status === "ready";
+  const catalogReady = controller.catalogState === "ready";
+  const loadingResults =
+    (controller.registryState === "loading" && !controller.registry) ||
+    (registryReady &&
+      view !== "installed" &&
+      !controller.catalog &&
+      (controller.catalogState === "idle" || controller.catalogState === "loading"));
   const registeredCatalogIds = new Set(
     dictionaries.flatMap((dictionary) => (dictionary.catalogId ? [dictionary.catalogId] : [])),
   );
@@ -423,7 +433,7 @@ export function DictionarySettingsView({
             ]),
           );
   const filteredCatalogEntries =
-    view === "installed"
+    view === "installed" || !registryReady
       ? []
       : notInstalledCatalogEntries.filter((entry) =>
           dictionaryMetadataMatchesQuery(dictionaryQuery, [
@@ -441,6 +451,8 @@ export function DictionarySettingsView({
   const hasQuery = dictionaryQuery.trim().length > 0;
   const queryHasNoMatches =
     hasQuery &&
+    registryReady &&
+    (view === "installed" || catalogReady) &&
     selectedViewHasData &&
     filteredDictionaries.length === 0 &&
     filteredCatalogEntries.length === 0;
@@ -532,7 +544,7 @@ export function DictionarySettingsView({
           options={[
             { label: "All", value: "all" },
             {
-              label: controller.registry ? `Installed (${dictionaries.length})` : "Installed",
+              label: registryReady ? `Installed (${dictionaries.length})` : "Installed",
               value: "installed",
             },
             { label: "Not installed", value: "not-installed" },
@@ -558,102 +570,101 @@ export function DictionarySettingsView({
         className="grid min-w-0 gap-dialog-copy"
         role="region"
       >
-        {view !== "installed" && controller.catalogError ? (
-          <Alert className={noticeClass} data-tone="error">
-            <p>{controller.catalogError}</p>
-            <Button
-              onClick={() => void controller.refreshCatalog()}
-              size="compact"
-              variant="secondary"
-            >
-              Try again
-            </Button>
-          </Alert>
-        ) : null}
-        {view !== "installed" && controller.catalogState === "loading" ? (
-          <p className="m-0 flex items-center gap-control-gap text-muted text-meta" role="status">
-            <Spinner aria-hidden="true" data-visible="true" />
-            Loading available dictionaries…
-          </p>
-        ) : null}
-        {view !== "installed" &&
-        controller.catalogState === "ready" &&
-        catalogEntries.length === 0 ? (
-          <Empty className={`${noticeClass} flex-row`}>
-            <p>No catalog has been loaded yet.</p>
-            <Button onClick={() => void controller.refreshCatalog()} size="compact">
-              Refresh catalog
-            </Button>
-          </Empty>
-        ) : null}
-        {view !== "installed" && controller.catalog?.cacheWarning ? (
-          <p className="m-0 text-muted text-meta wrap-anywhere">
-            {controller.catalog.cacheWarning}
-          </p>
-        ) : null}
-        {view !== "not-installed" && controller.registryState === "loading" ? (
-          <p className="m-0 flex items-center gap-control-gap text-muted text-meta" role="status">
-            <Spinner aria-hidden="true" data-visible="true" />
-            Loading installed dictionaries…
-          </p>
-        ) : null}
-        {view !== "not-installed" && controller.registryError ? (
-          <p className="m-0 text-danger text-meta wrap-anywhere" role="alert" data-tone="error">
-            {controller.registryError}
-          </p>
-        ) : null}
-        {view !== "not-installed" && controller.registry?.status === "recovery-required" ? (
-          <Alert className={noticeClass} data-tone="error">
-            <p>
-              {controller.registry.recovery?.message ?? "Dictionary storage requires recovery."}
-            </p>
-            <Button
-              busy={controller.recovering}
-              disabled={controller.recovering}
-              onClick={() => void controller.recoverResources()}
-              size="compact"
-              variant="secondary"
-            >
-              Try recovery
-            </Button>
-          </Alert>
-        ) : null}
-        {view === "installed" &&
-        controller.registryState === "ready" &&
-        controller.registry?.status === "ready" &&
-        dictionaries.length === 0 ? (
-          <EmptyDescription role="status">No dictionaries are installed.</EmptyDescription>
-        ) : null}
-        {view === "not-installed" &&
-        controller.catalogState === "ready" &&
-        catalogEntries.length > 0 &&
-        notInstalledCatalogEntries.length === 0 ? (
-          <EmptyDescription role="status">All catalog dictionaries are installed.</EmptyDescription>
-        ) : null}
-        {queryHasNoMatches ? (
-          <EmptyDescription role="status">No dictionaries match this search.</EmptyDescription>
-        ) : null}
-        {filteredDictionaries.map(({ dictionary, index }) => (
-          <InstalledDictionaryRow
-            controller={controller}
-            dictionary={dictionary}
-            index={index}
-            key={dictionary.id}
-            onRequestRemove={(selected, trigger) => {
-              successfulRemovalFocusRef.current = null;
-              setRemoveTrigger(trigger);
-              setRemoving(selected);
-            }}
-            removeButtonRef={(element) => {
-              if (element) removeButtonRefs.current.set(dictionary.id, element);
-              else removeButtonRefs.current.delete(dictionary.id);
-            }}
-            total={dictionaries.length}
-          />
-        ))}
-        {filteredCatalogEntries.map((entry) => (
-          <CatalogDictionaryRow controller={controller} entry={entry} key={entry.id} />
-        ))}
+        {loadingResults ? (
+          <div className="grid min-h-control-standard place-items-center">
+            <LoadingStatus message="Loading dictionaries" />
+          </div>
+        ) : (
+          <>
+            {view !== "installed" && controller.catalogError ? (
+              <Alert className={noticeClass} data-tone="error">
+                <p>{controller.catalogError}</p>
+                <Button
+                  onClick={() => void controller.refreshCatalog()}
+                  size="compact"
+                  variant="secondary"
+                >
+                  Try again
+                </Button>
+              </Alert>
+            ) : null}
+            {view !== "installed" &&
+            controller.catalogState === "ready" &&
+            catalogEntries.length === 0 ? (
+              <Empty className={`${noticeClass} flex-row`}>
+                <p>No catalog has been loaded yet.</p>
+                <Button onClick={() => void controller.refreshCatalog()} size="compact">
+                  Refresh catalog
+                </Button>
+              </Empty>
+            ) : null}
+            {view !== "installed" && controller.catalog?.cacheWarning ? (
+              <p className="m-0 text-muted text-meta wrap-anywhere">
+                {controller.catalog.cacheWarning}
+              </p>
+            ) : null}
+            {controller.registryError ? (
+              <p className="m-0 text-danger text-meta wrap-anywhere" role="alert" data-tone="error">
+                {controller.registryError}
+              </p>
+            ) : null}
+            {controller.registry?.status === "recovery-required" ? (
+              <Alert className={noticeClass} data-tone="error">
+                <p>
+                  {controller.registry.recovery?.message ?? "Dictionary storage requires recovery."}
+                </p>
+                <Button
+                  busy={controller.recovering}
+                  disabled={controller.recovering}
+                  onClick={() => void controller.recoverResources()}
+                  size="compact"
+                  variant="secondary"
+                >
+                  Try recovery
+                </Button>
+              </Alert>
+            ) : null}
+            {view === "installed" &&
+            controller.registryState === "ready" &&
+            controller.registry?.status === "ready" &&
+            dictionaries.length === 0 ? (
+              <EmptyDescription role="status">No dictionaries are installed.</EmptyDescription>
+            ) : null}
+            {view === "not-installed" &&
+            registryReady &&
+            catalogReady &&
+            catalogEntries.length > 0 &&
+            notInstalledCatalogEntries.length === 0 ? (
+              <EmptyDescription role="status">
+                All catalog dictionaries are installed.
+              </EmptyDescription>
+            ) : null}
+            {queryHasNoMatches ? (
+              <EmptyDescription role="status">No dictionaries match this search.</EmptyDescription>
+            ) : null}
+            {filteredDictionaries.map(({ dictionary, index }) => (
+              <InstalledDictionaryRow
+                controller={controller}
+                dictionary={dictionary}
+                index={index}
+                key={dictionary.id}
+                onRequestRemove={(selected, trigger) => {
+                  successfulRemovalFocusRef.current = null;
+                  setRemoveTrigger(trigger);
+                  setRemoving(selected);
+                }}
+                removeButtonRef={(element) => {
+                  if (element) removeButtonRefs.current.set(dictionary.id, element);
+                  else removeButtonRefs.current.delete(dictionary.id);
+                }}
+                total={dictionaries.length}
+              />
+            ))}
+            {filteredCatalogEntries.map((entry) => (
+              <CatalogDictionaryRow controller={controller} entry={entry} key={entry.id} />
+            ))}
+          </>
+        )}
       </div>
 
       <SurfacePresence>

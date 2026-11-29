@@ -978,7 +978,7 @@ function LibraryPageContent({ archive }: { archive: ReadyArchiveState }) {
           canManageFolders: true,
           canRevealFolders: true,
           entries: folderEntries,
-          isLoading: booksLoadState.status === "loading",
+          isLoading: books === undefined,
           onCreate: dialogActions.openCreateFolder,
           onDelete: requestDeleteFolder,
           onMove: openMoveFolder,
@@ -1000,8 +1000,7 @@ function LibraryPageContent({ archive }: { archive: ReadyArchiveState }) {
           id: "current-library-surface",
           label: currentFolder?.name ?? "Archive root",
         }}
-        isImporting={bookActions.isImporting}
-        isLoading={booksLoadState.status === "loading"}
+        loadFailed={books === undefined && booksLoadState.status === "error"}
         location={navigation.location}
         mainRef={navigation.pageShellRef}
         focusOwnershipKey={`${activeArchive.id}:${libraryLocationKey(navigation.location)}`}
@@ -1032,7 +1031,7 @@ function LibraryPageContent({ archive }: { archive: ReadyArchiveState }) {
         }}
         seriesOverviewProps={{
           entries: seriesEntries,
-          isLoading: booksLoadState.status === "loading",
+          isLoading: books === undefined,
           onClearSearch: clearSeriesSearch,
           onOpen: openSeries,
           onReturnFocusComplete: completeSeriesReturnFocus,
@@ -1056,6 +1055,7 @@ function LibraryPageContent({ archive }: { archive: ReadyArchiveState }) {
           canRevealFolders: true,
           folderSort: foldersDisplayPreferences.sortBy,
           folderEntries,
+          foldersKnown: folders !== undefined,
           location: navigation.location,
           onCreateFolder: dialogActions.openCreateFolder,
           onDeleteFolder: requestDeleteFolder,
@@ -1092,7 +1092,7 @@ function LibraryPageContent({ archive }: { archive: ReadyArchiveState }) {
           onViewChange: changeView,
           query: navigation.query,
           searchAriaKeyShortcuts: focusSearchAriaKeyShortcuts,
-          resultCount: visibleBooks.length,
+          resultCount: books === undefined ? undefined : visibleBooks.length,
           searchInputRef: navigation.searchInputRef,
           selectionMode,
           sort: effectiveSort,

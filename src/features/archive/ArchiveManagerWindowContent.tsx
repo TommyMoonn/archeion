@@ -22,7 +22,7 @@ import { Alert } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button as UiButton } from "../../components/ui/button";
 import { Empty, EmptyDescription } from "../../components/ui/empty";
-import { Spinner } from "../../components/ui/spinner";
+import { ArchiveManagerWindowLoading } from "./ArchiveManagerWindowLoading";
 import type { ArchiveState } from "../../stores/archiveStore";
 import { archiveStore } from "../../stores/archiveStore";
 import type { KnownArchive } from "../../types/archive";
@@ -354,6 +354,8 @@ export function ArchiveManagerWindowContent({
       : null;
   const isLoading = state.status === "loading";
 
+  if (isLoading && sortedArchives.length === 0) return <ArchiveManagerWindowLoading />;
+
   function resetCreateForm() {
     setArchiveName("");
     setLocationPath("");
@@ -380,15 +382,11 @@ export function ArchiveManagerWindowContent({
               />
             ))}
           </div>
-        ) : isLoading ? (
-          <div className="grid flex-1 place-items-center text-muted">
-            <Spinner aria-label="Loading archives" className="size-6 stroke-2" data-visible />
-          </div>
-        ) : (
+        ) : state.status !== "error" ? (
           <Empty className="m-auto max-w-archive-empty self-center px-button-standard py-dialog-panel text-center">
             <EmptyDescription className="leading-field-compact">No saved archives</EmptyDescription>
           </Empty>
-        )
+        ) : null
       }
     >
       <div className="grid justify-items-center gap-button-standard text-center">

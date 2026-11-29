@@ -25,6 +25,8 @@ User-facing instructions are published in the
 - [Release operations](RELEASING.md) covers version changes, release notes,
   signing, installer staging, and publication.
 
+- [Loading and data states](LOADING-STATES.md) defines readiness, loading feedback, and empty-state rules for desktop windows.
+
 ## Technical references
 
 - [Annotation export format](annotation-export-format.md) defines the versioned

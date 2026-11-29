@@ -624,6 +624,7 @@ describe("LibraryPage navigation and archive loading", () => {
             updatedAt: "1",
           },
         ],
+        hasData: true,
         loadState: "ready",
       });
       await Promise.resolve();

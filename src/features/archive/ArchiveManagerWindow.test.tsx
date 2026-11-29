@@ -150,7 +150,9 @@ describe("ArchiveManagerWindow", () => {
     });
 
     const main = container.querySelector("main");
-    const skipLink = container.querySelector<HTMLAnchorElement>(".skip-link");
+    const skipLink = container.querySelector<HTMLAnchorElement>(
+      `a[href="#${ARCHIVE_MANAGER_MAIN_CONTENT_ID}"]`,
+    );
 
     expect(container.querySelectorAll("main")).toHaveLength(1);
     expect(main?.id).toBe(ARCHIVE_MANAGER_MAIN_CONTENT_ID);
@@ -176,7 +178,7 @@ describe("ArchiveManagerWindow", () => {
       "Archives could not be loaded. Close and reopen Archive Manager to try again.",
     );
     expect(markup).not.toContain("C:\\Private");
-    expect(markup).toContain("No saved archives");
+    expect(markup).not.toContain("No saved archives");
   });
 
   it("distinguishes registry loading from a ready empty archive list", () => {
@@ -195,7 +197,7 @@ describe("ArchiveManagerWindow", () => {
 
     expect(loadingMarkup).toContain('aria-busy="true"');
     expect(loadingMarkup).toContain('role="status"');
-    expect(loadingMarkup).toContain('aria-label="Loading archives"');
+    expect(loadingMarkup).toContain('aria-label="Loading Archive Manager"');
     expect(loadingMarkup).not.toContain("No saved archives");
     expect(emptyMarkup).not.toContain('aria-busy="true"');
     expect(emptyMarkup).toContain("No saved archives");

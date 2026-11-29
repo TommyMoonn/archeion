@@ -272,7 +272,7 @@ describe("App window mode and startup shell ownership", () => {
     await renderApp();
     expect(mocks.initializeMainStartup).not.toHaveBeenCalled();
     expect(mocks.listener).toBeNull();
-    expect(container?.querySelector(".window-app--main-shell")).toBeNull();
+    expect(container?.querySelector('[data-window-frame="main"]')).toBeNull();
     expect(container?.querySelector('[data-testid="archive-manager-root"]')).toBeNull();
 
     await act(async () =>
@@ -395,7 +395,7 @@ describe("App window mode and startup shell ownership", () => {
     expect(
       Array.from(status?.querySelectorAll("button") ?? [], (button) => button.textContent),
     ).toEqual(["Retry", "Quit"]);
-    expect(container?.querySelector(".window-app--main-shell")).toBeNull();
+    expect(container?.querySelector('[data-window-frame="main"]')).toBeNull();
     expect(container?.querySelector('[data-testid="router"]')).toBeNull();
     expect(mocks.startUpdateRuntime).not.toHaveBeenCalled();
   });
@@ -557,7 +557,7 @@ describe("App window mode and startup shell ownership", () => {
     expect(mocks.getLibraryStorage).not.toHaveBeenCalled();
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(mocks.providerStorages.at(-1)).toBe(storage);
-    expect(container?.querySelector(".window-app--main-shell")).not.toBeNull();
+    expect(container?.querySelector('[data-window-frame="main"]')).not.toBeNull();
     expect(container?.querySelector('[data-testid="router"]')).not.toBeNull();
     expect(container?.querySelector(".reader-status-page")).toBeNull();
   });

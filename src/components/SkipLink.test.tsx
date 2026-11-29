@@ -40,7 +40,7 @@ describe("SkipLink", () => {
       );
     });
 
-    const link = container.querySelector<HTMLAnchorElement>(".skip-link");
+    const link = container.querySelector("a");
     const main = container.querySelector<HTMLElement>("main");
 
     expect(link?.getAttribute("href")).toBe(`#${MAIN_CONTENT_ID}`);
@@ -63,7 +63,7 @@ describe("SkipLink", () => {
       root?.render(<SkipLink targetId="missing-main" />);
     });
 
-    const link = container.querySelector<HTMLAnchorElement>(".skip-link");
+    const link = container.querySelector("a");
     const event = new MouseEvent("click", { bubbles: true, cancelable: true });
 
     act(() => link?.dispatchEvent(event));

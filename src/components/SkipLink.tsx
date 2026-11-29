@@ -20,7 +20,12 @@ export function SkipLink({ targetId }: SkipLinkProps) {
   };
 
   return (
-    <a className="skip-link" href={`#${targetId}`} onClick={focusTarget}>
+    <a
+      className="fixed z-1300 inset-bs-skip-link-top start-skip-link-start border border-solid border-line rounded-control bg-surface-raised px-skip-link-inline py-skip-link-block font-semibold text-text-strong no-underline shadow-app-popover skip-link-offscreen focus-visible:transform-none"
+      data-slot="skip-link"
+      href={`#${targetId}`}
+      onClick={focusTarget}
+    >
       Skip to content
     </a>
   );

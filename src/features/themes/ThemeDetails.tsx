@@ -17,7 +17,7 @@ const paneClass =
   "h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-stable bg-canvas pb-theme-details-bottom pl-theme-details-left pr-theme-window pt-theme-header-top theme-manager-stacked:pl-theme-window-narrow theme-manager-stacked:pr-theme-window-narrow";
 const statusClass = "rounded-pill px-field-compact-inline py-theme-preview-mark";
 const copyClass =
-  "m-0 max-w-dialog-description wrap-anywhere text-pretty leading-field-standard text-muted";
+  "m-0 max-w-readable-copy wrap-anywhere text-pretty leading-field-standard text-muted";
 
 export function ThemeDetails({ controller }: ThemeDetailsProps) {
   const entry = controller.selectedEntry;

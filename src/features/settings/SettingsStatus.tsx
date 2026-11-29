@@ -72,10 +72,6 @@ export function SettingsStatus({ onDismiss, persistenceStatus, status }: Setting
     );
   }
 
-  if (persistenceStatus.status === "loading") {
-    return <StatusMessage message="Loading settings." tone="neutral" />;
-  }
-
   if (persistenceStatus.status === "error") {
     return <StatusMessage message={persistenceStatus.error} tone="error" />;
   }
