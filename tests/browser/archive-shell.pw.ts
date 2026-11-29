@@ -280,6 +280,7 @@ test("Archive Manager keeps its registry error and recovery actions readable in 
   );
   const mark = await systemColor(page, "Mark");
   await expect(message).toHaveCSS("background-color", mark);
-  await expect(page.getByText("No saved archives", { exact: true })).toBeInViewport();
+  await expect(message).toBeInViewport();
+  await expect(page.getByText("No saved archives", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open folder as archive" })).toBeVisible();
 });

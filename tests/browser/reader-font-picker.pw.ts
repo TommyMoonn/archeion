@@ -126,9 +126,11 @@ test("a missing saved Reader family is neutral while loading and preserved when 
   await expect(trigger(page)).toHaveAttribute("aria-busy", "true");
   await trigger(page).click();
   await search(page).fill("Missing");
-  await expect(page.locator(".font-picker__popover").getByRole("status")).toHaveText(
-    "Loading fonts…",
-  );
+  await expect(
+    page
+      .locator(".font-picker__popover")
+      .getByRole("status", { name: "Loading fonts", exact: true }),
+  ).toBeVisible();
   await page.evaluate(() => window.readerFontFixture.completeCatalog());
   const missing = page.getByRole("option", { name: "Missing Reader Family (Unavailable)" });
   await expect(missing).toHaveAttribute("aria-disabled", "true");
