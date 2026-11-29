@@ -31,3 +31,38 @@ test("animation waits fail locally with target and play-state diagnostics", asyn
   expect(completion).toContain('"state":"paused"');
   expect(completion).toContain("opacity");
 });
+
+test("completion waits settle cancelled animations without overlooking replacements", async ({
+  page,
+}) => {
+  await page.setContent('<div class="wait-target">content</div>');
+  await page.evaluate(installAnimationWaits);
+  await page.evaluate(async () => {
+    const node = document.querySelector("div")!;
+    const animation = node.animate({ opacity: [0, 1] }, 100);
+    animation.pause();
+    const completion = window.animationWaits.finish([node]);
+    animation.cancel();
+    await completion;
+  });
+  const replacement = await page.evaluate(async () => {
+    const node = document.querySelector("div")!;
+    const original = node.animate({ opacity: [0, 1] }, 100);
+    original.pause();
+    const completion = window.animationWaits.finish([node], 50);
+    const next = node.animate({ transform: ["scale(0.9)", "scale(1)"] }, 100);
+    next.pause();
+    original.cancel();
+    try {
+      await completion;
+    } catch (error) {
+      return String(error);
+    } finally {
+      next.cancel();
+    }
+    throw new Error("Paused replacement animation was accepted");
+  });
+  expect(replacement).toContain("Animation completion timed out");
+  expect(replacement).toContain('"state":"paused"');
+  expect(replacement).toContain("transform");
+});
