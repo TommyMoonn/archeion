@@ -316,12 +316,15 @@ export function DictionaryToggleFixture() {
     cancelDownload: async () => {
       setOperation(null);
     },
-    catalog: {
-      schemaVersion: 1,
-      entries: state === "empty" ? [] : [catalogEntry],
-      source: "cache",
-      cacheWarning: null,
-    },
+    catalog:
+      state === "loading"
+        ? null
+        : {
+            schemaVersion: 1,
+            entries: state === "empty" ? [] : [catalogEntry],
+            source: "cache",
+            cacheWarning: null,
+          },
     catalogError: state === "error" ? "Catalog refresh failed" : null,
     catalogOperation: operation,
     catalogState: state === "loading" ? "loading" : "ready",
