@@ -1,8 +1,5 @@
 // @vitest-environment happy-dom
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -74,7 +71,7 @@ function renderProgress(overrides: Partial<React.ComponentProps<typeof ReaderPro
   return {
     onRender,
     onSeek,
-    progress: container.querySelector<HTMLElement>(".reader-progress")!,
+    progress: container.querySelector<HTMLElement>("[data-reader-progress]")!,
     rerender,
     resolveSeekPreview,
   };
@@ -136,7 +133,7 @@ describe("ReaderProgressBar", () => {
     flushFrame();
     expect(measure).toHaveBeenCalledOnce();
     expect(resolveSeekPreview).toHaveBeenCalledExactlyOnceWith(80);
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("80%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("80%");
   });
 
   it("does not render another preview when the resolved position is unchanged", () => {
@@ -148,7 +145,7 @@ describe("ReaderProgressBar", () => {
     act(() => progress.dispatchEvent(pointerEvent("pointermove", { clientX: 80, pointerId: 1 })));
     flushFrame();
     expect(onRender).not.toHaveBeenCalled();
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("40%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("40%");
   });
 
   it("commits the release position immediately and cancels an older queued drag preview", () => {
@@ -160,9 +157,9 @@ describe("ReaderProgressBar", () => {
       progress.dispatchEvent(pointerEvent("pointerup", { clientX: 160, pointerId: 1 }));
     });
     expect(onSeek).toHaveBeenCalledExactlyOnceWith(80);
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("80%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("80%");
     flushFrame();
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("80%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("80%");
   });
 
   it.each(["leave", "disable", "unmount"])("cancels queued hover work on %s", (reason) => {
@@ -180,17 +177,7 @@ describe("ReaderProgressBar", () => {
     flushFrame();
     expect(measure).not.toHaveBeenCalled();
     expect(resolveSeekPreview).not.toHaveBeenCalled();
-    expect(progress.querySelector(".reader-progress__preview")).toBeNull();
-  });
-
-  it("keeps the progress handle flat without changing its geometry", () => {
-    const styles = readFileSync(resolve(process.cwd(), "src/styles/features/reader.css"), "utf8");
-    const handleRule = styles.match(/\.reader-progress__handle\s*\{([^}]*)\}/s)?.[1] ?? "";
-
-    expect(handleRule).toContain("width: 0.6rem");
-    expect(handleRule).toContain("height: 0.6rem");
-    expect(handleRule).toContain("border: 2px solid var(--reader-bg)");
-    expect(handleRule).not.toContain("box-shadow");
+    expect(progress.querySelector("[data-reader-progress-preview]")).toBeNull();
   });
 
   it("keeps pending or unavailable progress noninteractive", () => {
@@ -206,9 +193,11 @@ describe("ReaderProgressBar", () => {
     expect(progress.hasAttribute("tabindex")).toBe(false);
     expect(progress.hasAttribute("data-seekable")).toBe(false);
     expect(progress.getAttribute("aria-valuenow")).toBe("32");
-    expect(progress.querySelector<HTMLElement>(".reader-progress__fill")?.style.width).toBe("32%");
-    expect(progress.querySelector(".reader-progress__preview")).toBeNull();
-    expect(progress.querySelector(".reader-progress__handle")).toBeNull();
+    expect(progress.querySelector<HTMLElement>("[data-reader-progress-fill]")?.style.width).toBe(
+      "32%",
+    );
+    expect(progress.querySelector("[data-reader-progress-preview]")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-handle]")).toBeNull();
     expect(onSeek).not.toHaveBeenCalled();
   });
 
@@ -228,7 +217,7 @@ describe("ReaderProgressBar", () => {
 
     expect(container?.textContent).toContain("32%");
     expect(container?.textContent).toContain("Chapter One");
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("32%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("32%");
   });
 
   it("shows top hover preview and handle without navigating or moving committed fill", () => {
@@ -245,9 +234,11 @@ describe("ReaderProgressBar", () => {
     expect(container?.textContent).toContain("Chapter One");
     expect(progress.getAttribute("aria-valuenow")).toBe("32");
     expect(progress.getAttribute("aria-valuetext")).toBe("32% · Chapter One");
-    expect(previewPosition(progress, ".reader-progress__preview")).toBe("25%");
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("25%");
-    expect(progress.querySelector<HTMLElement>(".reader-progress__fill")?.style.width).toBe("32%");
+    expect(previewPosition(progress, "[data-reader-progress-preview]")).toBe("25%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("25%");
+    expect(progress.querySelector<HTMLElement>("[data-reader-progress-fill]")?.style.width).toBe(
+      "32%",
+    );
   });
 
   it.each([
@@ -265,7 +256,7 @@ describe("ReaderProgressBar", () => {
 
       act(() => progress.focus());
 
-      const preview = progress.querySelector<HTMLElement>(".reader-progress__preview")!;
+      const preview = progress.querySelector<HTMLElement>("[data-reader-progress-preview]")!;
       Object.defineProperty(preview, "offsetWidth", { configurable: true, value: 100 });
       Object.defineProperty(preview, "offsetHeight", { configurable: true, value: 40 });
 
@@ -276,21 +267,6 @@ describe("ReaderProgressBar", () => {
       );
     },
   );
-
-  it("uses the measured preview anchor for both progress orientations", () => {
-    const styles = readFileSync(resolve(process.cwd(), "src/styles/features/reader.css"), "utf8");
-    const topPreviewRule =
-      styles.match(/\.reader-progress__preview\[data-placement="top"\]\s*\{([^}]*)\}/s)?.[1] ?? "";
-    const sidePreviewRule =
-      styles.match(/\.reader-progress__preview\[data-placement="side"\]\s*\{([^}]*)\}/s)?.[1] ?? "";
-
-    expect(topPreviewRule).toContain(
-      "left: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position))",
-    );
-    expect(sidePreviewRule).toContain(
-      "top: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position))",
-    );
-  });
 
   it("maps side hover preview and handle through the vertical axis without navigating", () => {
     const { onSeek, progress } = renderProgress({ placement: "side" });
@@ -307,9 +283,11 @@ describe("ReaderProgressBar", () => {
     expect(container?.textContent).toContain("Chapter Two");
     expect(progress.getAttribute("aria-valuenow")).toBe("32");
     expect(progress.getAttribute("aria-valuetext")).toBe("32% · Chapter One");
-    expect(progress.querySelector<HTMLElement>(".reader-progress__fill")?.style.height).toBe("32%");
-    expect(previewPosition(progress, ".reader-progress__preview")).toBe("60%");
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("60%");
+    expect(progress.querySelector<HTMLElement>("[data-reader-progress-fill]")?.style.height).toBe(
+      "32%",
+    );
+    expect(previewPosition(progress, "[data-reader-progress-preview]")).toBe("60%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("60%");
   });
 
   it("clears hover-only preview on leave and restores the keyboard-focus preview when present", () => {
@@ -320,25 +298,25 @@ describe("ReaderProgressBar", () => {
       progress.dispatchEvent(pointerEvent("pointermove", { clientX: 150, pointerId: 3 }));
     });
     flushFrame();
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("75%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("75%");
 
     act(() => {
       progress.dispatchEvent(pointerEvent("pointerout", { clientX: 150, pointerId: 3 }));
     });
-    expect(progress.querySelector(".reader-progress__preview")).toBeNull();
-    expect(progress.querySelector(".reader-progress__handle")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-preview]")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-handle]")).toBeNull();
 
     act(() => {
       progress.focus();
       progress.dispatchEvent(pointerEvent("pointermove", { clientX: 150, pointerId: 3 }));
     });
     flushFrame();
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("75%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("75%");
 
     act(() => {
       progress.dispatchEvent(pointerEvent("pointerout", { clientX: 150, pointerId: 3 }));
     });
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("32%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("32%");
     expect(progress.getAttribute("aria-valuenow")).toBe("32");
   });
 
@@ -353,14 +331,14 @@ describe("ReaderProgressBar", () => {
       progress.dispatchEvent(pointerEvent("pointerout", { clientX: 100, pointerId: 4 }));
     });
 
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("50%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("50%");
 
     act(() => {
       progress.dispatchEvent(pointerEvent("pointercancel", { pointerId: 4 }));
     });
 
-    expect(progress.querySelector(".reader-progress__preview")).toBeNull();
-    expect(progress.querySelector(".reader-progress__handle")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-preview]")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-handle]")).toBeNull();
   });
 
   it("transitions from hover into drag and commits exactly one final pointer seek", async () => {
@@ -379,9 +357,11 @@ describe("ReaderProgressBar", () => {
     expect(container?.textContent).toContain("Chapter Two");
     expect(progress.getAttribute("aria-valuenow")).toBe("32");
     expect(progress.getAttribute("aria-valuetext")).toBe("32% · Chapter One");
-    expect(progress.querySelector<HTMLElement>(".reader-progress__fill")?.style.width).toBe("32%");
+    expect(progress.querySelector<HTMLElement>("[data-reader-progress-fill]")?.style.width).toBe(
+      "32%",
+    );
     flushFrame();
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("75%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("75%");
 
     await act(async () => {
       progress.dispatchEvent(pointerEvent("pointerup", { clientX: 150, pointerId: 5 }));
@@ -412,7 +392,7 @@ describe("ReaderProgressBar", () => {
 
       expect(seek).toHaveBeenCalledExactlyOnceWith(75);
       flushFrame();
-      expect(previewPosition(progress, ".reader-progress__handle")).toBe("75%");
+      expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("75%");
       expect(progress.getAttribute("aria-valuenow")).toBe("32");
       expect(progress.getAttribute("aria-valuetext")).toBe("32% · Chapter One");
 
@@ -423,10 +403,10 @@ describe("ReaderProgressBar", () => {
       rerender({ percentage: 72 });
       expect(progress.getAttribute("aria-valuenow")).toBe("72");
       expect(progress.getAttribute("aria-valuetext")).toBe("72% · Chapter Two");
-      const fill = progress.querySelector<HTMLElement>(".reader-progress__fill")!;
+      const fill = progress.querySelector<HTMLElement>("[data-reader-progress-fill]")!;
       expect(placement === "side" ? fill.style.height : fill.style.width).toBe("72%");
       flushFrame();
-      expect(previewPosition(progress, ".reader-progress__handle")).toBe("75%");
+      expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("75%");
     },
   );
 
@@ -444,7 +424,7 @@ describe("ReaderProgressBar", () => {
       act(() => {
         progress.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "End" }));
       });
-      expect(previewPosition(progress, ".reader-progress__handle")).toBe("100%");
+      expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("100%");
       expect(progress.getAttribute("aria-valuenow")).toBe("32");
       expect(progress.getAttribute("aria-valuetext")).toBe("32% · Chapter One");
       await act(async () => {
@@ -454,7 +434,7 @@ describe("ReaderProgressBar", () => {
       expect(seek).toHaveBeenCalledExactlyOnceWith(100);
       expect(progress.getAttribute("aria-valuenow")).toBe("32");
       expect(progress.getAttribute("aria-valuetext")).toBe("32% · Chapter One");
-      expect(previewPosition(progress, ".reader-progress__handle")).toBe("32%");
+      expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("32%");
     },
   );
 
@@ -467,7 +447,7 @@ describe("ReaderProgressBar", () => {
         pointerEvent("pointermove", { clientX: 120, pointerId: 6, pointerType: "touch" }),
       );
     });
-    expect(progress.querySelector(".reader-progress__preview")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-preview]")).toBeNull();
 
     await act(async () => {
       progress.dispatchEvent(
@@ -486,8 +466,8 @@ describe("ReaderProgressBar", () => {
 
     expect(onSeek).toHaveBeenCalledTimes(1);
     expect(onSeek).toHaveBeenCalledWith(60);
-    expect(progress.querySelector(".reader-progress__preview")).toBeNull();
-    expect(progress.querySelector(".reader-progress__handle")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-preview]")).toBeNull();
+    expect(progress.querySelector("[data-reader-progress-handle]")).toBeNull();
   });
 
   it("commits directional and boundary keyboard targets while owning the key event", async () => {
@@ -527,8 +507,8 @@ describe("ReaderProgressBar", () => {
 
     expect(arrowDown.defaultPrevented).toBe(true);
     expect(onSeek).toHaveBeenLastCalledWith(41);
-    expect(previewPosition(progress, ".reader-progress__preview")).toBe("41%");
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("41%");
+    expect(previewPosition(progress, "[data-reader-progress-preview]")).toBe("41%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("41%");
 
     act(() => {
       progress.blur();
@@ -547,8 +527,8 @@ describe("ReaderProgressBar", () => {
 
     expect(arrowUp.defaultPrevented).toBe(true);
     expect(onSeek).toHaveBeenLastCalledWith(39);
-    expect(previewPosition(progress, ".reader-progress__preview")).toBe("39%");
-    expect(previewPosition(progress, ".reader-progress__handle")).toBe("39%");
+    expect(previewPosition(progress, "[data-reader-progress-preview]")).toBe("39%");
+    expect(previewPosition(progress, "[data-reader-progress-handle]")).toBe("39%");
 
     for (const [key, expected] of [
       ["Home", 0],

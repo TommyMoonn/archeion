@@ -1190,7 +1190,8 @@ export function ReaderPage({
     >
       <ReaderSideSurfaceDismissContext.Provider value={dismissalController}>
         <div
-          className="reader-controls"
+          className="pointer-events-none invisible absolute inset-x-0 top-0 z-5 text-reader-text data-visible:pointer-events-auto data-visible:visible"
+          data-reader-controls
           aria-hidden={!toolbarVisibility.expanded || undefined}
           data-visible={toolbarVisibility.expanded || undefined}
           inert={!toolbarVisibility.expanded}

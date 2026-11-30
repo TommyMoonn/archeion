@@ -701,7 +701,7 @@ describe("ReaderPage Quick Actions", () => {
   it("keeps missing-file recovery inside the Reader destination without acquiring a source", async () => {
     const storage = createStorage();
     const rendered = await renderReader(storage, "/", { ...book, isFileMissing: true });
-    expect(rendered.container.querySelector(".reader-page .reader-toolbar")).not.toBeNull();
+    expect(rendered.container.querySelector(".reader-page #reader-toolbar")).not.toBeNull();
     expect(
       rendered.container.querySelector("[data-reader-stage] [role='alert']")?.textContent,
     ).toContain("Book file missing");
@@ -711,16 +711,18 @@ describe("ReaderPage Quick Actions", () => {
   it("waits for the first reading position after the book opens before showing progress", async () => {
     viewerMock.deferInitialLocation = true;
     const { container } = await renderReader(createStorage());
-    const toolbar = container.querySelector(".reader-toolbar");
+    const toolbar = container.querySelector("#reader-toolbar");
 
     expect(container.querySelector('[role="status"][aria-label="Opening book"]')).toBeNull();
     expect(toolbar?.textContent).not.toContain("Book 0.0%");
-    expect(container.querySelector(".reader-progress")).toBeNull();
+    expect(container.querySelector("[data-reader-progress]")).toBeNull();
 
     await act(async () => viewerMock.publishInitialLocation?.());
 
     expect(toolbar?.textContent).toContain("Book 20.0%");
-    expect(container.querySelector(".reader-progress")?.getAttribute("aria-valuenow")).toBe("20");
+    expect(container.querySelector("[data-reader-progress]")?.getAttribute("aria-valuenow")).toBe(
+      "20",
+    );
   });
 
   it("keeps one themed destination and stage through slow source acquisition and retry", async () => {
@@ -735,7 +737,7 @@ describe("ReaderPage Quick Actions", () => {
     const stage = rendered.container.querySelector("[data-reader-stage]");
     expect(stage?.querySelector('[role="status"][aria-label="Opening book"]')).not.toBeNull();
     expect(rendered.container.querySelector(".reader-status-page")).toBeNull();
-    expect(rendered.container.querySelector(".reader-toolbar")).not.toBeNull();
+    expect(rendered.container.querySelector("#reader-toolbar")).not.toBeNull();
     await act(async () => {
       reject(new Error("missing file"));
       await firstSource.catch(() => undefined);
@@ -828,7 +830,7 @@ describe("ReaderPage Quick Actions", () => {
       expect(container.querySelector(".library-titlebar-composition")).toBeNull();
       expect(container.querySelector('[data-window-titlebar-presentation="split"]')).toBeNull();
       expect(container.querySelector(".window-titlebar__app-actions")?.childElementCount).toBe(0);
-      const readerControl = container.querySelector<HTMLButtonElement>(".reader-toolbar button")!;
+      const readerControl = container.querySelector<HTMLButtonElement>("#reader-toolbar button")!;
       act(() => readerControl.focus());
       await act(async () => {
         await router.navigate("/");
@@ -874,7 +876,7 @@ describe("ReaderPage Quick Actions", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
       this: HTMLElement,
     ) {
-      if (this.classList.contains("reader-toolbar")) {
+      if (this.id === "reader-toolbar") {
         return new DOMRect(0, 0, 1200, toolbarHeight);
       }
       return new DOMRect();
@@ -884,7 +886,7 @@ describe("ReaderPage Quick Actions", () => {
     try {
       const rendered = await renderReader();
       const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
-      const toolbar = rendered.container.querySelector<HTMLElement>(".reader-toolbar")!;
+      const toolbar = rendered.container.querySelector<HTMLElement>("#reader-toolbar")!;
 
       expect(reader.style.getPropertyValue("--reader-toolbar-height")).toBe("68px");
       expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
@@ -915,7 +917,7 @@ describe("ReaderPage Quick Actions", () => {
         const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
         const viewer = rendered.container.querySelector<HTMLElement>(".epub-viewer")!;
         const stage = rendered.container.querySelector<HTMLElement>(".epub-viewer__stage")!;
-        const toolbar = rendered.container.querySelector<HTMLElement>(".reader-toolbar")!;
+        const toolbar = rendered.container.querySelector<HTMLElement>("#reader-toolbar")!;
         const previousZone = rendered.container.querySelector<HTMLElement>(
           ".epub-viewer__click-zone--previous",
         )!;
@@ -953,7 +955,7 @@ describe("ReaderPage Quick Actions", () => {
         expect(rendered.container.querySelector(".reader-page")).toBe(reader);
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
         expect(rendered.container.querySelector(".epub-viewer__stage")).toBe(stage);
-        expect(rendered.container.querySelector(".reader-toolbar")).toBe(toolbar);
+        expect(rendered.container.querySelector("#reader-toolbar")).toBe(toolbar);
         expect(rendered.container.querySelector(".epub-viewer__click-zone--previous")).toBe(
           previousZone,
         );
@@ -1126,13 +1128,13 @@ describe("ReaderPage Quick Actions", () => {
 
   it("switches progress semantics with seek readiness and owns slider Arrow keys", async () => {
     const rendered = await renderReader();
-    let progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+    let progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
 
     expect(progress.getAttribute("role")).toBe("progressbar");
     expect(progress.hasAttribute("tabindex")).toBe(false);
 
     publishSeekMap({ status: "unavailable" });
-    progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+    progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
     expect(progress.getAttribute("role")).toBe("progressbar");
 
     publishSeekMap({
@@ -1141,7 +1143,7 @@ describe("ReaderPage Quick Actions", () => {
       resolvePercentage: vi.fn(() => 0.21),
       status: "ready",
     });
-    progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+    progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
 
     expect(progress.getAttribute("role")).toBe("slider");
     expect(progress.getAttribute("tabindex")).toBe("0");
@@ -1184,7 +1186,7 @@ describe("ReaderPage Quick Actions", () => {
         ?.click();
     });
     expect(viewerMock.teardown).toHaveBeenCalledOnce();
-    expect(rendered.container.querySelector(".reader-toolbar")).toBeNull();
+    expect(rendered.container.querySelector("#reader-toolbar")).toBeNull();
     expect(
       rendered.container.querySelector('[role="status"][aria-label="Opening book"]'),
     ).toBeNull();
@@ -1480,7 +1482,7 @@ describe("ReaderPage Quick Actions", () => {
 
   it("keeps Reader controls visible after Find in Book closes and idle time passes", async () => {
     const rendered = await renderReader();
-    const controls = rendered.container.querySelector<HTMLElement>(".reader-controls")!;
+    const controls = rendered.container.querySelector<HTMLElement>("[data-reader-controls]")!;
     const searchButton = rendered.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Find in book"]',
     )!;
@@ -1533,7 +1535,7 @@ describe("ReaderPage Quick Actions", () => {
 
         const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
         const viewer = rendered.container.querySelector<HTMLElement>(".epub-viewer")!;
-        const progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+        const progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
         const initialLocationPublications = viewerMock.locationPublications.mock.calls.length;
 
         expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
@@ -1544,7 +1546,7 @@ describe("ReaderPage Quick Actions", () => {
 
         expect(reader.getAttribute("data-toolbar-expanded")).toBeNull();
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
         expect(viewerMock.locationPublications).toHaveBeenCalledTimes(initialLocationPublications);
         expect(viewerMock.navigateToLocation).not.toHaveBeenCalled();
         expect(viewerMock.navigateToSeekPercentage).not.toHaveBeenCalled();
@@ -1563,7 +1565,7 @@ describe("ReaderPage Quick Actions", () => {
 
         expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
         expect(viewerMock.locationPublications).toHaveBeenCalledTimes(initialLocationPublications);
         expect(viewerMock.navigateToLocation).not.toHaveBeenCalled();
         expect(viewerMock.navigateToSeekPercentage).not.toHaveBeenCalled();
@@ -1573,7 +1575,7 @@ describe("ReaderPage Quick Actions", () => {
 
         hideToolbar(rendered);
         expect(reader.getAttribute("data-toolbar-expanded")).toBeNull();
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
 
         await act(async () => {
           progress.focus();
@@ -1590,7 +1592,7 @@ describe("ReaderPage Quick Actions", () => {
         expect(viewerMock.navigateToSeekPercentage).toHaveBeenCalledTimes(1);
         expect(viewerMock.navigateToSeekPercentage).toHaveBeenCalledWith(21);
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
       } finally {
         vi.useRealTimers();
         await act(async () => {
@@ -1606,7 +1608,7 @@ describe("ReaderPage Quick Actions", () => {
       hideToolbar(rendered);
       const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
       const viewer = rendered.container.querySelector<HTMLElement>(".epub-viewer")!;
-      const progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+      const progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
       const initialLocationPublications = viewerMock.locationPublications.mock.calls.length;
 
       expect(reader.getAttribute("data-toolbar-expanded")).toBeNull();
@@ -1624,7 +1626,7 @@ describe("ReaderPage Quick Actions", () => {
       expect(rendered.container.querySelector(".reader-settings")).toBeInstanceOf(HTMLElement);
       expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
       expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-      expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+      expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
       expect(viewerMock.locationPublications).toHaveBeenCalledTimes(initialLocationPublications);
       expect(viewerMock.navigateToLocation).not.toHaveBeenCalled();
       expect(viewerMock.navigateToSeekPercentage).not.toHaveBeenCalled();
@@ -1641,7 +1643,7 @@ describe("ReaderPage Quick Actions", () => {
     vi.useFakeTimers();
     try {
       hideToolbar(rendered);
-      const controls = rendered.container.querySelector<HTMLElement>(".reader-controls")!;
+      const controls = rendered.container.querySelector<HTMLElement>("[data-reader-controls]")!;
       const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
       const previousZone = rendered.container.querySelector<HTMLElement>(
         ".epub-viewer__click-zone--previous",
@@ -1706,7 +1708,7 @@ describe("ReaderPage Quick Actions", () => {
       vi.useFakeTimers();
       try {
         hideToolbar(rendered);
-        const controls = rendered.container.querySelector<HTMLElement>(".reader-controls")!;
+        const controls = rendered.container.querySelector<HTMLElement>("[data-reader-controls]")!;
         const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
 
         await act(async () => {

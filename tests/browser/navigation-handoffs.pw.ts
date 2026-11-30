@@ -98,7 +98,7 @@ async function observeFrames(page: Page) {
           ).some((heading) => heading.textContent?.trim() === "Reader"),
           recoveryButtons: shell.querySelectorAll("[data-reader-exit] button").length,
           titlebar: titlebar ? [titlebar.x, titlebar.y, titlebar.width, titlebar.height] : [],
-          toolbar: shell.querySelector(".reader-toolbar")
+          toolbar: shell.querySelector("#reader-toolbar")
             ? "book"
             : shell.querySelector("[data-reader-exit] header")
               ? "exit"
@@ -212,7 +212,7 @@ test("committed router error preserves hidden Reader geometry and offers one rel
   ).toBe(color);
   await expect(page.locator("[data-reader-exit] button")).toHaveCount(1);
   await expect(page.locator("[data-reader-exit] button")).toBeFocused();
-  await expect(page.locator("iframe, .reader-toolbar")).toHaveCount(0);
+  await expect(page.locator("iframe, #reader-toolbar")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("committed-route-error.png") });
   // Reload the synthetic entry rather than the uninstrumented production index.
   await page.evaluate(
@@ -326,7 +326,7 @@ for (const theme of ["light", "dark", "sepia"]) {
       ).toBe(true);
       await expect(page.locator("[data-reader-exit]")).toBeVisible();
       await expect(
-        page.locator(".reader-toolbar, .epub-container, .reader-side-surface"),
+        page.locator("#reader-toolbar, .epub-container, .reader-side-surface"),
       ).toHaveCount(0);
       await expect(
         page.locator(
@@ -401,7 +401,7 @@ test("delayed save failure keeps the usable rendition and permits retry", async 
     .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().saveStarted))
     .toBe(true);
   await page.evaluate(() => window.uiStabilityFixture.releaseExitSave(true));
-  await expect(page.locator(".reader-toolbar [data-error]")).toBeVisible();
+  await expect(page.locator("#reader-toolbar [data-error]")).toBeVisible();
   await expect(page.locator(".epub-container iframe").first()).toBeVisible();
   await expect(page.locator("[data-reader-exit]")).toHaveCount(0);
   expect(await page.evaluate(() => window.uiStabilityFixture.exitControl().destinationCalls)).toBe(
@@ -465,7 +465,7 @@ for (const interruption of ["rejection", "supersession", "archive"]) {
       await expect(page.getByRole("alert")).toContainText(
         interruption === "rejection" ? "The destination could not be opened" : "took too long",
       );
-      await expect(page.locator(".reader-toolbar, .epub-container")).toHaveCount(0);
+      await expect(page.locator("#reader-toolbar, .epub-container")).toHaveCount(0);
       await page.evaluate(() => window.uiStabilityFixture.releaseExitDestination());
       await page.evaluate(() => new Promise(requestAnimationFrame));
       // Releasing the obsolete destination cannot reveal Library over the newer Reader intent.
@@ -513,7 +513,7 @@ test("unresolved destination has an owned deadline and retirement-free retry", a
   );
   await expect(page.locator("[data-reader-exit] button")).toHaveCount(1);
   await expect(page.locator("[data-reader-exit] button")).toBeFocused();
-  await expect(page.locator("iframe, .reader-toolbar")).toHaveCount(0);
+  await expect(page.locator("iframe, #reader-toolbar")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("deadline-failure.png") });
   // A new attempt uses the router's own supersession and the cached leave settlement.
   await page.locator("[data-reader-exit] button").click();

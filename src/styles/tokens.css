@@ -100,6 +100,29 @@
 
   /* Reader host geometry */
   --spacing-reader-toolbar-min: 52px;
+  --spacing-reader-toolbar-edge: 12px;
+  --spacing-reader-toolbar-tight-edge: 8px;
+  --spacing-reader-toolbar-toggle-clearance: calc(
+    var(--spacing-control-compact) + var(--spacing-reader-compact-gap)
+  );
+  --spacing-reader-toolbar-back-gap: 7px;
+  --spacing-reader-toolbar-divider: 20px;
+  --spacing-reader-toolbar-divider-block: 6px;
+  --spacing-reader-toolbar-chapter-gap: 4px;
+  --spacing-reader-toolbar-action-gap: 1px;
+  --spacing-reader-toolbar-back-min: 130px;
+  --spacing-reader-toolbar-chapter-min: 240px;
+  --spacing-reader-toolbar-chapter-max: 460px;
+  --spacing-reader-toolbar-action-min: 250px;
+  --spacing-reader-toolbar-chapter-narrow: 180px;
+  --spacing-reader-toolbar-chapter-tight: 100px;
+  --spacing-reader-progress-top-track: 2px;
+  --spacing-reader-progress-side-track: 3px;
+  --spacing-reader-progress-handle: 0.6rem;
+  --spacing-reader-progress-preview-block: 0.35rem;
+  --spacing-reader-progress-preview-side-offset: 0.75rem;
+  --container-reader-progress-preview: 18rem;
+  --container-reader-progress-label: 16rem;
   --spacing-reader-error-icon: 38px;
   --spacing-reader-inset: 16px;
   --spacing-reader-float-inset: 18px;
@@ -598,6 +621,7 @@
   --radius-card: 12px;
   --radius-dialog: 8px;
   --radius-pill: 999px;
+  --radius-circle: 50%;
 
   /* Fixed cover-overlay elevation; theme-derived shadows remain runtime-owned. */
   --shadow-cover-progress: 0 2px 8px rgb(0 0 0 / 26%);
@@ -787,6 +811,15 @@
   --color-surface-shell-active: var(--surface-shell-active);
   --color-reader-bg: var(--reader-bg);
   --color-reader-surface: var(--reader-surface);
+  --color-reader-chrome-active: color-mix(
+    in srgb,
+    var(--reader-surface) 84%,
+    var(--reader-text) 16%
+  );
+  --color-reader-chrome-selected: color-mix(in srgb, var(--reader-focus) 14%, transparent);
+  --color-reader-toolbar-border: color-mix(in srgb, var(--reader-line) 72%, transparent);
+  --color-reader-progress-border: color-mix(in srgb, var(--reader-line) 88%, transparent);
+  --color-reader-progress-preview: color-mix(in srgb, var(--reader-bg) 96%, transparent);
   --color-reader-surface-hover: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
   --color-reader-next-volume: color-mix(in srgb, var(--reader-bg) 94%, transparent);
   --color-reader-line: var(--reader-line);
@@ -959,6 +992,96 @@
 
 @utility min-h-reader-toolbar {
   min-height: var(--reader-toolbar-height);
+}
+
+@custom-variant reader-toolbar-narrow {
+  @media (max-width: 760px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-toolbar-tight {
+  @media (max-width: 560px) {
+    @slot;
+  }
+}
+
+@utility grid-cols-reader-toolbar {
+  grid-template-columns:
+    minmax(var(--spacing-reader-toolbar-back-min), 1fr)
+    minmax(var(--spacing-reader-toolbar-chapter-min), var(--spacing-reader-toolbar-chapter-max))
+    minmax(var(--spacing-reader-toolbar-action-min), 1fr);
+}
+
+@utility grid-cols-reader-toolbar-narrow {
+  grid-template-columns: auto minmax(var(--spacing-reader-toolbar-chapter-narrow), 1fr) auto;
+}
+
+@utility grid-cols-reader-toolbar-tight {
+  grid-template-columns: auto minmax(var(--spacing-reader-toolbar-chapter-tight), 1fr) minmax(
+      0,
+      1fr
+    );
+}
+
+@utility overscroll-inline-contain {
+  overscroll-behavior-inline: contain;
+}
+
+@utility grid-cols-reader-chapter-navigation {
+  grid-template-columns: var(--spacing-control-compact) minmax(0, 1fr) var(
+      --spacing-control-compact
+    );
+}
+
+@utility pe-with-reader-toggle-* {
+  padding-inline-end: calc(--value(--spacing-*) + var(--spacing-reader-toolbar-toggle-clearance));
+}
+
+@utility top-reader-toolbar-toggle {
+  top: calc((var(--reader-toolbar-height) - var(--spacing-control-compact)) / 2);
+}
+
+@utility top-reader-header {
+  top: var(--reader-header-clearance);
+}
+
+@utility top-reader-progress-side {
+  top: calc(var(--reader-header-clearance) + var(--spacing-reader-compact-gap));
+}
+
+@utility left-reader-seek-position {
+  left: var(--reader-progress-preview-position);
+}
+
+@utility top-reader-seek-position {
+  top: var(--reader-progress-preview-position);
+}
+
+@utility left-reader-progress-preview {
+  left: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position));
+}
+
+@utility top-reader-progress-preview {
+  top: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position));
+}
+
+@utility top-reader-progress-preview-offset {
+  top: calc(100% + var(--spacing-reader-progress-handle));
+}
+
+@utility start-reader-progress-preview-offset {
+  inset-inline-start: calc(100% + var(--spacing-reader-progress-preview-side-offset));
+}
+
+@utility max-w-reader-progress-viewport {
+  max-width: min(var(--container-reader-progress-preview), calc(100vw - 2 * --spacing(4)));
+}
+
+@utility transition-reader-progress {
+  transition:
+    width var(--motion-duration-standard) var(--ease-standard),
+    height var(--motion-duration-standard) var(--ease-standard);
 }
 
 @utility w-reader-next-volume {

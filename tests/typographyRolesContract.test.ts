@@ -28,7 +28,6 @@ function customProperty(source: string, property: string): string | undefined {
 
 const tokens = read("src/styles/tokens.css");
 const applicationCss = collectCss(stylesRoot);
-const reader = read("src/styles/features/reader.css");
 const readerTheme = read("src/features/reader/readerTheme.ts");
 
 describe("typography role ownership", () => {
@@ -109,12 +108,6 @@ describe("typography role ownership", () => {
         (value) => value?.startsWith("var(--type-") || value?.startsWith("var(--font-weight-"),
       ),
     ).toBe(true);
-  });
-
-  it("keeps Reader progress values tabular", () => {
-    expect(reader).toMatch(
-      /\.reader-toolbar__identity span\s*{[^}]*font-variant-numeric:\s*tabular-nums;/s,
-    );
   });
 
   it("keeps Reader content typography outside application token ownership", () => {

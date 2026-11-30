@@ -17,7 +17,6 @@
 /* Toolbar measurement and inherited clearance also position the progress and side surfaces. */
 .reader-page {
   --reader-toolbar-height: var(--spacing-reader-toolbar-min);
-  --reader-toolbar-toggle-clearance: calc(var(--control-height-compact) + 10px);
   --reader-header-clearance: 0px;
   --focus: var(--reader-focus);
 }
@@ -26,299 +25,18 @@
   --reader-header-clearance: var(--reader-toolbar-height);
 }
 
-.reader-controls {
-  position: absolute;
-  z-index: 5;
-  top: 0;
-  inset-inline: 0;
-  visibility: hidden;
-  color: var(--reader-text);
-  pointer-events: none;
-}
-
-.reader-controls[data-visible] {
-  visibility: visible;
-  pointer-events: auto;
-}
-
-.reader-toolbar-toggle {
-  position: absolute;
-  z-index: 6;
-  top: calc((var(--reader-toolbar-height) - var(--control-height-compact)) / 2);
-  inset-inline-end: 8px;
-  border-color: transparent;
-  color: var(--reader-muted);
-  background: transparent;
-  box-shadow: none;
-}
-
-.reader-toolbar-toggle:hover:not(:disabled):not([aria-disabled="true"]),
-.reader-toolbar-toggle:focus-visible {
-  color: var(--reader-strong);
-  background: var(--reader-surface);
-}
-
-.reader-toolbar {
-  display: grid;
-  grid-template-columns: minmax(130px, 1fr) minmax(240px, 460px) minmax(250px, 1fr);
-  align-items: center;
-  min-height: var(--spacing-reader-toolbar-min);
-  gap: 8px;
-  padding-block: 0;
-  padding-inline-start: 12px;
-  padding-inline-end: calc(12px + var(--reader-toolbar-toggle-clearance));
-  border-bottom: 1px solid color-mix(in srgb, var(--reader-line) 72%, transparent);
-  background: var(--reader-bg);
-}
-
-.reader-toolbar__identity {
-  min-width: 0;
-  text-align: center;
-}
-
-.reader-toolbar__chapter-navigation {
-  display: grid;
-  grid-template-columns: var(--control-height-compact) minmax(0, 1fr) var(--control-height-compact);
-  align-items: center;
-  width: 100%;
-  gap: 4px;
-}
-
-.reader-toolbar__chapter-spacer {
-  width: var(--control-height-compact);
-  height: var(--control-height-compact);
-}
-
-.reader-toolbar__back {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  gap: 7px;
-  min-height: var(--control-height-standard);
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--reader-muted);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: var(--type-body);
-  font-weight: var(--font-weight-semibold);
-  text-decoration: none;
-  transition:
-    color var(--motion-duration-standard) var(--motion-ease-standard),
-    background var(--motion-duration-standard) var(--motion-ease-standard),
-    scale var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.reader-toolbar__back:hover,
-.reader-toolbar__back:focus-visible {
-  color: var(--reader-strong);
-  background: var(--reader-surface);
-}
-
-.reader-toolbar__back:active {
-  color: var(--reader-strong);
-  background: color-mix(in srgb, var(--reader-surface) 84%, var(--reader-text) 16%);
-}
-
-html[data-motion="on"] .reader-toolbar__back:active {
-  scale: 0.98;
-}
-
-.reader-toolbar__identity p {
-  overflow: hidden;
-  max-width: 100%;
-  margin: 0;
-  color: var(--reader-text);
-  font-size: var(--type-body);
-  font-weight: var(--font-weight-semibold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reader-toolbar__identity span {
-  display: block;
-  overflow: hidden;
-  margin-top: 3px;
-  color: var(--reader-muted);
-  font-size: var(--type-caption);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reader-toolbar__identity span[data-error] {
-  color: var(--reader-danger);
-}
-
-.reader-toolbar__navigation {
-  display: flex;
-  justify-self: end;
-  gap: 1px;
-}
-
-.reader-toolbar .icon-button,
 .reader-settings .icon-button {
   color: var(--reader-muted);
 }
 
-.reader-toolbar .icon-button:hover:not(:disabled):not([aria-disabled="true"]),
 .reader-settings .icon-button:hover:not(:disabled):not([aria-disabled="true"]) {
   color: var(--reader-strong);
   background: var(--reader-surface);
 }
 
-.reader-toolbar .icon-button:active:not(:disabled):not([aria-disabled="true"]),
 .reader-settings .icon-button:active:not(:disabled):not([aria-disabled="true"]) {
   color: var(--reader-strong);
   background: color-mix(in srgb, var(--reader-surface) 84%, var(--reader-text) 16%);
-}
-
-.reader-toolbar__divider {
-  width: 1px;
-  height: 20px;
-  margin: 6px 3px;
-  background: var(--reader-line);
-}
-
-.reader-progress {
-  position: absolute;
-  z-index: 4;
-  outline: 0;
-}
-
-.reader-progress[data-placement="top"] {
-  top: var(--reader-header-clearance);
-  inset-inline: 0;
-  width: 100%;
-  height: 2px;
-}
-
-.reader-progress[data-placement="side"] {
-  top: calc(var(--reader-header-clearance) + 10px);
-  inset-inline-start: 8px;
-  bottom: 10px;
-  width: 3px;
-}
-
-.reader-progress__track {
-  position: absolute;
-  inset: 0;
-  display: block;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--reader-surface);
-}
-
-.reader-progress__fill {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--accent);
-  transition:
-    width var(--motion-duration-standard) var(--motion-ease-standard),
-    height var(--motion-duration-standard) var(--motion-ease-standard);
-}
-
-.reader-progress[data-seekable] {
-  overflow: visible;
-  cursor: pointer;
-  touch-action: none;
-}
-
-.reader-progress[data-seekable]::before {
-  position: absolute;
-  content: "";
-}
-
-.reader-progress[data-seekable][data-placement="top"]::before {
-  inset: -0.5rem 0;
-}
-
-.reader-progress[data-seekable][data-placement="side"]::before {
-  inset: 0 -0.5rem;
-}
-
-:root[data-focus-presentation="keyboard-navigation"]
-  .reader-progress[data-seekable]:focus-visible::before {
-  border-radius: var(--radius-pill);
-  outline: 2px solid var(--reader-focus);
-  outline-offset: 2px;
-}
-
-.reader-progress__handle {
-  --reader-progress-preview-position: 0%;
-
-  position: absolute;
-  z-index: 3;
-  width: 0.6rem;
-  height: 0.6rem;
-  border: 2px solid var(--reader-bg);
-  border-radius: 50%;
-  background: var(--accent);
-  pointer-events: none;
-}
-
-.reader-progress__handle[data-placement="top"] {
-  top: 50%;
-  left: var(--reader-progress-preview-position);
-  transform: translate(-50%, -50%);
-}
-
-.reader-progress__handle[data-placement="side"] {
-  top: var(--reader-progress-preview-position);
-  left: 50%;
-  transform: translate(-50%, -50%);
-}
-
-.reader-progress__preview {
-  --reader-progress-preview-position: 0%;
-
-  position: absolute;
-  z-index: 2;
-  display: grid;
-  width: max-content;
-  max-width: min(18rem, calc(100vw - 2rem));
-  gap: 2px;
-  padding: 0.35rem 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--reader-line) 88%, transparent);
-  border-radius: var(--radius-control);
-  color: var(--reader-text);
-  background: color-mix(in srgb, var(--reader-bg) 96%, transparent);
-  box-shadow: var(--shadow-card);
-  pointer-events: none;
-  font-size: var(--type-caption);
-  line-height: 1.25;
-}
-
-.reader-progress__preview strong,
-.reader-progress__preview span {
-  overflow: hidden;
-  max-width: 16rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reader-progress__preview strong {
-  color: var(--reader-strong);
-  font-variant-numeric: tabular-nums;
-}
-
-.reader-progress__preview span {
-  color: var(--reader-muted);
-}
-
-.reader-progress__preview[data-placement="top"] {
-  top: calc(100% + 0.6rem);
-  left: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position));
-  transform: translateX(-50%);
-}
-
-.reader-progress__preview[data-placement="side"] {
-  top: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position));
-  inset-inline-start: calc(100% + 0.75rem);
-  transform: translateY(-50%);
 }
 
 .epub-viewer {
@@ -1243,24 +961,6 @@ html[data-motion="on"] .reader-search__loading span {
   animation: var(--animate-loading-sheen);
 }
 
-@media (max-width: 760px) {
-  .reader-toolbar {
-    grid-template-columns: auto minmax(180px, 1fr) auto;
-    gap: 4px;
-    padding-inline-start: 8px;
-    padding-inline-end: calc(8px + var(--reader-toolbar-toggle-clearance));
-  }
-
-  .reader-toolbar__back {
-    width: var(--control-height-standard);
-    padding: 0;
-  }
-
-  .reader-toolbar__back > span:last-child {
-    display: none;
-  }
-}
-
 @media (max-height: 640px) {
   .reader-setting {
     padding-block: 12px;
@@ -1268,42 +968,10 @@ html[data-motion="on"] .reader-search__loading span {
 }
 
 @media (max-width: 560px) {
-  .reader-toolbar {
-    grid-template-columns: auto minmax(100px, 1fr) minmax(0, 1fr);
-    column-gap: 4px;
-    padding-inline-start: 10px;
-    padding-inline-end: calc(10px + var(--reader-toolbar-toggle-clearance));
-  }
-
-  .reader-toolbar__back > span:last-child {
-    display: none;
-  }
-
-  .reader-toolbar__identity p {
-    max-width: 100%;
-  }
-
-  .reader-toolbar__chapter-navigation {
-    width: 100%;
-  }
-
-  .reader-toolbar__navigation {
-    min-width: 0;
-    max-width: 100%;
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
-  }
-
   .reader-side-panel,
   .reader-side-drawer {
     width: calc(100vw - 18px);
   }
-}
-
-.reader-toolbar .icon-button:is([aria-pressed="true"], [aria-expanded="true"]) {
-  color: var(--reader-strong);
-  background: color-mix(in srgb, var(--reader-focus) 14%, transparent);
 }
 
 .reader-annotations__controls {
@@ -1599,12 +1267,6 @@ html[data-motion="on"] .reader-search__loading span {
   border-color: var(--reader-line);
   color: var(--reader-strong);
   background: color-mix(in srgb, var(--reader-surface) 78%, var(--reader-text) 14%);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html[data-motion="on"] .reader-toolbar__back:active {
-    scale: 1;
-  }
 }
 
 .reader-annotations__menu-popover {

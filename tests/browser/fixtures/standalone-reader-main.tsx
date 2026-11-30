@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { focusPresentationRuntime } from "../../../src/app/inputModality";
 import { StandaloneReaderStartup } from "../../../src/app/StandaloneReaderStartup";
 import { buildReaderFixture } from "../../fixtures/reader/readerFixtures";
 import "../../../src/styles/index.css";
@@ -27,6 +28,7 @@ mockIPC(
 );
 const root = document.getElementById("root");
 if (!root) throw new Error("Standalone Reader fixture root is missing.");
+focusPresentationRuntime.start(document);
 createRoot(root).render(
   <StandaloneReaderStartup
     request={

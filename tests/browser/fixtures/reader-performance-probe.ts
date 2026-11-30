@@ -201,7 +201,8 @@ export function installReaderPerformanceProbe(options: PerformanceProbeOptions) 
   const mutation = new MutationObserver((records) => {
     result.progressPublications += records.filter(
       (record) =>
-        record.type === "attributes" && (record.target as Element).matches(".reader-progress"),
+        record.type === "attributes" &&
+        (record.target as Element).matches("[data-reader-progress]"),
     ).length;
     reconcile();
   });

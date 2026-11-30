@@ -470,13 +470,6 @@ describe("theme token baseline", () => {
         /--backdrop:\s*color-mix\(in srgb, var\(--darkening\) [\d.]+%, transparent\);/,
       );
 
-      const readerCss = fs.readFileSync(
-        path.join(projectRoot, "src/styles/features/reader.css"),
-        "utf8",
-      );
-      expect(readerCss).toMatch(
-        /\.reader-progress__track\s*\{[^}]*background:\s*var\(--reader-surface\);/,
-      );
       for (const [token, definition] of Object.entries(readerThemeResolvedTokenRegistry)) {
         expect(readerVariables[definition.cssVariable]).toBe(
           reader.tokens[token as keyof typeof readerThemeResolvedTokenRegistry],

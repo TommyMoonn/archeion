@@ -125,7 +125,9 @@ export async function runWindowsUIStability({
   );
   // The preceding font smoke deliberately finishes in Reader. Leave through its save owner.
   if (await driver.executeScript("return Boolean(document.querySelector('.reader-page'))")) {
-    await (await driver.findElement(By.css(".reader-toolbar__back"))).click();
+    await (
+      await driver.findElement(By.css('#reader-toolbar button[aria-label^="Back to "]'))
+    ).click();
   }
   await driver.wait(
     () => driver.executeScript("return Boolean(document.querySelector('.page-shell'))"),

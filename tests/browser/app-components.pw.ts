@@ -319,35 +319,128 @@ test("Reader hover and drag preview preserve committed semantics until seek comm
   await page.goto("/tests/browser/fixtures/?view=reader", { waitUntil: "domcontentloaded" });
 
   const progress = page.getByRole("slider", { name: "Reading progress" });
-  const fill = progress.locator(".reader-progress__fill");
-  const preview = progress.locator(".reader-progress__preview");
+  const fill = progress.locator("[data-reader-progress-fill]");
+  const preview = progress.locator("[data-reader-progress-preview]");
+  await expect(progress).toBeVisible();
   const bounds = await progress.boundingBox();
   expect(bounds).not.toBeNull();
-  const y = bounds!.y + bounds!.height / 2;
+  const y = bounds!.y + 5;
+  const fillFraction = async () =>
+    (await fill.evaluate((element) => element.getBoundingClientRect().width)) / bounds!.width;
   await page.mouse.move(bounds!.x + bounds!.width * 0.75, y);
 
   await expect(preview).toContainText("75%");
   await expect(progress).toHaveAttribute("aria-valuenow", "32");
   await expect(progress).toHaveAttribute("aria-valuetext", "32% · Chapter One");
-  await expect(fill).toHaveAttribute("style", "width: 32%;");
+  await expect.poll(() => fillFraction()).toBeCloseTo(0.32, 2);
 
   await page.mouse.down();
   await page.mouse.move(bounds!.x + bounds!.width * 0.6, y);
   await expect(preview).toContainText("60%");
   await expect(progress).toHaveAttribute("aria-valuenow", "32");
   await expect(progress).toHaveAttribute("aria-valuetext", "32% · Chapter One");
-  await expect(fill).toHaveAttribute("style", "width: 32%;");
+  await expect.poll(() => fillFraction()).toBeCloseTo(0.32, 2);
 
   await page.mouse.up();
   await expect(progress).toHaveAttribute("aria-valuenow", "60");
   await expect(progress).toHaveAttribute("aria-valuetext", "60% · Chapter One");
-  await expect(fill).toHaveAttribute("style", /width: 60(?:\.0+)?%;/);
+  await expect.poll(() => fillFraction()).toBeCloseTo(0.6, 2);
 
   await page.mouse.move(0, 0);
   await page.getByRole("button", { name: "After progress" }).focus();
   await expect(preview).toHaveCount(0);
   await expect(progress).toHaveAttribute("aria-valuenow", "60");
 });
+
+for (const placement of ["top", "side"] as const) {
+  test(`Reader ${placement} progress preview clamps independently of the handle and retains focus colors`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 340 });
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+    await page.goto(`/tests/browser/fixtures/?view=reader&placement=${placement}`);
+    const slider = page.getByRole("slider", { name: "Reading progress" });
+    const track = slider.locator("[data-reader-progress-track]");
+    const fill = slider.locator("[data-reader-progress-fill]");
+    const handle = slider.locator("[data-reader-progress-handle]");
+    const preview = slider.locator("[data-reader-progress-preview]");
+    const vertical = placement === "side";
+    await expect(slider).toHaveAttribute("aria-orientation", vertical ? "vertical" : "horizontal");
+    await expect(track).toHaveCSS(vertical ? "width" : "height", vertical ? "3px" : "2px");
+    await expect(track).toHaveCSS("background-color", "rgb(228, 216, 192)");
+    await page.keyboard.press("Tab");
+    await slider.focus();
+    await expect(slider).toBeFocused();
+    await expect(preview.getByText("32%")).toHaveCSS("font-variant-numeric", "tabular-nums");
+    await slider.press("End");
+    await expect(slider).toHaveAttribute("aria-valuenow", "100");
+    await expect(preview).toHaveText("100%Chapter One");
+
+    await expect(handle).toHaveCSS("width", /^(9\.59|9\.6)/);
+    await expect(handle).toHaveCSS("height", /^(9\.59|9\.6)/);
+    await expect(handle).toHaveCSS("border-top-width", "2px");
+    await expect(handle).toHaveCSS("border-top-color", "rgb(238, 229, 210)");
+    await expect(handle).toHaveCSS("box-shadow", "none");
+    const axis = vertical ? "y" : "x";
+    const size = vertical ? "height" : "width";
+    const bounds = (await slider.boundingBox())!;
+    const handleBounds = (await handle.boundingBox())!;
+    const previewBounds = (await preview.boundingBox())!;
+    const trackEnd = bounds[axis] + bounds[size];
+    expect(handleBounds[axis] + handleBounds[size] / 2).toBeCloseTo(trackEnd, 1);
+    expect(previewBounds[axis] + previewBounds[size]).toBeCloseTo(trackEnd - 8, 0);
+
+    if (vertical) {
+      await slider.press("ArrowUp");
+      await expect(slider).toHaveAttribute("aria-valuenow", "99");
+      await slider.press("ArrowDown");
+      await expect(slider).toHaveAttribute("aria-valuenow", "100");
+    }
+
+    const outline = () =>
+      slider.evaluate((node) => {
+        const focus = getComputedStyle(node, "::before");
+        return { color: focus.outlineColor, style: focus.outlineStyle, width: focus.outlineWidth };
+      });
+    await expect.poll(outline).toEqual({
+      color: "rgb(118, 95, 67)",
+      style: "solid",
+      width: "2px",
+    });
+
+    await page.emulateMedia({ forcedColors: "active" });
+    const systemColors = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      probe.style.forcedColorAdjust = "none";
+      function color(value: string) {
+        probe.style.color = value;
+        return getComputedStyle(probe).color;
+      }
+      const colors = {
+        canvas: color("Canvas"),
+        text: color("CanvasText"),
+        highlight: color("Highlight"),
+      };
+      probe.remove();
+      return colors;
+    });
+    await expect(track).toHaveCSS("background-color", systemColors.canvas);
+    await expect(fill).toHaveCSS("background-color", systemColors.highlight);
+    await expect(handle).toHaveCSS("background-color", systemColors.highlight);
+    await expect(handle).toHaveCSS("border-top-color", systemColors.canvas);
+    await expect(preview).toHaveCSS("background-color", systemColors.canvas);
+    await expect(preview).toHaveCSS("border-top-color", systemColors.text);
+    await expect(preview).toHaveCSS("box-shadow", "none");
+    await expect(preview.getByText("100%")).toHaveCSS("color", systemColors.text);
+    await expect(preview.getByText("Chapter One")).toHaveCSS("color", systemColors.text);
+    await expect.poll(outline).toEqual({
+      color: systemColors.highlight,
+      style: "solid",
+      width: "2px",
+    });
+  });
+}
 
 test("narrow Library navigation keeps names and positions its collapsed tooltip", async ({
   page,

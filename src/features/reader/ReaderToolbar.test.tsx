@@ -157,7 +157,7 @@ describe("ReaderToolbar", () => {
     const { callbacks, container } = renderToolbar({ backLabel: "Back to Favorites" });
     const back = button(container, "Back to Favorites");
 
-    expect(container.querySelector(".reader-toolbar")?.id).toBe("reader-toolbar");
+    expect(container.querySelector("#reader-toolbar")?.id).toBe("reader-toolbar");
     expect(back.textContent).toContain("Back");
     act(() => back.click());
     expect(callbacks.onBack).toHaveBeenCalledTimes(1);
@@ -193,7 +193,7 @@ describe("ReaderToolbar", () => {
 
   it("shows chapter title and both chapter-relative and whole-book progress", () => {
     const { container } = renderToolbar();
-    const title = container.querySelector(".reader-toolbar__identity p");
+    const title = container.querySelector("#reader-toolbar p[aria-live]");
 
     expect(title?.textContent).toBe("A Very Long Current Chapter Title");
     expect(title?.getAttribute("title")).toBe("A Very Long Current Chapter Title");
@@ -228,7 +228,7 @@ describe("ReaderToolbar", () => {
 
     expect(container.querySelector('button[aria-label="Previous chapter"]')).toBeNull();
     expect(container.querySelector('button[aria-label="Next chapter"]')).toBeNull();
-    expect(container.querySelector(".reader-toolbar__identity p")?.textContent).toBe("Book Title");
+    expect(container.querySelector("#reader-toolbar p[aria-live]")?.textContent).toBe("Book Title");
     expect(container.textContent).toContain("Book 45.7%");
   });
 

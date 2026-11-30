@@ -337,6 +337,13 @@ export function ReaderProgressBar({
     [cancelPointerPreview, commitSeek, currentPercentage, onSeek, placement, seekable, setPreview],
   );
 
+  const vertical = placement === "side";
+  const placementClass = vertical
+    ? "top-reader-progress-side start-reader-toolbar-tight-edge bottom-reader-compact-gap w-reader-progress-side-track"
+    : "top-reader-header inset-x-0 h-reader-progress-top-track w-full";
+  const seekableClass = seekable
+    ? `cursor-pointer touch-none overflow-visible before:absolute ${vertical ? "before:inset-y-0 before:-inset-x-2" : "before:inset-x-0 before:-inset-y-2"} keyboard-navigation:focus-visible:before:rounded-pill keyboard-navigation:focus-visible:before:outline-2 keyboard-navigation:focus-visible:before:outline-offset-2 keyboard-navigation:focus-visible:before:outline-reader-focus`
+    : "";
   const valueText = currentPreview
     ? previewLabel(currentPreview)
     : `${Math.round(currentPercentage)}%`;
@@ -353,7 +360,8 @@ export function ReaderProgressBar({
       aria-valuemin={0}
       aria-valuenow={Math.round(currentPercentage)}
       aria-valuetext={seekable ? valueText : undefined}
-      className="reader-progress"
+      className={`absolute z-4 outline-none outline-0 ${placementClass} ${seekableClass}`}
+      data-reader-progress
       data-placement={placement}
       ref={progressElementRef}
       data-reader-ignore-shortcuts={seekable ? "" : undefined}
@@ -371,9 +379,14 @@ export function ReaderProgressBar({
       role={seekable ? "slider" : "progressbar"}
       tabIndex={seekable ? 0 : undefined}
     >
-      <span aria-hidden="true" className="reader-progress__track">
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 block overflow-hidden rounded-pill bg-reader-surface"
+        data-reader-progress-track
+      >
         <span
-          className="reader-progress__fill"
+          className="block size-full bg-accent transition-reader-progress"
+          data-reader-progress-fill
           style={
             placement === "side"
               ? { height: `${currentPercentage}%` }
@@ -385,19 +398,25 @@ export function ReaderProgressBar({
         <>
           <span
             aria-hidden="true"
-            className="reader-progress__handle"
-            data-placement={placement}
+            className={`pointer-events-none absolute z-3 size-reader-progress-handle -translate-x-1/2 -translate-y-1/2 rounded-circle border-2 border-solid border-reader-bg bg-accent ${vertical ? "top-reader-seek-position left-1/2" : "top-1/2 left-reader-seek-position"}`}
+            data-reader-progress-handle
             style={previewPositionStyle}
           />
           <span
             aria-hidden="true"
-            className="reader-progress__preview"
-            data-placement={placement}
+            className={`pointer-events-none absolute z-2 grid w-max max-w-reader-progress-viewport gap-reader-progress-top-track rounded-control border-standard border-solid border-reader-progress-border bg-reader-progress-preview px-2 py-reader-progress-preview-block text-caption-size leading-control-label text-reader-text shadow-app-card ${vertical ? "top-reader-progress-preview start-reader-progress-preview-offset -translate-y-1/2" : "top-reader-progress-preview-offset left-reader-progress-preview -translate-x-1/2"}`}
+            data-reader-progress-preview
             ref={previewElementRef}
             style={previewPositionStyle}
           >
-            <strong>{Math.round(visiblePreview.percentage)}%</strong>
-            {visiblePreview.chapterLabel ? <span>{visiblePreview.chapterLabel}</span> : null}
+            <strong className="max-w-reader-progress-label truncate text-reader-strong tabular-nums">
+              {Math.round(visiblePreview.percentage)}%
+            </strong>
+            {visiblePreview.chapterLabel ? (
+              <span className="max-w-reader-progress-label truncate text-reader-muted">
+                {visiblePreview.chapterLabel}
+              </span>
+            ) : null}
           </span>
         </>
       ) : null}

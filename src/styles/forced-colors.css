@@ -278,35 +278,48 @@
     background: Mark;
   }
 
-  .reader-progress__track {
+  [data-reader-progress-track] {
     background: Canvas;
   }
 
-  .reader-progress__fill {
+  [data-reader-progress-fill] {
     background: Highlight;
   }
 
-  .reader-progress__handle {
+  [data-reader-progress-handle] {
     border-color: Canvas;
     background: Highlight;
     box-shadow: none;
   }
 
-  .reader-progress__preview {
+  [data-reader-progress-preview] {
     border-color: CanvasText;
     color: CanvasText;
     background: Canvas;
     box-shadow: none;
   }
 
-  .reader-progress__preview strong,
-  .reader-progress__preview span {
+  [data-reader-progress-preview] strong,
+  [data-reader-progress-preview] span {
     color: CanvasText;
   }
 
   :root[data-focus-presentation="keyboard-navigation"]
-    .reader-progress[data-seekable]:focus-visible::before {
+    [data-reader-progress][data-seekable]:focus-visible::before {
     outline-color: Highlight;
+  }
+
+  /* Reader chrome keeps button glyphs in the system button color on hover. */
+  :is(#reader-toolbar .icon-button, button[aria-controls="reader-toolbar"]):hover:not(
+      :disabled
+    ):not([aria-disabled="true"]) {
+    color: ButtonText;
+  }
+
+  button[aria-controls="reader-toolbar"][aria-expanded="true"]:not(:hover):not(:active):not(
+      :disabled
+    ) {
+    border-color: ButtonText;
   }
 
   .reader-search__result-match {

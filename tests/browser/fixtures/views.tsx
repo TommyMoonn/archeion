@@ -38,12 +38,14 @@ const archive: KnownArchive = {
 
 function ReaderFixture() {
   const [progress, setProgress] = useState(32);
+  const placement =
+    new URLSearchParams(location.search).get("placement") === "side" ? "side" : "top";
 
   return (
-    <main className={readerPageClass} style={{ height: 180, margin: 24 }}>
+    <main className={readerPageClass} data-reader-theme="sepia" style={{ height: 180, margin: 24 }}>
       <ReaderProgressBar
         percentage={progress}
-        placement="top"
+        placement={placement}
         seekable
         resolveSeekPreview={(percentage) => ({ percentage, chapterLabel: "Chapter One" })}
         onSeek={async (percentage) => {
