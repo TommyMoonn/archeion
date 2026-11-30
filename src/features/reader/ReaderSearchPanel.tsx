@@ -80,6 +80,7 @@ export function ReaderSearchPanel({
       accessibleLabel="Find in book"
       ariaBusy={state.status === "searching"}
       className="reader-search"
+      wide
       closeLabel="Close Find in Book"
       eyebrow="Search"
       headerActions={

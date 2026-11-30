@@ -445,8 +445,8 @@ describe("ReaderSettingsPanel", () => {
       'button[aria-label="Close reader settings"]',
     );
 
-    expect(rendered.container.querySelector(".reader-side-panel.reader-settings")).not.toBeNull();
-    expect(rendered.container.querySelector(".reader-side-panel__header")?.textContent).toContain(
+    expect(rendered.container.querySelector("[data-reader-panel].reader-settings")).not.toBeNull();
+    expect(rendered.container.querySelector("[data-reader-panel-header]")?.textContent).toContain(
       "Appearance",
     );
     expect(document.activeElement).toBe(close);
@@ -602,7 +602,7 @@ describe("ReaderSettingsPanel", () => {
       'aside[aria-label="Reader settings"]',
     )!;
 
-    const layer = rendered.container.querySelector<HTMLElement>(".reader-side-surface-layer")!;
+    const layer = rendered.container.querySelector<HTMLElement>("[data-reader-side-layer]")!;
     expect(panel.dataset.applicationTransient).toBeUndefined();
     expect(layer.dataset.applicationTransient).toBe("reader-panel");
     expect(activeTransientSurfaceKind()).toBe("reader-panel");

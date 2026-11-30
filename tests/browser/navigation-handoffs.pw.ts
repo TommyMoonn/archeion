@@ -326,7 +326,7 @@ for (const theme of ["light", "dark", "sepia"]) {
       ).toBe(true);
       await expect(page.locator("[data-reader-exit]")).toBeVisible();
       await expect(
-        page.locator("#reader-toolbar, .epub-container, .reader-side-surface"),
+        page.locator("#reader-toolbar, .epub-container, [data-reader-side-layer]"),
       ).toHaveCount(0);
       await expect(
         page.locator(

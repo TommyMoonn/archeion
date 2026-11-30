@@ -84,7 +84,12 @@ export function ReaderSideDrawer({ children, onDismiss, open }: ReaderSideDrawer
 
   return (
     <ReaderSideSurfaceLayer active={open} onDismiss={onDismiss}>
-      <div className="reader-side-drawer" data-state={phase} ref={drawerRef}>
+      <div
+        className="absolute inset-y-0 end-0 w-reader-side-wide transform-reader-drawer-rest reader-side-narrow:w-reader-side-narrow motion-safe:app-motion:transition-reader-drawer motion-safe:app-motion:[&:is([data-state=closed],[data-state=closing])]:transform-reader-drawer-out [&>[data-reader-panel]]:w-full"
+        data-reader-drawer=""
+        data-state={phase}
+        ref={drawerRef}
+      >
         {open ? children : retainedChildren}
       </div>
     </ReaderSideSurfaceLayer>

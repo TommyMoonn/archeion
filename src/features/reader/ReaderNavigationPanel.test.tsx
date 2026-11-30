@@ -102,7 +102,7 @@ describe("ReaderNavigationPanel", () => {
     const current = container.querySelector<HTMLButtonElement>('[aria-current="location"]');
 
     expect(container.querySelectorAll(".reader-navigation__collection")).toHaveLength(0);
-    expect(container.querySelector(".reader-side-panel__header")?.textContent).toContain(
+    expect(container.querySelector("[data-reader-panel-header]")?.textContent).toContain(
       "Contents",
     );
     expect(container.querySelector('nav[aria-label="Book chapters"]')).not.toBeNull();

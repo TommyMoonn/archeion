@@ -100,6 +100,7 @@ export function ReaderNoteEditor({
       accessibleLabel="Annotation note"
       ariaBusy={deleting}
       className="reader-annotations reader-note-editor"
+      wide
       eyebrow="Annotations"
       headerLeading={
         <IconButton

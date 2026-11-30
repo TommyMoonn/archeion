@@ -39,7 +39,7 @@ function renderLayer(children: ReactNode, onDismiss = vi.fn()) {
     root?.render(<ReaderSideSurfaceLayer onDismiss={onDismiss}>{children}</ReaderSideSurfaceLayer>);
   });
   return {
-    layer: container.querySelector<HTMLElement>(".reader-side-surface-layer")!,
+    layer: container.querySelector<HTMLElement>("[data-reader-side-layer]")!,
     onDismiss,
     rerender(nextChildren: ReactNode) {
       act(() => {

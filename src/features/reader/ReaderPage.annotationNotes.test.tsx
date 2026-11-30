@@ -1395,8 +1395,8 @@ describe("ReaderPage annotation notes", () => {
       expect(container?.querySelector('[data-testid="epub-viewer-mock"]')).toBe(viewer);
       expect(reader.getBoundingClientRect()).toEqual(readerBounds);
       expect(viewer.getBoundingClientRect()).toEqual(viewerBounds);
-      expect(container?.querySelectorAll(".reader-side-panel")).toHaveLength(1);
-      expect(container?.querySelector(".reader-side-panel__header")).not.toBeNull();
+      expect(container?.querySelectorAll("[data-reader-panel]")).toHaveLength(1);
+      expect(container?.querySelector("[data-reader-panel-header]")).not.toBeNull();
     };
 
     act(() => button("Reader settings").click());
@@ -1466,7 +1466,7 @@ describe("ReaderPage annotation notes", () => {
       pointerPair(panel, 10);
       expect(container?.querySelector(`aside[aria-label="${label}"]`)).toBe(panel);
 
-      const layer = container?.querySelector<HTMLElement>(".reader-side-surface-layer");
+      const layer = container?.querySelector<HTMLElement>("[data-reader-side-layer]");
       if (!layer) throw new Error("Reader side-surface layer was not rendered.");
       pointerPair(layer, 11);
       await flush();
@@ -1487,7 +1487,7 @@ describe("ReaderPage annotation notes", () => {
       existing,
     );
     setTextareaValue(editor, "Saved from outside dismissal");
-    const layer = container?.querySelector<HTMLElement>(".reader-side-surface-layer");
+    const layer = container?.querySelector<HTMLElement>("[data-reader-side-layer]");
     if (!layer) throw new Error("Reader side-surface layer was not rendered.");
 
     pointerPair(layer, 20);
@@ -1516,7 +1516,7 @@ describe("ReaderPage annotation notes", () => {
       existing,
     );
     setTextareaValue(editor, "Retry outside settlement");
-    const layer = container?.querySelector<HTMLElement>(".reader-side-surface-layer");
+    const layer = container?.querySelector<HTMLElement>("[data-reader-side-layer]");
     if (!layer) throw new Error("Reader side-surface layer was not rendered.");
 
     pointerPair(layer, 30);

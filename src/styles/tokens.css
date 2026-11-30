@@ -131,6 +131,20 @@
   --spacing-reader-next-volume-end: 13px;
   --container-reader-next-volume: 520px;
   --container-reader-exit-copy: 36rem;
+  --container-reader-side-standard: 380px;
+  --container-reader-side-wide: 430px;
+  --spacing-reader-side-narrow: calc(100vw - var(--spacing-reader-float-inset));
+  --spacing-reader-panel-header: 64px;
+  --spacing-reader-panel-inset: 14px;
+  --spacing-reader-panel-gap: 4px;
+  --spacing-reader-panel-leading: 9px;
+  --spacing-reader-panel-title: 2px;
+  --tracking-reader-panel-eyebrow: 0.08em;
+  --blur-reader-panel: 10px;
+  --spacing-reader-panel-message: 24px;
+  --spacing-reader-panel-message-gap: 7px;
+  --spacing-reader-panel-message-min: 220px;
+  --container-reader-panel-message: 240px;
 
   /* Pixel geometry stays pixel-based; the standard spacing scale is rem-based. */
   --spacing-status-inset: 32px;
@@ -821,6 +835,7 @@
   --color-reader-progress-border: color-mix(in srgb, var(--reader-line) 88%, transparent);
   --color-reader-progress-preview: color-mix(in srgb, var(--reader-bg) 96%, transparent);
   --color-reader-surface-hover: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
+  --color-reader-panel: color-mix(in srgb, var(--reader-bg) 97%, transparent);
   --color-reader-next-volume: color-mix(in srgb, var(--reader-bg) 94%, transparent);
   --color-reader-line: var(--reader-line);
   --color-reader-next-volume-line: color-mix(in srgb, var(--reader-line) 86%, transparent);
@@ -1044,6 +1059,40 @@
 
 @utility top-reader-header {
   top: var(--reader-header-clearance);
+}
+
+@custom-variant reader-side-narrow {
+  @media (width <= 560px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-panel-icon (& .icon-button);
+
+@utility transform-reader-drawer-rest {
+  transform: translateX(0);
+}
+
+@utility transform-reader-drawer-out {
+  transform: translateX(100%);
+
+  &:dir(rtl) {
+    transform: translateX(-100%);
+  }
+}
+
+@utility transition-reader-drawer {
+  transition: transform var(--motion-duration-view) var(--ease-standard);
+}
+
+@utility reader-panel-sheen {
+  background-image: linear-gradient(
+    100deg,
+    transparent 28%,
+    color-mix(in srgb, var(--reader-text) 7%, transparent) 48%,
+    transparent 68%
+  );
+  background-size: 220% 100%;
 }
 
 @utility top-reader-progress-side {

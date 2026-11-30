@@ -50,10 +50,10 @@ describe("ReaderSidePanel", () => {
       ref: panelRef,
     });
     const panel = container.querySelector<HTMLElement>('aside[aria-label="Test panel"]')!;
-    const header = panel.querySelector<HTMLElement>(".reader-side-panel__header")!;
+    const header = panel.querySelector<HTMLElement>("[data-reader-panel-header]")!;
 
     expect(panelRef.current).toBe(panel);
-    expect(panel.classList.contains("reader-side-panel")).toBe(true);
+    expect(panel.hasAttribute("data-reader-panel")).toBe(true);
     expect(panel.classList.contains("reader-test-panel")).toBe(true);
     expect(header.querySelector("p")?.textContent).toBe("Reading");
     expect(header.querySelector("h2")?.textContent).toBe("Test title");

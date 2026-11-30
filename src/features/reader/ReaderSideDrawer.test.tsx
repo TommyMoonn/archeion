@@ -98,7 +98,7 @@ describe("ReaderSideDrawer", () => {
     const exit = deferred();
     animations = [exit];
     render(false);
-    const layer = host.querySelector<HTMLElement>(".reader-side-surface-layer")!;
+    const layer = host.querySelector<HTMLElement>("[data-reader-side-layer]")!;
     expect(layer.hasAttribute("inert")).toBe(true);
     expect(activeTransientSurfaceKind()).toBeNull();
     expect(layer.textContent).toContain("Navigation content");
@@ -123,7 +123,7 @@ describe("ReaderSideDrawer", () => {
     expect(host.querySelector("[inert]")).toBeNull();
     expect(activeTransientSurfaceKind()).toBe("reader-panel");
     await finish(reopened);
-    expect(host.querySelector<HTMLElement>(".reader-side-drawer")?.dataset.state).toBe("open");
+    expect(host.querySelector<HTMLElement>("[data-reader-drawer]")?.dataset.state).toBe("open");
   });
 
   it("does not replay motion when current content is replaced", async () => {
@@ -132,9 +132,9 @@ describe("ReaderSideDrawer", () => {
     render(true);
     beginEntry();
     await finish(entry);
-    const shell = host.querySelector(".reader-side-drawer");
+    const shell = host.querySelector("[data-reader-drawer]");
     render(true, <button>Search content</button>);
-    expect(host.querySelector(".reader-side-drawer")).toBe(shell);
+    expect(host.querySelector("[data-reader-drawer]")).toBe(shell);
     expect((shell as HTMLElement).dataset.state).toBe("open");
     expect(frames).toEqual([]);
   });
@@ -142,7 +142,7 @@ describe("ReaderSideDrawer", () => {
   it("finishes without events when motion is absent or canceled", async () => {
     document.documentElement.dataset.motion = "off";
     render(true);
-    expect(host.querySelector<HTMLElement>(".reader-side-drawer")?.dataset.state).toBe("open");
+    expect(host.querySelector<HTMLElement>("[data-reader-drawer]")?.dataset.state).toBe("open");
     const exit = deferred();
     animations = [exit];
     render(false);
@@ -168,10 +168,10 @@ describe("ReaderSideDrawer", () => {
     act(() => host.querySelector("button")!.dispatchEvent(event()));
     expect(host.children).toHaveLength(1);
     // A queued entrance event cannot complete a running exit.
-    act(() => host.querySelector(".reader-side-drawer")!.dispatchEvent(event()));
+    act(() => host.querySelector("[data-reader-drawer]")!.dispatchEvent(event()));
     expect(host.children).toHaveLength(1);
     animation.playState = "finished";
-    act(() => host.querySelector(".reader-side-drawer")!.dispatchEvent(event()));
+    act(() => host.querySelector("[data-reader-drawer]")!.dispatchEvent(event()));
     expect(host.children).toHaveLength(0);
   });
 });

@@ -212,6 +212,7 @@ export function ReaderAnnotationsPanel({
       accessibleLabel="Annotations"
       ariaBusy={loadStatus === "loading"}
       className="reader-annotations"
+      wide
       closeLabel="Close annotations"
       eyebrow="Reading"
       headerActions={

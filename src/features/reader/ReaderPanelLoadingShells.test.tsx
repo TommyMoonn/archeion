@@ -81,9 +81,11 @@ describe("Reader panel loading shells", () => {
     );
     const panel = view.querySelector<HTMLElement>("#reader-publication-navigation");
 
-    expect(view.querySelectorAll(".reader-side-panel")).toHaveLength(1);
+    expect(view.querySelectorAll("[data-reader-panel]")).toHaveLength(1);
     expect(panel?.getAttribute("aria-label")).toBe("Book navigation");
-    expect(view.querySelector(".reader-panel-content")?.getAttribute("aria-busy")).toBe("true");
+    expect(view.querySelector("[data-reader-panel-content]")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
     expect(panel?.tabIndex).toBe(-1);
     expect(view.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe(
       "Loading book navigation",
@@ -102,9 +104,11 @@ describe("Reader panel loading shells", () => {
     );
     const panel = view.querySelector<HTMLElement>("#reader-annotations");
 
-    expect(view.querySelectorAll(".reader-side-panel")).toHaveLength(1);
+    expect(view.querySelectorAll("[data-reader-panel]")).toHaveLength(1);
     expect(panel?.getAttribute("aria-label")).toBe("Annotations");
-    expect(view.querySelector(".reader-panel-content")?.getAttribute("aria-busy")).toBe("true");
+    expect(view.querySelector("[data-reader-panel-content]")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
     expect(panel?.tabIndex).toBe(-1);
     expect(view.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe(
       "Loading annotations",

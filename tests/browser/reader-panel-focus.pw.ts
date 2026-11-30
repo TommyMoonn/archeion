@@ -21,7 +21,7 @@ test("a cold panel owns focus immediately and Search receives it when ready", as
   });
   await page.getByRole("button", { name: "Search", exact: true }).click();
   try {
-    await expect(page.locator(".reader-side-panel")).toBeFocused();
+    await expect(page.locator("[data-reader-panel]")).toBeFocused();
   } finally {
     release();
   }
@@ -60,7 +60,7 @@ test("Tab stays in the active drawer and close restores its current toolbar trig
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
-  await expect(page.locator(".reader-side-drawer")).toHaveCount(0);
+  await expect(page.locator("[data-reader-drawer]")).toHaveCount(0);
 });
 
 for (const mode of ["continuous", "paged"] as const) {
@@ -86,7 +86,7 @@ for (const mode of ["continuous", "paged"] as const) {
           resizes: window.readerDrawer.resizeCalls(),
         };
         window.readerDrawer.show("navigation");
-        const drawer = document.querySelector(".reader-side-drawer")!;
+        const drawer = document.querySelector("[data-reader-drawer]")!;
         const entry = await window.animationWaits.acquire(drawer);
         entry.pause();
         entry.currentTime = Number(entry.effect!.getTiming().duration) * 0.4;
@@ -102,9 +102,9 @@ for (const mode of ["continuous", "paged"] as const) {
         ] as const) {
           window.readerDrawer.show(kind);
           await new Promise(requestAnimationFrame);
-          const panel = document.querySelector<HTMLElement>(".reader-side-panel")!;
+          const panel = document.querySelector<HTMLElement>("[data-reader-panel]")!;
           samples.push({
-            sameShell: drawer === document.querySelector(".reader-side-drawer"),
+            sameShell: drawer === document.querySelector("[data-reader-drawer]"),
             sameAnimation: entry === drawer.getAnimations()[0],
             time: entry.currentTime,
             width: drawer.getBoundingClientRect().width,
@@ -135,7 +135,7 @@ for (const mode of ["continuous", "paged"] as const) {
       }
       expect(evidence.samples.at(-1)?.label).toBe("Annotations");
       expect(evidence.samples.at(-1)?.pressed).toEqual(["Annotations"]);
-      await expect(page.locator(".reader-side-drawer")).toHaveAttribute("data-state", "open");
+      await expect(page.locator("[data-reader-drawer]")).toHaveAttribute("data-state", "open");
       await page.screenshot({ path: testInfo.outputPath("switched-drawer.png") });
       await testInfo.attach("switch-geometry", {
         body: JSON.stringify(evidence),
@@ -143,10 +143,10 @@ for (const mode of ["continuous", "paged"] as const) {
       });
       await page.getByRole("button", { name: "Search", exact: true }).click();
       await expect(page.getByRole("searchbox", { name: "Find text in book" })).toBeFocused();
-      await expect(page.locator(".reader-side-drawer")).toHaveAttribute("data-state", "open");
+      await expect(page.locator("[data-reader-drawer]")).toHaveAttribute("data-state", "open");
       expect(
         await page
-          .locator(".reader-side-drawer")
+          .locator("[data-reader-drawer]")
           .evaluate((element) => element.getAnimations().length),
       ).toBe(0);
     });
@@ -172,7 +172,7 @@ test("the open drawer blocks book focus, wheel, page keys and backdrop click-thr
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("searchbox", { name: "Find text in book" })).toBeFocused();
   await page.mouse.click(100, 300);
-  await expect(page.locator(".reader-side-drawer")).toHaveCount(0);
+  await expect(page.locator("[data-reader-drawer]")).toHaveCount(0);
   await expect(page.locator(".epub-viewer__stage")).not.toHaveAttribute("inert");
   expect(
     await page.evaluate(() => ({
@@ -196,14 +196,14 @@ test("an export menu consumes one Escape or outside gesture before Annotations",
   await page.keyboard.press("Escape");
   await expect(menu).not.toHaveAttribute("open");
   await expect(menu.locator("summary")).toBeFocused();
-  await expect(page.locator(".reader-side-panel")).toBeVisible();
+  await expect(page.locator("[data-reader-panel]")).toBeVisible();
   await menu.locator("summary").click();
   await expect(menu).toHaveAttribute("open", "");
   await page.mouse.click(100, 300);
   await expect(menu).not.toHaveAttribute("open");
-  await expect(page.locator(".reader-side-panel")).toBeVisible();
+  await expect(page.locator("[data-reader-panel]")).toBeVisible();
   await page.mouse.click(100, 300);
-  await expect(page.locator(".reader-side-drawer")).toHaveCount(0);
+  await expect(page.locator("[data-reader-drawer]")).toHaveCount(0);
 });
 
 for (const motion of ["on", "off", "reduced"] as const) {
@@ -218,15 +218,15 @@ for (const motion of ["on", "off", "reduced"] as const) {
     await search.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("searchbox", { name: "Find text in book" })).toBeFocused();
-    const drawer = await page.locator(".reader-side-drawer").elementHandle();
+    const drawer = await page.locator("[data-reader-drawer]").elementHandle();
     await page.setViewportSize({ width: 390, height: 700 });
-    await expect(page.locator(".reader-side-panel")).toHaveCSS("width", "372px");
+    await expect(page.locator("[data-reader-panel]")).toHaveCSS("width", "372px");
     await page.getByRole("button", { name: "Appearance", exact: true }).focus();
     await page.keyboard.press("Space");
     await expect(page.getByRole("button", { name: "Close reader settings" })).toBeFocused();
     expect(
       await drawer!.evaluate(
-        (element) => element === document.querySelector(".reader-side-drawer"),
+        (element) => element === document.querySelector("[data-reader-drawer]"),
       ),
     ).toBe(true);
     if (motion !== "on")

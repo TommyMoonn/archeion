@@ -83,7 +83,7 @@ export function ReaderSideSurfaceLayer({
       event.preventDefault();
       focusElementIfUsable(
         (event.shiftKey ? last : first) ??
-          layer.querySelector<HTMLElement>(".reader-side-panel:not([hidden])"),
+          layer.querySelector<HTMLElement>("[data-reader-panel]:not([hidden])"),
       );
     }
   }
@@ -115,7 +115,8 @@ export function ReaderSideSurfaceLayer({
   return (
     <ReaderSideSurfaceDismissContext.Provider value={controller}>
       <div
-        className="reader-side-surface-layer"
+        className="pointer-events-auto absolute start-0 end-0 top-reader-header bottom-0 z-8 data-closing:pointer-events-none"
+        data-reader-side-layer=""
         data-closing={!active || undefined}
         inert={!active}
         onClick={(event) => event.stopPropagation()}

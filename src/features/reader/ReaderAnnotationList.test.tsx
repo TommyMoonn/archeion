@@ -146,7 +146,9 @@ describe("ReaderAnnotationList", () => {
         {...defaultProps({ annotationCount: 0, loadStatus: "loading", model: model([]) })}
       />,
     );
-    expect(target.querySelector(".reader-panel-loading")?.getAttribute("aria-hidden")).toBe("true");
+    expect(target.querySelector("[data-reader-panel-loading]")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
 
     act(() =>
       root?.render(

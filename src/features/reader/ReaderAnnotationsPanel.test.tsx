@@ -187,10 +187,10 @@ afterEach(() => {
 describe("ReaderAnnotationsPanel", () => {
   it("uses the shared Reader drawer frame without changing annotation controls", () => {
     const { container } = renderPanel();
-    const panel = container.querySelector<HTMLElement>(".reader-side-panel.reader-annotations");
+    const panel = container.querySelector<HTMLElement>("[data-reader-panel].reader-annotations");
 
     expect(panel).not.toBeNull();
-    expect(panel?.querySelector(".reader-side-panel__header")?.textContent).toContain(
+    expect(panel?.querySelector("[data-reader-panel-header]")?.textContent).toContain(
       "Annotations",
     );
     expect(panel?.querySelector(".reader-annotations__controls")).not.toBeNull();

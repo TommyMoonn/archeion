@@ -14,7 +14,7 @@ async function motion(page: Page, action: Kind | "close", count = 24) {
       const ends: Array<{ state?: string; left: number; right: number }> = [];
       const end = (event: Event) => {
         const target = event.target;
-        if (target instanceof HTMLElement && target.matches(".reader-side-drawer")) {
+        if (target instanceof HTMLElement && target.matches("[data-reader-drawer]")) {
           const rect = target.getBoundingClientRect();
           ends.push({ state: target.dataset.state, left: rect.left, right: rect.right });
         }
@@ -28,8 +28,8 @@ async function motion(page: Page, action: Kind | "close", count = 24) {
       if (action === "close") window.readerDrawer.close();
       else window.readerDrawer.show(action);
       for (let index = 0; index < count; index++) {
-        const panel = document.querySelector<HTMLElement>(".reader-side-panel");
-        const shell = document.querySelector<HTMLElement>(".reader-side-drawer");
+        const panel = document.querySelector<HTMLElement>("[data-reader-panel]");
+        const shell = document.querySelector<HTMLElement>("[data-reader-drawer]");
         samples.push({
           panel: panel?.getBoundingClientRect().toJSON() ?? null,
           stage: document.querySelector(".epub-container")!.getBoundingClientRect().toJSON(),
@@ -60,7 +60,7 @@ async function holdEntry(page: Page, kind: Kind, fraction: number, playbackRate 
   return page.evaluate(
     async ({ kind, fraction, playbackRate }) => {
       window.readerDrawer.show(kind);
-      const drawer = document.querySelector(".reader-side-drawer")!;
+      const drawer = document.querySelector("[data-reader-drawer]")!;
       const animation = await window.animationWaits.acquire(drawer);
       animation.playbackRate = playbackRate;
       animation.pause();
@@ -138,7 +138,7 @@ for (const mode of ["continuous", "paged"] as const) {
             ),
           ).toBe(true);
           expect(entered.samples.every((sample) => sample.opacity === "1")).toBe(true);
-          expect(last.width).toBe(width < 760 ? width - 18 : 430);
+          expect(last.width).toBe(width <= 560 ? width - 18 : 430);
           expect(entered.samples.at(-1)!.state).toBe("open");
           stableStage(entered);
           const exited = await motion(page, "close");
@@ -174,10 +174,25 @@ for (const preference of ["app-off", "reduced"] as const) {
       expect(entered.ends).toEqual([]);
       stableStage(entered);
       await page.keyboard.press("Escape");
-      await expect(page.locator(".reader-side-surface-layer")).toHaveCount(0);
+      await expect(page.locator("[data-reader-side-layer]")).toHaveCount(0);
     }
   });
 }
+
+test("drawer width changes at the inclusive 560px breakpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 561, height: 500 });
+  await page.evaluate(() => {
+    document.documentElement.dataset.motion = "off";
+    window.readerDrawer.show("settings");
+  });
+  const panel = page.getByRole("complementary", { name: "Reader settings" });
+  const drawer = page.locator("[data-reader-drawer]");
+  await expect(drawer).toHaveCSS("width", "430px");
+  await expect(panel).toHaveCSS("width", "430px");
+  await page.setViewportSize({ width: 560, height: 500 });
+  await expect(drawer).toHaveCSS("width", "542px");
+  await expect(panel).toHaveCSS("width", "542px");
+});
 
 test("interrupted entry, close/reopen and switches keep the latest drawer", async ({ page }) => {
   const partial = await holdEntry(page, "navigation", 0.4);
@@ -188,69 +203,82 @@ test("interrupted entry, close/reopen and switches keep the latest drawer", asyn
   await motion(page, "settings", 3);
   await motion(page, "search", 3);
   await motion(page, "annotations");
-  await expect(page.locator(".reader-side-drawer")).toHaveCount(1);
-  await expect(page.locator(".reader-side-panel")).toHaveAttribute("aria-label", "Annotations");
-  await expect(page.locator(".reader-side-surface-layer")).not.toHaveAttribute("inert");
+  await expect(page.locator("[data-reader-drawer]")).toHaveCount(1);
+  await expect(page.locator("[data-reader-panel]")).toHaveAttribute("aria-label", "Annotations");
+  await expect(page.locator("[data-reader-side-layer]")).not.toHaveAttribute("inert");
   await motion(page, "close");
-  await expect(page.locator(".reader-side-surface-layer")).toHaveCount(0);
+  await expect(page.locator("[data-reader-side-layer]")).toHaveCount(0);
 });
 
 test("closing content rejects focus and backdrop capture while the trigger regains focus", async ({
   page,
 }) => {
-  await motion(page, "search");
-  const closing = await motion(page, "close", 2);
-  expect(closing.samples[0].inert).toBe(true);
-  const result = await page.evaluate(() => {
-    const layer = document.querySelector<HTMLElement>(".reader-side-surface-layer")!;
+  await page.evaluate(() => window.readerDrawer.show("search"));
+  const drawer = page.locator("[data-reader-drawer]");
+  await expect(drawer).toHaveAttribute("data-state", "open");
+  await drawer.evaluate((element) => {
+    window.readerDrawer.close();
+    element.getAnimations()[0].pause();
+  });
+  const trigger = page.getByRole("button", { name: "Search", exact: true });
+  await expect(trigger).toBeFocused();
+  const result = await page.locator("[data-reader-side-layer]").evaluate((layer) => {
     layer.querySelector<HTMLInputElement>("input")!.focus();
     return {
       captured: layer.contains(document.activeElement),
+      inert: layer.hasAttribute("inert"),
       pointerEvents: getComputedStyle(layer).pointerEvents,
       transient: layer.hasAttribute("data-application-transient"),
     };
   });
-  expect(result).toEqual({ captured: false, pointerEvents: "none", transient: false });
-  await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
-  await expect(page.locator(".reader-side-surface-layer")).toHaveCount(0);
+  expect(result).toEqual({ captured: false, inert: true, pointerEvents: "none", transient: false });
+  await expect(trigger).toBeFocused();
+  await drawer.evaluate((element) => element.getAnimations()[0].play());
+  await expect(page.locator("[data-reader-side-layer]")).toHaveCount(0);
 });
 
 test("motion changes and cancellation retire exits without a transition event", async ({
   page,
 }) => {
-  await motion(page, "settings");
-  await motion(page, "close", 2);
-  await page.evaluate(() => {
+  const drawer = page.locator("[data-reader-drawer]");
+  await page.evaluate(() => window.readerDrawer.show("settings"));
+  await expect(drawer).toHaveAttribute("data-state", "open");
+  const exitStarted = await page.evaluate(() => {
+    window.readerDrawer.close();
+    const layer = document.querySelector<HTMLElement>("[data-reader-side-layer]");
     document.documentElement.dataset.motion = "off";
+    return layer?.inert;
   });
-  await expect(page.locator(".reader-side-surface-layer")).toHaveCount(0);
+  expect(exitStarted).toBe(true);
+  await expect(page.locator("[data-reader-side-layer]")).toHaveCount(0);
   await page.evaluate(() => {
     document.documentElement.dataset.motion = "on";
+    window.readerDrawer.show("search");
   });
-  await motion(page, "search");
-  await motion(page, "close", 2);
-  await page.evaluate(() =>
-    document
-      .querySelector(".reader-side-drawer")!
-      .getAnimations()
-      .forEach((animation) => animation.cancel()),
-  );
-  await expect(page.locator(".reader-side-surface-layer")).toHaveCount(0);
+  await expect(drawer).toHaveAttribute("data-state", "open");
+  const canceled = await drawer.evaluate((element) => {
+    window.readerDrawer.close();
+    const animations = element.getAnimations();
+    animations.forEach((animation) => animation.cancel());
+    return animations.length;
+  });
+  expect(canceled).toBe(1);
+  await expect(page.locator("[data-reader-side-layer]")).toHaveCount(0);
 });
 
 test("actual teardown does not wait for drawer motion", async ({ page }) => {
   await motion(page, "settings", 3);
   await page.evaluate(() => window.readerDrawer.dispose());
-  await expect(page.locator(".reader-side-surface-layer")).toHaveCount(0);
+  await expect(page.locator("[data-reader-side-layer]")).toHaveCount(0);
 });
 
 test("slowed drawer motion provides inspectable visual evidence", async ({ page }, testInfo) => {
   await holdEntry(page, "settings", 0.5, 0.1);
   await page.screenshot({ path: testInfo.outputPath("drawer-midpoint.png") });
   await page.evaluate(() =>
-    document.querySelector(".reader-side-drawer")!.getAnimations()[0].play(),
+    document.querySelector("[data-reader-drawer]")!.getAnimations()[0].play(),
   );
-  await expect(page.locator(".reader-side-drawer")).toHaveAttribute("data-state", "open");
+  await expect(page.locator("[data-reader-drawer]")).toHaveAttribute("data-state", "open");
   await page.screenshot({ path: testInfo.outputPath("drawer-open.png") });
   await motion(page, "close");
 });

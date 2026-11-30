@@ -94,9 +94,9 @@ export function installReaderPerformanceProbe(options: PerformanceProbeOptions) 
     const target = event.target as Element | null;
     const surface = inner
       ? "iframe"
-      : target?.closest?.(".reader-side-panel")
+      : target?.closest?.("[data-reader-panel]")
         ? "panel"
-        : target?.closest?.(".reader-side-surface-layer")
+        : target?.closest?.("[data-reader-side-layer]")
           ? "backdrop"
           : stageNow()?.contains(target)
             ? "stage"
