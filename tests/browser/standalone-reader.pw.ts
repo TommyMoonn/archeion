@@ -34,10 +34,27 @@ test("temporary Reader opens a publication with navigation and appearance but no
 
 test("malformed external publication stays in the Reader and can be closed", async ({ page }) => {
   await page.goto("/tests/browser/fixtures/standalone-reader.html?malformed");
-  await expect(page.locator(".reader-page [role=alert]").first()).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("button", { name: "Close Reader" })).toBeVisible();
-  await page.getByRole("button", { name: "Close Reader" }).click();
+  const recovery = page.getByRole("main").getByRole("alert");
+  await expect(recovery.getByRole("heading", { name: "EPUB could not be opened" })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByRole("button", { name: "Close Reader", exact: true })).toBeVisible();
+  await recovery.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-closed-reader", "true");
+});
+
+test("missing launch request keeps recovery in the standalone window content", async ({ page }) => {
+  await page.goto("/tests/browser/fixtures/standalone-reader.html?missing-request");
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("heading", { name: "Unable to read the launch request" }),
+  ).toBeVisible();
+  await expect(main.getByRole("alert")).toHaveText(
+    "Close Archeion and try opening the EPUB again.",
+  );
+  const content = page.locator("[data-window-frame-content]");
+  await expect.poll(() => main.boundingBox()).toEqual(await content.boundingBox());
+  await expect(page.getByRole("button", { name: "Close window", exact: true })).toBeVisible();
 });
 
 test("temporary Reader opens Quick Actions from the keyboard and restores toolbar focus", async ({

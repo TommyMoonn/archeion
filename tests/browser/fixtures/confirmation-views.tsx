@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { LibraryWorkspaceDialogs } from "../../../src/features/library/LibraryWorkspaceDialogs";
 import { useLibraryWorkspaceDialogs } from "../../../src/features/library/useLibraryWorkspaceDialogs";
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { ReaderNoteEditor } from "../../../src/features/reader/ReaderNoteEditor";
 import { LibraryStorageProvider } from "../../../src/storage/LibraryStorageContext";
 import { TauriArchiveLibraryStorage } from "../../../src/storage/TauriArchiveLibraryStorage";
@@ -43,7 +44,7 @@ export function ReaderNoteConfirmationFixture() {
   const [deletes, setDeletes] = useState(0);
 
   return (
-    <main className="reader-page" style={{ height: 500 }}>
+    <main className={readerPageClass} style={{ height: 500 }}>
       <output data-testid="mutation-count">{deletes}</output>
       <ReaderNoteEditor
         state={{

@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Rendition } from "epubjs";
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { ReaderSideDrawer } from "../../../src/features/reader/ReaderSideDrawer";
 import { LazyReaderNavigationPanel } from "../../../src/features/reader/LazyReaderNavigationPanel";
 import { LazyReaderSearchPanel } from "../../../src/features/reader/LazyReaderSearchPanel";
@@ -82,7 +83,7 @@ export function Drawers() {
   return (
     <ReaderSideSurfaceDismissContext.Provider value={api.dismissalController}>
       <div
-        className="reader-page"
+        className={readerPageClass}
         style={
           {
             position: "absolute",

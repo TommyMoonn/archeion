@@ -4,7 +4,8 @@ import { StandaloneReaderStartup } from "../../../src/app/StandaloneReaderStartu
 import { buildReaderFixture } from "../../fixtures/reader/readerFixtures";
 import "../../../src/styles/index.css";
 
-const malformed = new URLSearchParams(location.search).has("malformed");
+const parameters = new URLSearchParams(location.search);
+const malformed = parameters.has("malformed");
 const bytes = malformed ? new Uint8Array([1, 2, 3]) : await buildReaderFixture("short-cover");
 mockWindows("external-reader-1");
 Object.defineProperty(globalThis, "isTauri", { value: true, configurable: true });
@@ -28,6 +29,10 @@ const root = document.getElementById("root");
 if (!root) throw new Error("Standalone Reader fixture root is missing.");
 createRoot(root).render(
   <StandaloneReaderStartup
-    request={{ token: "fixture-reader", fileName: "External 日本語.epub" }}
+    request={
+      parameters.has("missing-request")
+        ? null
+        : { token: "fixture-reader", fileName: "External 日本語.epub" }
+    }
   />,
 );

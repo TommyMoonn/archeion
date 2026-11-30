@@ -98,6 +98,17 @@
   --text-reader-body-large: 0.875rem;
   --text-reader-title-small: 0.9375rem;
 
+  /* Reader host geometry */
+  --spacing-reader-toolbar-min: 52px;
+  --spacing-reader-error-icon: 38px;
+  --spacing-reader-inset: 16px;
+  --spacing-reader-float-inset: 18px;
+  --spacing-reader-compact-gap: 10px;
+  --spacing-reader-copy: 3px;
+  --spacing-reader-next-volume-end: 13px;
+  --container-reader-next-volume: 520px;
+  --container-reader-exit-copy: 36rem;
+
   /* Pixel geometry stays pixel-based; the standard spacing scale is rem-based. */
   --spacing-status-inset: 32px;
   --spacing-status-heading-gap: 17px;
@@ -776,7 +787,11 @@
   --color-surface-shell-active: var(--surface-shell-active);
   --color-reader-bg: var(--reader-bg);
   --color-reader-surface: var(--reader-surface);
+  --color-reader-surface-hover: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
+  --color-reader-next-volume: color-mix(in srgb, var(--reader-bg) 94%, transparent);
   --color-reader-line: var(--reader-line);
+  --color-reader-next-volume-line: color-mix(in srgb, var(--reader-line) 86%, transparent);
+  --color-reader-next-volume-hover: color-mix(in srgb, var(--reader-muted) 68%, var(--reader-line));
   --color-reader-text: var(--reader-text);
   --color-reader-strong: var(--reader-strong);
   --color-reader-muted: var(--reader-muted);
@@ -938,6 +953,21 @@
 }
 
 /* These utilities have no native Tailwind theme namespace. */
+@utility reader-header-clearance {
+  padding-block-start: var(--reader-header-clearance);
+}
+
+@utility min-h-reader-toolbar {
+  min-height: var(--reader-toolbar-height);
+}
+
+@utility w-reader-next-volume {
+  width: min(
+    var(--container-reader-next-volume),
+    calc(100% - 2 * var(--spacing-reader-float-inset))
+  );
+}
+
 @utility main-titlebar-height {
   --window-titlebar-height: var(--spacing-titlebar-main);
 }

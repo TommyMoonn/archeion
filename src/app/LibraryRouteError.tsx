@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useSyncExternalStore } from "react";
 import { MAIN_CONTENT_ID } from "../components/SkipLink";
 import { ReaderExitPresentation } from "../features/reader/ReaderExitPresentation";
+import { readerPageClass } from "../features/reader/readerPresentationStyles";
 import { appearanceRuntime } from "../themes/appearanceRuntimeInstance";
 import { readerThemeCssProperties } from "../themes/themeCssVariables";
 import { useArchivePresentation } from "./archivePresentation";
@@ -19,7 +20,7 @@ export function LibraryRouteError() {
   const theme = frame?.theme ?? currentTheme;
   return (
     <main
-      className="reader-page"
+      className={readerPageClass}
       data-reader-theme={theme.base}
       data-reader-phase="closed"
       data-reader-retiring

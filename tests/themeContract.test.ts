@@ -475,9 +475,6 @@ describe("theme token baseline", () => {
         "utf8",
       );
       expect(readerCss).toMatch(
-        /^\.reader-page\s*{[^}]*color:\s*var\(--reader-text\);[^}]*background:\s*var\(--reader-bg\);/m,
-      );
-      expect(readerCss).toMatch(
         /\.reader-progress__track\s*\{[^}]*background:\s*var\(--reader-surface\);/,
       );
       for (const [token, definition] of Object.entries(readerThemeResolvedTokenRegistry)) {

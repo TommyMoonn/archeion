@@ -15,7 +15,7 @@ for (const retirement of ["mode", "book", "exit"] as const) {
     if (retirement === "mode") {
       await page.evaluate(() => window.readerInteractions.settings({ mode: "paged" }));
       await expect(page.locator(".epub-viewer")).toHaveAttribute("data-reader-mode", "paged");
-      await expect(page.locator(".reader-loading")).toHaveCount(0);
+      await expect(page.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
     } else if (retirement === "book") {
       await page.evaluate(() =>
         window.readerInteractions.open("nested-prose", "continuous", "archive-b"),

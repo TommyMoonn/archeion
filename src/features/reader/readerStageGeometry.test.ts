@@ -133,17 +133,7 @@ describe("Reader stage geometry", () => {
     }
   });
 
-  it("reserves measured Reader chrome in the host layout and bounds paged hit areas to that viewport", () => {
-    expect(readerStyles).toMatch(
-      /\.reader-page\[data-toolbar-expanded\]\s*\{[^}]*--reader-header-clearance:\s*var\(--reader-toolbar-height\)/s,
-    );
-    expect(readerStyles).toMatch(
-      /\.reader-toolbar\s*\{[^}]*min-height:\s*var\(--reader-toolbar-min-height\)/s,
-    );
-    expect(readerStyles).toMatch(
-      /\.reader-page\s*\{[^}]*padding-block-start:\s*var\(--reader-header-clearance\)/s,
-    );
-
+  it("bounds the paged click zones to the EPUB viewport", () => {
     const viewerRule = readerStyles.match(/\.epub-viewer\s*\{([^}]*)\}/s)?.[1] ?? "";
     expect(viewerRule).not.toMatch(/margin-block-start/);
     expect(viewerRule).not.toMatch(/padding-block-start/);

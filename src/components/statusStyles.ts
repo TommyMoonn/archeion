@@ -11,7 +11,7 @@ export const statusToneClass = {
 } as const;
 
 export const statusActionsClass =
-  "reader-status-page__actions flex flex-wrap items-center justify-center gap-button-standard mt-dialog-panel";
+  "flex flex-wrap items-center justify-center gap-button-standard mt-dialog-panel";
 export const statusLinkClass =
   "text-link inline-flex items-center gap-control-gap text-accent-strong text-body font-medium no-underline";
 export const statusCodeClass =

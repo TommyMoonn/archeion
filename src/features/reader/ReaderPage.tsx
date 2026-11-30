@@ -1,4 +1,6 @@
-import { statusActionsClass, statusLinkClass } from "../../components/statusStyles";
+import { statusActionsClass } from "../../components/statusStyles";
+import { Alert } from "../../components/ui/alert";
+import { Button as UiButton } from "../../components/ui/button";
 import { StatusPage } from "../../components/StatusPage";
 import { BookOpenText, X } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -115,6 +117,11 @@ import {
 } from "./temporaryReaderStorage";
 import { useReaderPanelPrewarm } from "./useReaderPanelPrewarm";
 import { ReaderOpeningStatus } from "./ReaderOpeningStatus";
+import {
+  readerPageClass,
+  readerStageClass,
+  readerSurfaceButtonClass,
+} from "./readerPresentationStyles";
 import { ReaderExitPresentation } from "./ReaderExitPresentation";
 import { ReaderExitFrameContext } from "../../app/readerExitFrame";
 
@@ -1041,16 +1048,29 @@ export function ReaderPage({
     [handleKeyboardEvent],
   );
 
+  const recoveryButtonClass = `${readerSurfaceButtonClass} control-hover:border-reader-muted control-hover:bg-reader-surface-hover control-active:control-hover:border-reader-muted control-active:control-hover:bg-reader-surface-hover`;
+  const returnLink = (
+    <UiButton
+      className="inline-flex items-center gap-control-gap rounded-none border-0 bg-transparent p-0 text-body font-medium text-reader-focus no-underline"
+      onClick={returnToOrigin}
+      size={null}
+      type="button"
+      variant={null}
+    >
+      {standalone ? "Close" : "Back"}
+    </UiButton>
+  );
   let sourceError;
   if (!temporary && (!book || book.isFileMissing)) {
     sourceError = (
-      <StatusPage as="section" className="reader-error" role="alert">
-        <BookOpenText aria-hidden="true" size={38} strokeWidth={1.5} />
+      <StatusPage as="section" className="size-full" palette="reader" role="alert">
+        <BookOpenText aria-hidden="true" className="size-reader-error-icon" strokeWidth={1.5} />
         <h1>Book file missing</h1>
         <p>This EPUB is no longer in the archive folder.</p>
         <div className={statusActionsClass}>
           {!standalone ? (
             <Button
+              className={recoveryButtonClass}
               busy={recoveryStatus === "rescanning"}
               disabled={recoveryStatus === "rescanning"}
               onClick={handleRescanAndReturn}
@@ -1060,14 +1080,12 @@ export function ReaderPage({
               Rescan Library
             </Button>
           ) : null}
-          <button className={statusLinkClass} onClick={returnToOrigin} type="button">
-            {standalone ? "Close" : "Back"}
-          </button>
+          {returnLink}
         </div>
         {!temporary && recoveryStatus === "failed" ? (
-          <p className="reader-status-page__error" data-tone="error" role="alert">
+          <Alert className="mt-empty-text max-w-status-copy text-body-large" data-tone="error">
             The archive could not be scanned. Try again or return to the Library.
-          </p>
+          </Alert>
         ) : null}
       </StatusPage>
     );
@@ -1088,8 +1106,8 @@ export function ReaderPage({
     (readerSource.status === "error" || !fileLease)
   ) {
     sourceError = (
-      <StatusPage as="section" className="reader-error" role="alert">
-        <BookOpenText aria-hidden="true" size={38} strokeWidth={1.5} />
+      <StatusPage as="section" className="size-full" palette="reader" role="alert">
+        <BookOpenText aria-hidden="true" className="size-reader-error-icon" strokeWidth={1.5} />
         <h1>EPUB could not be opened</h1>
         <p>
           {readerSource.status === "error"
@@ -1100,12 +1118,18 @@ export function ReaderPage({
         </p>
         <div className={statusActionsClass}>
           {readerSource.status === "error" && readerSource.retryable ? (
-            <Button onClick={readerSource.retry} size="standard" variant="secondary">
+            <Button
+              className={recoveryButtonClass}
+              onClick={readerSource.retry}
+              size="standard"
+              variant="secondary"
+            >
               Try again
             </Button>
           ) : null}
           {!standalone ? (
             <Button
+              className={recoveryButtonClass}
               busy={recoveryStatus === "rescanning"}
               disabled={recoveryStatus === "rescanning"}
               onClick={handleRescanAndReturn}
@@ -1115,14 +1139,12 @@ export function ReaderPage({
               Rescan Library
             </Button>
           ) : null}
-          <button className={statusLinkClass} onClick={returnToOrigin} type="button">
-            {standalone ? "Close" : "Back"}
-          </button>
+          {returnLink}
         </div>
         {!temporary && recoveryStatus === "failed" ? (
-          <p className="reader-status-page__error" data-tone="error" role="alert">
+          <Alert className="mt-empty-text max-w-status-copy text-body-large" data-tone="error">
             The archive could not be scanned. Try again or return to the Library.
-          </p>
+          </Alert>
         ) : null}
       </StatusPage>
     );
@@ -1133,7 +1155,7 @@ export function ReaderPage({
   if (retiring) {
     return (
       <main
-        className="reader-page"
+        className={readerPageClass}
         data-reader-theme={readerTheme.base}
         data-reader-phase={readerSessionLifecycle.phase}
         data-reader-retiring
@@ -1155,7 +1177,7 @@ export function ReaderPage({
 
   return (
     <main
-      className="reader-page"
+      className={readerPageClass}
       data-reader-theme={readerTheme.base}
       data-toolbar-expanded={toolbarVisibility.expanded || undefined}
       data-reader-phase={readerSessionLifecycle.phase}
@@ -1246,20 +1268,27 @@ export function ReaderPage({
           />
         ) : null}
 
-        <div className="reader-content-stage" aria-busy={opening || undefined}>
+        <div className={readerStageClass} data-reader-stage aria-busy={opening || undefined}>
           {sourceError ??
             (readerSessionFailure ? (
-              <StatusPage as="section" className="reader-error" role="alert">
-                <BookOpenText aria-hidden="true" size={38} strokeWidth={1.5} />
+              <StatusPage as="section" className="size-full" palette="reader" role="alert">
+                <BookOpenText
+                  aria-hidden="true"
+                  className="size-reader-error-icon"
+                  strokeWidth={1.5}
+                />
                 <h1>EPUB could not be opened</h1>
                 <p>{readerSessionFailure.message}</p>
                 <div className={statusActionsClass}>
-                  <Button onClick={handleSessionRetry} size="standard" variant="secondary">
+                  <Button
+                    className={recoveryButtonClass}
+                    onClick={handleSessionRetry}
+                    size="standard"
+                    variant="secondary"
+                  >
                     Try again
                   </Button>
-                  <button className={statusLinkClass} onClick={returnToOrigin} type="button">
-                    {standalone ? "Close" : "Back"}
-                  </button>
+                  {returnLink}
                 </div>
               </StatusPage>
             ) : fileLease &&

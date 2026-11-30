@@ -164,7 +164,7 @@ export function ArchiveGate({
     const frame = frameRef.current;
     const status = statusRef.current;
     if (!blocked || !frame || !status) return;
-    const stage = frame.querySelector(".reader-content-stage, .page-shell");
+    const stage = frame.querySelector("[data-reader-stage], .page-shell");
     const toolbar = frame.querySelector(".library-toolbar");
     const measure = () => {
       const outer = frame.getBoundingClientRect();

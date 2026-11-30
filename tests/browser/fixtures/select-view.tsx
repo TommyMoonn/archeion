@@ -1,3 +1,4 @@
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { useState } from "react";
 import { AppSelect } from "../../../src/components/AppSelect";
 import { Dialog } from "../../../src/components/Dialog";
@@ -91,7 +92,7 @@ function ReaderSelectFixture() {
         Toggle scale
       </button>
       <div
-        className="reader-page"
+        className={readerPageClass}
         data-reader-theme="sepia"
         style={{
           position: "absolute",

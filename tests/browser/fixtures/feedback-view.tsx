@@ -10,6 +10,7 @@ import { TooltipProvider } from "../../../src/components/Tooltip";
 import { Progress } from "../../../src/components/ui/progress";
 import { LibraryFeedbackStack } from "../../../src/features/library/LibraryFeedbackStack";
 import type { LibraryFeedbackToken } from "../../../src/features/library/libraryFeedback";
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { ReaderOpeningStatus } from "../../../src/features/reader/ReaderOpeningStatus";
 import { SettingsStatus } from "../../../src/features/settings/SettingsStatus";
 
@@ -81,7 +82,7 @@ export function FeedbackFixture() {
           style={{ display: "grid", placeItems: "center", minHeight: 260 }}
         >
           {mode === "loading" ? (
-            <div className="reader-page" style={{ width: "100%", height: 240 }}>
+            <div className={readerPageClass} style={{ width: "100%", height: 240 }}>
               <ReaderOpeningStatus />
             </div>
           ) : (

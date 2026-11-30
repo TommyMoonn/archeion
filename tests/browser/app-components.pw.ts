@@ -266,6 +266,39 @@ test("forced colors preserve vertical and stacked Library dividers without enclo
   }
 });
 
+test("Reader continuation stays centered and its action fits a short, narrow window", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/tests/browser/fixtures/?view=reader-next-volume");
+  const prompt = page.getByRole("complementary", { name: "Next volume" });
+  const open = prompt.getByRole("button", { name: "Open next volume" });
+  const title = prompt.getByText(/^The Second Volume/);
+  await expect(open).toBeVisible();
+  await expect(prompt).toHaveCSS("width", "520px");
+  await expect(prompt).toHaveCSS("bottom", "18px");
+  await expect(prompt).not.toHaveCSS("box-shadow", "none");
+  await expect(title).toHaveCSS("text-overflow", "ellipsis");
+  await expect.poll(() => title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect.poll(async () => (await prompt.boundingBox())?.x).toBe(380);
+  await prompt.screenshot({ path: testInfo.outputPath("next-volume-wide.png") });
+
+  await page.setViewportSize({ width: 560, height: 640 });
+  await expect(prompt).toHaveCSS("bottom", "10px");
+  await expect(prompt).toHaveCSS("flex-direction", "column");
+  await expect.poll(async () => (await prompt.boundingBox())?.x).toBe(20);
+  await expect.poll(async () => (await open.boundingBox())?.width).toBe(489);
+  await page.keyboard.press("Tab");
+  await expect(open).toBeFocused();
+  await expect(open).toHaveCSS("outline-width", "2px");
+  await prompt.screenshot({ path: testInfo.outputPath("next-volume-narrow.png") });
+
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "light" });
+  await expect(prompt).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
+  await expect(prompt).toHaveCSS("box-shadow", "none");
+  await expect(open).toHaveCSS("outline-width", "2px");
+});
+
 test("Reader progress exposes the committed value after keyboard seeking", async ({ page }) => {
   await page.goto("/tests/browser/fixtures/?view=reader", { waitUntil: "domcontentloaded" });
 

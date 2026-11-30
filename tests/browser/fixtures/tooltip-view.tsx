@@ -1,3 +1,4 @@
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { useState } from "react";
 import { Dialog } from "../../../src/components/Dialog";
 import { IconButton } from "../../../src/components/IconButton";
@@ -13,7 +14,7 @@ export function TooltipFixture() {
     placement === "left" || placement === "right" || placement === "bottom" ? placement : "top";
   return (
     <TooltipProvider>
-      <main className="reader-page" style={{ height: "100vh", padding: 24 }}>
+      <main className={readerPageClass} style={{ height: "100vh", padding: 24 }}>
         <Tooltip content={longDescription} placement={side}>
           <button
             type="button"

@@ -73,11 +73,7 @@ const auditedErrorSources = [
     "src/features/reader/ReaderIllustrationViewer.tsx",
     /data-tone=\{saveState\.status === "error" \? "error" : undefined\}/,
   ],
-  [
-    "Reader status recovery",
-    "src/features/reader/ReaderPage.tsx",
-    /className="reader-status-page__error" data-tone="error" role="alert"/,
-  ],
+  ["Reader status recovery", "src/features/reader/ReaderPage.tsx", /<Alert[^>]*data-tone="error"/],
   [
     "Reader annotation persistence",
     "src/features/reader/ReaderPage.tsx",
@@ -148,7 +144,7 @@ describe("forced-colors and focus visibility contract", () => {
 
   it("uses system colors and visible geometry without styling every live region as an error", () => {
     const errorContract = cssBlock(
-      ':where(\n    [data-tone="error"],\n    [data-status="error"],\n    [data-status="failed"],\n    [data-error],\n    [data-invalid="true"],\n    .form-error,\n    .reader-error\n  )',
+      ':where(\n    [data-tone="error"],\n    [data-status="error"],\n    [data-status="failed"],\n    [data-error],\n    [data-invalid="true"],\n    .form-error\n  )',
       forcedColorsSource,
     );
 

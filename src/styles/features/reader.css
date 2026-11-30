@@ -1,11 +1,3 @@
-.window-app__content .reader-page {
-  height: 100%;
-}
-
-.window-app__content .reader-status-page {
-  min-height: 100%;
-}
-
 .reader-page,
 .reader-status-page {
   --text-caption: var(--text-reader-caption);
@@ -22,69 +14,16 @@
   --type-title-small: var(--text-title-small);
 }
 
+/* Toolbar measurement and inherited clearance also position the progress and side surfaces. */
 .reader-page {
-  --reader-toolbar-min-height: 52px;
-  --reader-toolbar-height: var(--reader-toolbar-min-height);
+  --reader-toolbar-height: var(--spacing-reader-toolbar-min);
   --reader-toolbar-toggle-clearance: calc(var(--control-height-compact) + 10px);
   --reader-header-clearance: 0px;
   --focus: var(--reader-focus);
-
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  padding-block-start: var(--reader-header-clearance);
-  overflow: hidden;
-  overscroll-behavior: none;
-  color: var(--reader-text);
-  background: var(--reader-bg);
 }
 
 .reader-page[data-toolbar-expanded] {
   --reader-header-clearance: var(--reader-toolbar-height);
-}
-
-.reader-exit {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  color: var(--reader-text);
-  background: var(--reader-bg);
-}
-
-.reader-exit__clearance {
-  flex: none;
-  min-height: var(--reader-toolbar-height);
-}
-
-.reader-exit__clearance[hidden] {
-  display: none;
-}
-
-.reader-exit__stage {
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 24px;
-  text-align: center;
-}
-
-.reader-exit__stage p {
-  max-width: 36rem;
-  margin: 0;
-  color: var(--reader-muted);
-}
-
-.reader-exit__stage .button {
-  border-color: var(--reader-line);
-  color: var(--reader-strong);
-  background: var(--reader-surface);
-}
-
-.reader-exit__stage .button:hover:not(:disabled) {
-  background: var(--reader-bg);
 }
 
 .reader-controls {
@@ -123,7 +62,7 @@
   display: grid;
   grid-template-columns: minmax(130px, 1fr) minmax(240px, 460px) minmax(250px, 1fr);
   align-items: center;
-  min-height: var(--reader-toolbar-min-height);
+  min-height: var(--spacing-reader-toolbar-min);
   gap: 8px;
   padding-block: 0;
   padding-inline-start: 12px;
@@ -382,75 +321,6 @@ html[data-motion="on"] .reader-toolbar__back:active {
   transform: translateY(-50%);
 }
 
-.reader-next-volume {
-  position: absolute;
-  z-index: 6;
-  left: 50%;
-  bottom: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: min(520px, calc(100% - 36px));
-  min-width: 0;
-  gap: 18px;
-  padding: 12px 13px 12px 16px;
-  border: 1px solid color-mix(in srgb, var(--reader-line) 86%, transparent);
-  border-radius: var(--radius-menu);
-  color: var(--reader-text);
-  background: color-mix(in srgb, var(--reader-bg) 94%, transparent);
-  box-shadow: var(--shadow-card);
-  transform: translateX(-50%);
-}
-
-.reader-next-volume__copy {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-
-.reader-next-volume__copy span,
-.reader-next-volume__copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reader-next-volume__copy span {
-  color: var(--reader-muted);
-  font-size: var(--type-caption);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.reader-next-volume__copy strong {
-  color: var(--reader-strong);
-  font-size: var(--type-meta);
-  font-weight: var(--font-weight-semibold);
-}
-
-.reader-next-volume .button {
-  flex: none;
-  border-color: var(--reader-line);
-  color: var(--reader-strong);
-  background: var(--reader-surface);
-}
-
-.reader-next-volume .button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--reader-muted) 68%, var(--reader-line));
-  background: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
-}
-
-.reader-content-stage {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  background: var(--reader-bg);
-}
-
 .epub-viewer {
   position: relative;
   width: 100%;
@@ -571,22 +441,6 @@ html[data-motion="on"] .reader-toolbar__back:active {
   box-shadow:
     inset 0 0 0 4px var(--reader-bg),
     inset -7px 0 var(--reader-focus);
-}
-
-.reader-loading {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  z-index: 3;
-  color: var(--reader-muted);
-  background: var(--reader-bg);
-}
-
-.reader-page .reader-loading > svg {
-  position: fixed;
-  inset: 0;
-  margin: auto;
 }
 
 html[data-motion="on"] .reader-panel-loading span {
@@ -1411,23 +1265,9 @@ html[data-motion="on"] .reader-search__loading span {
   .reader-setting {
     padding-block: 12px;
   }
-
-  .reader-next-volume {
-    bottom: 10px;
-  }
 }
 
 @media (max-width: 560px) {
-  .reader-next-volume {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .reader-next-volume .button {
-    width: 100%;
-  }
-
   .reader-toolbar {
     grid-template-columns: auto minmax(100px, 1fr) minmax(0, 1fr);
     column-gap: 4px;
@@ -2361,39 +2201,4 @@ html[data-motion="on"] .reader-search__loading span {
   stroke-width: 3.5 !important;
   stroke-linecap: round !important;
   filter: drop-shadow(0 1px 0 var(--reader-bg));
-}
-
-/* Reader error surfaces retain local palette overrides until the Reader migration. */
-.reader-content-stage > .reader-error {
-  width: 100%;
-  height: 100%;
-  color: var(--reader-muted);
-  background: var(--reader-bg);
-}
-
-.reader-content-stage > .reader-error :is(h1, p) {
-  color: inherit;
-}
-
-.reader-content-stage > .reader-error .button {
-  border-color: var(--reader-line);
-  color: var(--reader-strong);
-  background: var(--reader-surface);
-}
-
-.reader-content-stage > .reader-error .button:hover:not(:disabled) {
-  border-color: var(--reader-muted);
-  background: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
-}
-
-.reader-content-stage .reader-error .text-link {
-  border: 0;
-  padding: 0;
-  color: var(--reader-focus);
-  background: transparent;
-}
-
-.reader-status-page__error {
-  color: var(--danger);
-  overflow-wrap: anywhere;
 }

@@ -75,7 +75,7 @@
     .settings-status,
     .settings-window,
     .reader-illustration-viewer,
-    .reader-next-volume,
+    [data-reader-next-volume],
     .reader-side-panel,
     .reader-footnote,
     .reader-dictionary-popover,
@@ -102,7 +102,7 @@
     .settings-status,
     .settings-window,
     .reader-illustration-viewer,
-    .reader-next-volume,
+    [data-reader-next-volume],
     .reader-side-panel,
     .reader-footnote,
     .reader-dictionary-popover,
@@ -271,8 +271,7 @@
     [data-status="failed"],
     [data-error],
     [data-invalid="true"],
-    .form-error,
-    .reader-error
+    .form-error
   ) {
     border-color: Mark;
     color: MarkText;

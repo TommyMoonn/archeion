@@ -5,6 +5,7 @@ import { BookCard } from "../../../src/features/library/BookCard";
 import { BookDetailsDrawer } from "../../../src/features/library/BookDetailsDrawer";
 import { BookList } from "../../../src/features/library/BookList";
 import { LibraryToolbar } from "../../../src/features/library/LibraryToolbar";
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { ReaderNavigationPanel } from "../../../src/features/reader/ReaderNavigationPanel";
 import { ReaderSideSurfaceLayer } from "../../../src/features/reader/ReaderSideSurfaceLayer";
 import { ReaderToolbar } from "../../../src/features/reader/ReaderToolbar";
@@ -196,7 +197,7 @@ export function ReaderToggleFixture() {
   const [navigationOpen, setNavigationOpen] = useState(false);
   return (
     <TooltipProvider>
-      <main className="reader-page" style={{ height: 700 }}>
+      <main className={readerPageClass} style={{ height: 700 }}>
         <ReaderToolbar
           settingsOpen={false}
           hasChapterNavigation={false}

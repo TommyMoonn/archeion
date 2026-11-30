@@ -453,7 +453,7 @@ function MainWindowApp() {
         skipTarget={MAIN_CONTENT_ID}
         titlebar={<WindowTitlebar canMaximize />}
       >
-        <StatusPage className="reader-status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>
+        <StatusPage className="reader-status-page min-h-full" id={MAIN_CONTENT_ID} tabIndex={-1}>
           <h1>{startupState.message}</h1>
           <p data-tone="error" role="alert">
             Retry the startup window or quit Archeion.

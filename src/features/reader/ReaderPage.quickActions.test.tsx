@@ -703,7 +703,7 @@ describe("ReaderPage Quick Actions", () => {
     const rendered = await renderReader(storage, "/", { ...book, isFileMissing: true });
     expect(rendered.container.querySelector(".reader-page .reader-toolbar")).not.toBeNull();
     expect(
-      rendered.container.querySelector(".reader-content-stage [role='alert']")?.textContent,
+      rendered.container.querySelector("[data-reader-stage] [role='alert']")?.textContent,
     ).toContain("Book file missing");
     expect(rendered.container.querySelector(".reader-status-page")).toBeNull();
     expect(storage.loadBookFile).not.toHaveBeenCalled();
@@ -713,7 +713,7 @@ describe("ReaderPage Quick Actions", () => {
     const { container } = await renderReader(createStorage());
     const toolbar = container.querySelector(".reader-toolbar");
 
-    expect(container.querySelector(".reader-loading")).toBeNull();
+    expect(container.querySelector('[role="status"][aria-label="Opening book"]')).toBeNull();
     expect(toolbar?.textContent).not.toContain("Book 0.0%");
     expect(container.querySelector(".reader-progress")).toBeNull();
 
@@ -732,7 +732,7 @@ describe("ReaderPage Quick Actions", () => {
     vi.mocked(storage.loadBookFile).mockReturnValueOnce(firstSource);
     const rendered = await renderReader(storage);
     const shell = rendered.container.querySelector(".reader-page");
-    const stage = rendered.container.querySelector(".reader-content-stage");
+    const stage = rendered.container.querySelector("[data-reader-stage]");
     expect(stage?.querySelector('[role="status"][aria-label="Opening book"]')).not.toBeNull();
     expect(rendered.container.querySelector(".reader-status-page")).toBeNull();
     expect(rendered.container.querySelector(".reader-toolbar")).not.toBeNull();
@@ -741,7 +741,7 @@ describe("ReaderPage Quick Actions", () => {
       await firstSource.catch(() => undefined);
     });
     expect(rendered.container.querySelector(".reader-page")).toBe(shell);
-    expect(rendered.container.querySelector(".reader-content-stage")).toBe(stage);
+    expect(rendered.container.querySelector("[data-reader-stage]")).toBe(stage);
     expect(stage?.querySelector('[role="alert"]')?.textContent).toContain(
       "EPUB could not be opened",
     );
@@ -749,7 +749,7 @@ describe("ReaderPage Quick Actions", () => {
       (button) => button.textContent === "Try again",
     )!;
     await act(async () => retry.click());
-    expect(rendered.container.querySelector(".reader-content-stage")).toBe(stage);
+    expect(rendered.container.querySelector("[data-reader-stage]")).toBe(stage);
     expect(stage?.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -1185,11 +1185,15 @@ describe("ReaderPage Quick Actions", () => {
     });
     expect(viewerMock.teardown).toHaveBeenCalledOnce();
     expect(rendered.container.querySelector(".reader-toolbar")).toBeNull();
-    expect(rendered.container.querySelector(".reader-loading")).toBeNull();
-    expect(rendered.container.querySelector(".reader-exit [role=alert]")?.textContent).toContain(
-      "The destination could not be opened",
+    expect(
+      rendered.container.querySelector('[role="status"][aria-label="Opening book"]'),
+    ).toBeNull();
+    expect(
+      rendered.container.querySelector("[data-reader-exit] [role=alert]")?.textContent,
+    ).toContain("The destination could not be opened");
+    const recovery = rendered.container.querySelector<HTMLButtonElement>(
+      "[data-reader-exit] button",
     );
-    const recovery = rendered.container.querySelector<HTMLButtonElement>(".reader-exit button");
     expect(document.activeElement).toBe(recovery);
     expect(recovery?.disabled).toBe(false);
     await act(async () => {
