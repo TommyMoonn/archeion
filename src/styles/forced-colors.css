@@ -51,15 +51,21 @@
 
   :root[data-focus-presentation="keyboard-navigation"] .input-shell:has(input:focus-visible),
   :root[data-focus-presentation="keyboard-navigation"]
-    .reader-note-editor__field:has(textarea:focus-visible) {
+    [data-reader-note-field]:has(textarea:focus-visible) {
     outline: 2px solid Highlight;
   }
 
   :root[data-focus-presentation="keyboard-navigation"] .input-shell input:focus-visible,
   :root[data-focus-presentation="keyboard-navigation"]
-    .reader-note-editor__field
+    [data-reader-note-field]
     textarea:focus-visible {
     outline: 0 !important;
+  }
+
+  :root[data-focus-presentation="keyboard-navigation"]
+    [data-reader-highlight-palette]
+    [data-reader-inset-focus]:focus-visible {
+    outline-offset: 2px;
   }
 
   :where(
@@ -80,9 +86,8 @@
     .reader-footnote,
     .reader-dictionary-popover,
     .reader-content-action-feedback,
-    .reader-annotation-feedback,
-    .reader-highlight-feedback,
-    .reader-note-feedback,
+    [data-reader-annotation-feedback],
+    [data-reader-highlight-feedback],
     .page-shell[data-import-drop-active="true"]::after,
     [data-slot="popover-content"],
     .library-feedback__token
@@ -107,9 +112,8 @@
     .reader-footnote,
     .reader-dictionary-popover,
     .reader-content-action-feedback,
-    .reader-annotation-feedback,
-    .reader-highlight-feedback,
-    .reader-note-feedback,
+    [data-reader-annotation-feedback],
+    [data-reader-highlight-feedback],
     .page-shell[data-import-drop-active="true"]::after,
     [data-slot="popover-content"],
     .library-feedback__token
@@ -265,6 +269,11 @@
     color: LinkText;
   }
 
+  [data-reader-annotation-menu] .menu-item--danger,
+  [data-reader-annotation-menu] .menu-item:hover:not(:disabled) {
+    color: ButtonText;
+  }
+
   :where(
     [data-tone="error"],
     [data-status="error"],
@@ -342,6 +351,12 @@
 
   #reader-publication-navigation [data-tone="error"] {
     border-top-color: revert-layer;
+    color: revert-layer;
+    background-color: revert-layer;
+  }
+
+  :is([data-reader-annotation-feedback], [data-reader-highlight-feedback])[data-tone="error"] {
+    border-color: revert-layer;
     color: revert-layer;
     background-color: revert-layer;
   }

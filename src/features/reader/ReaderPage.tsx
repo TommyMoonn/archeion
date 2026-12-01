@@ -1341,17 +1341,25 @@ export function ReaderPage({
         {annotations.feedback ? (
           <div
             aria-atomic="true"
-            className="reader-annotation-feedback"
+            className="absolute end-reader-inset bottom-reader-inset z-9 flex max-w-reader-annotation-feedback items-center gap-reader-compact-gap rounded-menu border-standard border-solid border-reader-line bg-reader-surface px-reader-panel-edge py-reader-compact-gap text-meta-only text-reader-text shadow-app-popover"
+            data-reader-annotation-feedback=""
             data-tone={annotations.feedback.kind === "error" ? "error" : undefined}
             role={annotations.feedback.kind === "error" ? "alert" : "status"}
           >
-            <span>{annotations.feedback.message}</span>
+            <span className="min-w-0 flex-1">{annotations.feedback.message}</span>
             {annotations.feedback.kind === "removed" ? (
-              <button onClick={() => void annotations.undoRemove()} type="button">
+              <UiButton
+                className="rounded-none border-0 bg-transparent p-0 font-semibold text-reader-focus"
+                onClick={() => void annotations.undoRemove()}
+                size={null}
+                type="button"
+                variant={null}
+              >
                 Undo
-              </button>
+              </UiButton>
             ) : null}
             <IconButton
+              className="border-0 font-semibold text-reader-muted control-hover:bg-transparent control-hover:text-reader-muted control-active:bg-transparent control-active:text-reader-muted focus-visible:text-reader-strong control-hover:focus-visible:text-reader-strong control-active:focus-visible:text-reader-strong"
               label="Dismiss annotation message"
               onClick={annotations.clearFeedback}
               size="compact"
@@ -1363,7 +1371,8 @@ export function ReaderPage({
 
         {highlights.feedback ? (
           <div
-            className="reader-highlight-feedback"
+            className="absolute end-reader-inset bottom-reader-inset z-9 flex min-h-control-prominent max-w-reader-highlight-feedback items-center gap-reader-compact-gap rounded-control border-standard border-solid border-error-border bg-reader-surface py-control-gap-compact pr-menu-item-block pl-reader-panel-edge text-meta-only text-error shadow-app-popover"
+            data-reader-highlight-feedback=""
             data-tone={highlights.feedback.kind === "persistence" ? "error" : undefined}
             role="alert"
           >

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function openSurface(page: Page) {
   await page.goto("/tests/browser/fixtures/reader-interactions.html");
@@ -19,15 +19,19 @@ async function navigate(page: Page, section: string) {
 }
 async function selectPassage(page: Page, title: string, id: string) {
   const frame = await chapter(page, title);
-  await frame.locator(`#${id}`).evaluate((element) => {
+  await selectContents(frame.locator(`#${id}`));
+  await expect(page.getByRole("menu", { name: "Highlight color" })).toBeVisible();
+  return frame;
+}
+
+async function selectContents(passage: Locator) {
+  await passage.evaluate((element) => {
     const range = element.ownerDocument.createRange();
     range.selectNodeContents(element);
     const selection = element.ownerDocument.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
   });
-  await expect(page.getByRole("menu", { name: "Highlight color" })).toBeVisible();
-  return frame;
 }
 
 async function settlePassage(page: Page) {
@@ -184,6 +188,62 @@ test("annotations, bookmark CFIs, search emphasis and event hooks survive 42 sec
     body: JSON.stringify({ highlight, bookmark, result, samples }),
     contentType: "application/json",
   });
+});
+
+test("selection palette accepts keyboard color navigation and launches the note action", async ({
+  page,
+}) => {
+  await openSurface(page);
+  await selectPassage(page, "section-01", "section-01-p1");
+  const palette = page.getByRole("menu", { name: "Highlight color" });
+  const yellow = palette.getByRole("menuitemradio", { name: "yellow highlight" });
+  const green = palette.getByRole("menuitemradio", { name: "green highlight" });
+  const note = palette.getByRole("menuitem", { name: "Highlight and add note" });
+  await yellow.press("ArrowRight");
+  await expect(green).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.readerInteractions.note())).toBe("new-note");
+  await expect(palette).toHaveCount(0);
+});
+
+test("annotation write failure feedback retains Reader system colors", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/tests/browser/fixtures/ui-stability.html?count=2&annotationWriteFailure");
+  await page.locator(".book-card__select").first().click();
+  await page.getByRole("button", { name: "Read book", exact: true }).click();
+  const passage = page.frameLocator(".epub-container iframe").first().locator("#nested-anchor");
+  await expect(passage).toBeVisible();
+
+  const { canvas, canvasText } = await page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.cssText = "forced-color-adjust: none; color: CanvasText; background: Canvas";
+    document.body.append(probe);
+    const css = getComputedStyle(probe);
+    const colors = { canvas: css.backgroundColor, canvasText: css.color };
+    probe.remove();
+    return colors;
+  });
+  const bookmark = page.getByRole("button", { name: "Bookmark", exact: true });
+  await expect(bookmark).toBeEnabled();
+  await bookmark.click();
+  const annotationFailure = page
+    .getByRole("alert")
+    .filter({ hasText: "Bookmark could not be added." });
+  await expect(annotationFailure).toHaveCSS("background-color", canvas);
+  await expect(annotationFailure).toHaveCSS("border-top-color", canvasText);
+  await expect(annotationFailure).toHaveCSS("color", canvasText);
+  await annotationFailure.getByRole("button", { name: "Dismiss annotation message" }).click();
+
+  await selectContents(passage);
+  await page.getByRole("menuitemradio", { name: "yellow highlight" }).click();
+  const highlightFailure = page
+    .getByRole("alert")
+    .filter({ hasText: "The highlight could not be saved." });
+  await expect(highlightFailure).toHaveCSS("background-color", canvas);
+  await expect(highlightFailure).toHaveCSS("border-top-color", canvasText);
+  await expect(highlightFailure).toHaveCSS("color", canvasText);
 });
 
 test("selection, dictionary and illustration transients retire on eviction and book or archive replacement", async ({

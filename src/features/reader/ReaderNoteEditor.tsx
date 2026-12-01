@@ -1,4 +1,6 @@
 import { Textarea } from "../../components/ui/textarea";
+import { Field, FieldLabel } from "../../components/ui/field";
+import { Button as PlainButton } from "../../components/ui/button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Trash2 } from "lucide-react";
 
@@ -99,7 +101,7 @@ export function ReaderNoteEditor({
       ref={editorRef}
       accessibleLabel="Annotation note"
       ariaBusy={deleting}
-      className="reader-annotations reader-note-editor"
+      className="grid grid-rows-reader-note"
       wide
       eyebrow="Annotations"
       headerLeading={
@@ -117,40 +119,51 @@ export function ReaderNoteEditor({
       title="Note"
       titleId="reader-note-title"
     >
-      <label className="reader-note-editor__field">
-        <span className="sr-only">Note text</span>
+      <Field
+        className="block min-h-0 focus-within:bg-reader-note-field keyboard-navigation:has-focus-visible:outline-2 keyboard-navigation:has-focus-visible:outline-solid keyboard-navigation:has-focus-visible:outline-reader-focus keyboard-navigation:has-focus-visible:-outline-offset-2"
+        data-reader-note-field=""
+      >
+        <FieldLabel className="sr-only">Note text</FieldLabel>
         <Textarea
           autoFocus
           aria-describedby="reader-note-status"
+          className="h-full min-h-reader-note-area resize-none rounded-none border-0 border-none border-current bg-transparent p-reader-panel-inset text-body-only leading-reader-note text-reader-text outline-0 placeholder:text-reader-muted disabled:cursor-auto"
+          data-reader-inset-focus=""
           disabled={deleting}
           onChange={(event) => onDraftChange(event.target.value)}
           placeholder="Write a note…"
           value={text}
         />
-      </label>
+      </Field>
       <div
         aria-atomic="true"
         aria-live={status === "error" ? "assertive" : "polite"}
-        className="reader-note-editor__status"
+        className="flex min-h-reader-note-status items-center justify-between px-reader-panel-inset text-caption-size text-reader-muted data-[status=error]:text-error"
         data-status={status}
         id="reader-note-status"
         role="status"
       >
         <span>{statusMessage}</span>
         {status === "error" && errorKind === "save" ? (
-          <button onClick={onRetry} type="button">
+          <PlainButton
+            className="cursor-pointer rounded-none border-0 bg-transparent p-0 font-semibold text-reader-focus"
+            onClick={onRetry}
+            size={null}
+            type="button"
+            variant={null}
+          >
             Retry
-          </button>
+          </PlainButton>
         ) : null}
       </div>
-      <footer className="reader-note-editor__footer">
+      <footer className="flex min-h-reader-note-footer items-center justify-between gap-reader-compact-gap border-0 border-t border-solid border-reader-line px-reader-compact-gap py-reader-panel-block">
         {confirmingDelete ? (
           <div
             aria-label="Delete note confirmation"
-            className="reader-note-editor__confirmation"
+            className="flex flex-1 items-center gap-menu-item-block"
             role="group"
           >
-            <span>Delete this note?</span>
+            <span className="me-auto text-caption-size text-reader-muted">Delete this note?</span>
             <Button
               busy={deleting}
               disabled={deleting}
@@ -182,7 +195,7 @@ export function ReaderNoteEditor({
             Delete note
           </Button>
         )}
-        <span>Plain text · Markdown-friendly</span>
+        <span className="text-caption-size text-reader-muted">Plain text · Markdown-friendly</span>
       </footer>
     </ReaderSidePanel>
   );

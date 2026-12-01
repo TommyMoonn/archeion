@@ -28,8 +28,6 @@ const cssSource = collectFiles(stylesRoot, ".css")
   .join("\n");
 const tokensSource = read("src/styles/tokens.css");
 const readerSource = read("src/styles/features/reader.css");
-const readerPageSource = read("src/features/reader/ReaderPage.tsx");
-const readerNoteSource = read("src/features/reader/ReaderNoteEditor.tsx");
 const tauriConfig = JSON.parse(read("src-tauri/tauri.conf.json")) as {
   app: { windows: Array<{ minHeight?: number; minWidth?: number }> };
 };
@@ -87,34 +85,6 @@ describe("Phase 0.4.0.6 UI integration gate", () => {
     expect(nextFocus).toContain("inset -7px 0 var(--reader-focus)");
     expect(previousFocus).toContain("var(--reader-focus)");
     expect(nextFocus).toContain("var(--reader-focus)");
-  });
-
-  it("uses the shared icon action for dismissing annotation feedback", () => {
-    expect(readerPageSource).toContain('className="reader-annotation-feedback"');
-    expect(readerPageSource).toContain('label="Dismiss annotation message"');
-    expect(readerPageSource).not.toContain("reader-bookmark-feedback");
-    expect(readerPageSource).not.toContain('label="Dismiss bookmark message"');
-    expect(readerPageSource).toContain("<IconButton");
-    expect(readerPageSource).not.toContain(">×</button>");
-  });
-
-  it("keeps note autosave states geometrically stable and keyboard reachable", () => {
-    const statusRow = cssBlock(".reader-note-editor__status", readerSource);
-    const textareaFocus = cssBlock(".reader-note-editor__field:focus-within", readerSource);
-    const textareaFocusVisible = cssBlock(
-      ".reader-note-editor__field:has(textarea:focus-visible)",
-      readerSource,
-    );
-
-    expect(statusRow).toContain("min-height: 28px");
-    expect(textareaFocus).toContain("background:");
-    expect(textareaFocus).not.toContain("outline:");
-    expect(textareaFocusVisible).toContain("outline: 2px solid var(--reader-focus)");
-    expect(readerNoteSource).toContain('status === "empty"');
-    expect(readerNoteSource).toMatch(/>\s*Retry\s*</);
-    expect(readerNoteSource).toContain("Delete note");
-    expect(readerNoteSource).toContain("useReaderSideSurfaceDismiss");
-    expect(readerNoteSource).not.toContain("useTransientSurfaceOwnership");
   });
 
   it("preserves supported window contracts", () => {

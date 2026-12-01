@@ -101,7 +101,7 @@ export function useReaderSideSurface<NoteTarget>({
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const noteFocus = activeNote
         ? activeTransientSurfaceElement()?.querySelector<HTMLElement>(
-            ".reader-note-editor textarea",
+            "[data-reader-note-field] textarea",
           )
         : null;
 

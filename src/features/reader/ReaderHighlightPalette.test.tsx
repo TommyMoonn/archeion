@@ -48,9 +48,7 @@ describe("ReaderHighlightPalette", () => {
       "Define",
       "Highlight and add note",
     ]);
-    expect(container.querySelector(".reader-highlight-menu")?.getAttribute("data-placement")).toBe(
-      "above",
-    );
+    expect(container.querySelector('[role="menu"]')?.getAttribute("data-placement")).toBe("above");
   });
 
   it("keeps Define operable while annotation actions are busy", () => {
@@ -257,7 +255,7 @@ describe("ReaderHighlightPalette", () => {
       );
     });
 
-    expect(container.querySelector(".reader-highlight-menu")).toBeNull();
+    expect(container.querySelector('[role="menu"]')).toBeNull();
     expect(consoleError).not.toHaveBeenCalledWith(
       expect.stringContaining("invalid value for the `left` css style property"),
     );

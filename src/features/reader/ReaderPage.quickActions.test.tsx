@@ -1861,7 +1861,7 @@ describe("ReaderPage Quick Actions", () => {
       'button[aria-label="Bookmark"]',
     );
     expect(removeBookmark?.getAttribute("aria-pressed")).toBe("true");
-    expect(rendered.container.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(rendered.container.querySelector("[data-reader-annotation-feedback]")).toBeNull();
 
     await act(async () => {
       target.dispatchEvent(
@@ -1876,7 +1876,7 @@ describe("ReaderPage Quick Actions", () => {
     );
     expect(addBookmark).toBe(removeBookmark);
     expect(addBookmark?.getAttribute("aria-pressed")).toBe("false");
-    expect(rendered.container.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(rendered.container.querySelector("[data-reader-annotation-feedback]")).toBeNull();
     expect(
       Array.from(rendered.container.querySelectorAll("button")).some(
         (candidate) => candidate.textContent === "Undo",
@@ -1901,7 +1901,9 @@ describe("ReaderPage Quick Actions", () => {
       'button[aria-label="Bookmark"]',
     );
     expect(addBookmark?.getAttribute("aria-pressed")).toBe("false");
-    const feedback = rendered.container.querySelector<HTMLElement>(".reader-annotation-feedback");
+    const feedback = rendered.container.querySelector<HTMLElement>(
+      "[data-reader-annotation-feedback]",
+    );
     expect(feedback?.getAttribute("role")).toBe("alert");
     expect(feedback?.textContent).toContain("Bookmark could not be added.");
 
@@ -1910,7 +1912,7 @@ describe("ReaderPage Quick Actions", () => {
         .querySelector<HTMLButtonElement>('button[aria-label="Dismiss annotation message"]')
         ?.click();
     });
-    expect(rendered.container.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(rendered.container.querySelector("[data-reader-annotation-feedback]")).toBeNull();
   });
 
   it("applies reader remapping, clearing, reset, and active shortcut attributes immediately", async () => {

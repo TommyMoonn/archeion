@@ -10,6 +10,9 @@ import {
 
 import { Tooltip } from "../../components/Tooltip";
 import { IconButton } from "../../components/IconButton";
+import { Button } from "../../components/ui/button";
+import { menuSurfaceClassName } from "../../components/ui/dropdown-menu";
+import { cn } from "../../utils/cn";
 import { useTransientSurfaceOwnership } from "../../utils/transientSurfaceOwnership";
 import { READER_HIGHLIGHT_COLORS, type ReaderHighlightColor } from "./readerHighlights";
 import {
@@ -40,6 +43,15 @@ type ReaderHighlightPaletteProps = {
 };
 
 const PALETTE_OPTIONS: readonly HighlightPaletteChoice[] = [...READER_HIGHLIGHT_COLORS, "none"];
+const paletteChoiceClass: Record<HighlightPaletteChoice, string> = {
+  yellow: "bg-reader-highlight-yellow",
+  green: "bg-reader-highlight-green",
+  blue: "bg-reader-highlight-blue",
+  rose: "bg-reader-highlight-rose",
+  none: "border-reader-muted bg-transparent after:m-auto after:block after:size-reader-compact-gap after:rounded-full after:border-standard after:border-solid after:border-reader-muted control-hover:border-danger control-hover:after:border-danger",
+};
+const paletteFocusClass =
+  "keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-reader-focus keyboard-navigation:focus-visible:outline-offset-2";
 
 function paletteChoiceLabel(
   choice: HighlightPaletteChoice,
@@ -148,8 +160,12 @@ export const ReaderHighlightPalette = forwardRef<HTMLDivElement, ReaderHighlight
       <div
         ref={assignRef}
         aria-label={allowAnnotations ? "Highlight color" : "Text selection"}
-        className="reader-highlight-menu menu-popover"
+        className={cn(
+          menuSurfaceClassName,
+          "fixed z-12 flex min-w-0 items-center gap-control-gap-compact bg-reader-surface p-menu-item-block text-reader-text",
+        )}
         data-placement={position.placement}
+        data-reader-highlight-palette=""
         data-reader-ignore-shortcuts
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -163,24 +179,33 @@ export const ReaderHighlightPalette = forwardRef<HTMLDivElement, ReaderHighlight
               const choiceLabel = paletteChoiceLabel(choice, hasAttachedNote, existingHighlight);
               return (
                 <Tooltip content={choiceLabel} key={choice}>
-                  <button
+                  <Button
                     aria-checked={choice === selectedColor}
                     aria-label={choiceLabel}
-                    className={`reader-highlight-menu__color${
-                      choice === "none" ? " reader-highlight-menu__color--none" : ""
-                    }`}
+                    className={cn(
+                      "size-control-compact cursor-pointer rounded-full border-2 border-solid border-transparent p-0 aria-checked:border-reader-strong",
+                      choice !== "none" && "control-hover:border-reader-strong",
+                      paletteChoiceClass[choice],
+                      paletteFocusClass,
+                    )}
                     data-color={choice}
+                    data-reader-inset-focus=""
                     disabled={busy}
                     onClick={() => onChoose(choice)}
                     role="menuitemradio"
+                    size={null}
                     type="button"
+                    variant={null}
                   />
                 </Tooltip>
               );
             })
           : null}
         {allowAnnotations ? (
-          <span aria-hidden="true" className="reader-highlight-menu__divider" />
+          <span
+            aria-hidden="true"
+            className="mx-control-inset h-reader-highlight-divider w-px bg-reader-line"
+          />
         ) : null}
         <IconButton
           disabled={defineBusy || !defineAvailable}
@@ -195,18 +220,24 @@ export const ReaderHighlightPalette = forwardRef<HTMLDivElement, ReaderHighlight
         </IconButton>
         {allowAnnotations ? (
           <Tooltip content={noteActionLabel}>
-            <button
+            <Button
               aria-label={noteActionLabel}
-              className="reader-highlight-menu__note"
+              className={cn(
+                "grid size-control-compact cursor-pointer place-items-center rounded-full border-0 border-none border-current bg-transparent p-0 text-reader-muted control-hover:bg-reader-highlight-note-hover control-hover:text-reader-strong",
+                paletteFocusClass,
+              )}
+              data-reader-inset-focus=""
               disabled={busy}
               onClick={onNote}
               role="menuitem"
+              size={null}
               type="button"
+              variant={null}
             >
               <span aria-hidden="true" className="icon-slot">
                 <NotebookPen />
               </span>
-            </button>
+            </Button>
           </Tooltip>
         ) : null}
       </div>

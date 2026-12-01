@@ -15,7 +15,6 @@
 @import "./components/dialogs.css";
 @import "./components/font-picker.css";
 @import "./components/preference-controls.css";
-@import "./components/menus.css";
 
 @import "./features/reader.css";
 @import "./built-in-reader-palettes.css";

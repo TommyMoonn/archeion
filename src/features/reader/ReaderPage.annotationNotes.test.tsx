@@ -351,7 +351,7 @@ async function waitForHighlights(expectedIds: readonly string[]): Promise<void> 
 
 async function waitForEditor(): Promise<HTMLElement> {
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    const editor = container?.querySelector<HTMLElement>(".reader-note-editor");
+    const editor = container?.querySelector<HTMLElement>('[aria-label="Annotation note"]');
     if (editor) return editor;
     await flush();
   }
@@ -360,7 +360,7 @@ async function waitForEditor(): Promise<HTMLElement> {
 
 async function waitForEditorToClose(): Promise<void> {
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    if (!container?.querySelector(".reader-note-editor")) return;
+    if (!container?.querySelector('[aria-label="Annotation note"]')) return;
     await flush();
   }
   throw new Error("The note editor did not close.");
@@ -932,7 +932,6 @@ describe("ReaderPage annotation notes", () => {
 
     const editor = await waitForEditor();
     expect(panel.hidden).toBe(true);
-    expect(editor.classList.contains("reader-annotations")).toBe(true);
     expect(container?.querySelectorAll("#reader-annotations")).toHaveLength(1);
 
     setTextareaValue(editor, "Updated while preserving state");
@@ -941,7 +940,7 @@ describe("ReaderPage annotation notes", () => {
       button("Back to annotations").click();
     });
     await flush();
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
     await act(async () =>
       pendingSave.resolve({ ...existing, note: "Updated while preserving state" }),
     );
@@ -1030,7 +1029,7 @@ describe("ReaderPage annotation notes", () => {
     });
     await flush();
 
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
     expect(editor.querySelector('[role="status"]')?.textContent).toContain("Not saved");
     expect(document.activeElement).toBe(textarea(editor));
     expect(container?.querySelector('aside[aria-label="Reader settings"]')).toBeNull();
@@ -1301,7 +1300,7 @@ describe("ReaderPage annotation notes", () => {
     act(() => button("Back to Library").click());
     await flush();
     expect(router.state.location.pathname).toBe("/reader/book-1");
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
 
     act(() => button("Back to Library").click());
     await waitForRoute(router, "/");
@@ -1512,7 +1511,7 @@ describe("ReaderPage annotation notes", () => {
     pointerPair(layer, 30);
     await flush();
 
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
     expect(textarea(editor).value).toBe("Retry outside settlement");
     expect(editor.querySelector('[role="status"]')?.textContent).toContain("Not saved. Retry.");
   });
@@ -1622,12 +1621,12 @@ describe("ReaderPage annotation notes", () => {
     harness.updateAnnotation.mockRejectedValueOnce(new Error("disk unavailable"));
     await confirmDeleteNote();
 
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
     expect(editor.querySelector("[role=status]")?.textContent).toContain(
       "Note could not be deleted.",
     );
     expect(viewerControl.props?.highlights[0]?.note).toBe("Original note");
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
 
     await act(async () => {
       button("Delete").click();
@@ -1651,7 +1650,7 @@ describe("ReaderPage annotation notes", () => {
     });
     expect(remaining).not.toHaveProperty("note");
     expect(harness.createAnnotation).not.toHaveBeenCalled();
-    const feedback = container?.querySelector(".reader-annotation-feedback");
+    const feedback = container?.querySelector("[data-reader-annotation-feedback]");
     expect(feedback?.textContent).toContain("Note removed.");
     expect(
       Array.from(feedback?.querySelectorAll("button") ?? []).filter(
@@ -1672,7 +1671,7 @@ describe("ReaderPage annotation notes", () => {
         updatedAt: nextTimestamp,
       }),
     ]);
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Note restored.",
     );
 
@@ -1703,7 +1702,7 @@ describe("ReaderPage annotation notes", () => {
     await confirmDeleteNote();
     await waitForEditorToClose();
 
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Note removed.",
     );
     expect(button("Undo")).toBeDefined();
@@ -1719,10 +1718,10 @@ describe("ReaderPage annotation notes", () => {
       },
       withoutNote!,
     );
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
     setTextareaValue(editor, "Replacement note");
 
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
     expect(
       Array.from(container?.querySelectorAll<HTMLButtonElement>("button") ?? []).some(
         (candidate) => candidate.textContent?.trim() === "Undo",
@@ -1740,7 +1739,7 @@ describe("ReaderPage annotation notes", () => {
     expect(viewerControl.props?.highlights).toEqual([
       expect.objectContaining({ id: existing.id, note: "Replacement note" }),
     ]);
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
     expect(harness.updateAnnotation).not.toHaveBeenCalledWith("book-1", existing.id, {
       note: "Original note",
     });
@@ -1779,9 +1778,9 @@ describe("ReaderPage annotation notes", () => {
     );
     await flush();
 
-    expect(container?.querySelector(".reader-note-editor")).toBeNull();
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBeNull();
     expect(harness.records.get("book-1")?.[0]).not.toHaveProperty("note");
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Note removed.",
     );
 
@@ -1796,7 +1795,7 @@ describe("ReaderPage annotation notes", () => {
       id: existing.id,
       note: "Original note",
     });
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Note restored.",
     );
   });
@@ -1833,7 +1832,7 @@ describe("ReaderPage annotation notes", () => {
       ),
     );
     await flush();
-    expect(container?.querySelector(".reader-note-editor")).toBeNull();
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBeNull();
 
     await act(async () => pendingUndo.resolve());
     await waitForHighlights([existing.id]);
@@ -1897,7 +1896,7 @@ describe("ReaderPage annotation notes", () => {
       ),
     );
     await flush();
-    expect(container?.querySelector(".reader-note-editor")).toBeNull();
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBeNull();
 
     await act(async () => pendingUndo.resolve());
     await waitForHighlights([existing.id]);
@@ -1916,7 +1915,7 @@ describe("ReaderPage annotation notes", () => {
     act(() => button("Back to annotations").click());
     await flush();
 
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
     expect(textarea(editor).value).toBe("Replacement note");
     expect(editor.querySelector('[role="status"]')?.textContent).toContain("Not saved");
     expect(harness.records.get("book-1")?.[0]).toMatchObject({
@@ -1976,12 +1975,12 @@ describe("ReaderPage annotation notes", () => {
     expect(viewerControl.props?.highlights).toHaveLength(1);
     expect(viewerControl.props?.highlights[0]?.id).toBe(existing.id);
     expect(viewerControl.props?.highlights[0]).not.toHaveProperty("note");
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Note could not be restored.",
     );
 
     act(() => button("Dismiss annotation message").click());
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
   });
 
   it("removes a complete noted highlight and restores its exact snapshot with Undo", async () => {
@@ -2000,7 +1999,7 @@ describe("ReaderPage annotation notes", () => {
     expect(removed).toBe(true);
     expect(harness.deleteAnnotation).toHaveBeenCalledWith("book-1", existing.id);
     expect(viewerControl.props?.highlights).toEqual([]);
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Highlight and attached note removed.",
     );
 
@@ -2025,7 +2024,7 @@ describe("ReaderPage annotation notes", () => {
 
     expect(removed).toBe(false);
     expect(viewerControl.props?.highlights).toEqual([existing]);
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Highlight could not be removed.",
     );
     expect(harness.restoreAnnotation).not.toHaveBeenCalled();
@@ -2053,7 +2052,7 @@ describe("ReaderPage annotation notes", () => {
     const repeatedNavigation = requestNavigation(router, "/reader/book-2");
     await flush();
     expect(router.state.location.pathname).toBe("/reader/book-1");
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
     expect(viewerControl.props?.highlights).toEqual([first]);
     expect(harness.updateAnnotation).toHaveBeenCalledTimes(1);
 
@@ -2086,7 +2085,7 @@ describe("ReaderPage annotation notes", () => {
     await flush();
 
     expect(router.state.location.pathname).toBe("/reader/book-1");
-    expect(container?.querySelector(".reader-note-editor")).toBe(editor);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBe(editor);
     expect(textarea(editor).value).toBe("Retry this draft");
     expect(editor.querySelector('[role="status"]')?.textContent).toContain("Not saved");
 
@@ -2120,7 +2119,7 @@ describe("ReaderPage annotation notes", () => {
     const navigation = requestNavigation(router, "/reader/book-2");
     await flush();
     expect(router.state.location.pathname).toBe("/reader/book-1");
-    expect(container?.querySelector(".reader-note-editor")).toBeInstanceOf(HTMLElement);
+    expect(container?.querySelector('[aria-label="Annotation note"]')).toBeInstanceOf(HTMLElement);
 
     await act(async () => pendingDelete.resolve({ ...first, note: undefined }));
     await act(async () => navigation);
@@ -2230,7 +2229,7 @@ describe("ReaderPage annotation notes", () => {
     await switchBook(router, "book-2", [second.id]);
     await act(async () => pendingRemoval.resolve(true));
     await act(async () => removal);
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
     expect(viewerControl.props?.highlights).toEqual([second]);
     expect(harness.records.get("book-1")).toEqual([]);
   });
@@ -2250,7 +2249,7 @@ describe("ReaderPage annotation notes", () => {
     );
     await confirmDeleteNote();
     await waitForEditorToClose();
-    expect(container?.querySelector(".reader-annotation-feedback")?.textContent).toContain(
+    expect(container?.querySelector("[data-reader-annotation-feedback]")?.textContent).toContain(
       "Note removed.",
     );
 
@@ -2273,7 +2272,7 @@ describe("ReaderPage annotation notes", () => {
     await flush();
 
     expect(viewerControl.props?.highlights).toEqual([second]);
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
   });
 
   it("suppresses stale undo feedback after an annotation-session switch", async () => {
@@ -2295,7 +2294,7 @@ describe("ReaderPage annotation notes", () => {
     await act(async () => pendingUndo.resolve(first));
     await flush();
 
-    expect(container?.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(container?.querySelector("[data-reader-annotation-feedback]")).toBeNull();
     expect(viewerControl.props?.highlights).toEqual([second]);
   });
 });

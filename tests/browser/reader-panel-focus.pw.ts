@@ -347,6 +347,73 @@ test("an export menu consumes one Escape or outside gesture before Annotations",
   await expect(page.locator("[data-reader-drawer]")).toHaveCount(0);
 });
 
+test("annotation recolor and row actions dismiss in order before the drawer", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/tests/browser/fixtures/reader-drawers.html?annotations");
+  const drawerTrigger = page.getByRole("button", { name: "Annotations", exact: true });
+  await drawerTrigger.click();
+  const panel = page.getByRole("complementary", { name: "Annotations" });
+  const rowTrigger = panel.getByRole("button", { name: "Actions for Highlight" });
+  await rowTrigger.press("Enter");
+  const menu = panel.getByRole("menu", { name: "", exact: true });
+  const { buttonText } = await forcedSystemColors(page);
+  await expect(menu.getByRole("menuitem", { name: "Remove highlight" })).toHaveCSS(
+    "color",
+    buttonText,
+  );
+  const recolor = menu.getByRole("menuitem", { name: "Recolor highlight" });
+  await recolor.press("Enter");
+  const rose = menu.getByRole("menuitemradio", { name: "Rose" });
+  await expect(rose).toHaveAttribute("aria-checked", "true");
+  await expect(rose).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(menu.getByRole("menuitemradio", { name: "Yellow" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(recolor).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(rowTrigger).toBeFocused();
+  await expect(menu).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawerTrigger).toBeFocused();
+});
+
+test("pressed annotation menu items keep the independent Reader palette", async ({ page }) => {
+  await page.goto("/tests/browser/fixtures/reader-drawers.html?annotations");
+  const palette = await page.locator("#drawer-root .reader-page").evaluate((node) => {
+    document.documentElement.dataset.appTheme = "dark";
+    (node as HTMLElement).dataset.readerTheme = "sepia";
+    const probe = document.createElement("span");
+    node.append(probe);
+    probe.style.color = "var(--reader-strong)";
+    const strong = getComputedStyle(probe).color;
+    probe.style.color = "var(--reader-danger)";
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    return { strong, danger };
+  });
+  await page.getByRole("button", { name: "Annotations", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Annotations" });
+  await panel.getByRole("button", { name: "Actions for Highlight" }).click();
+  const recolor = panel.getByRole("menuitem", { name: "Recolor highlight" });
+  const remove = panel.getByRole("menuitem", { name: "Remove highlight" });
+  for (const [item, color] of [
+    [recolor, palette.strong],
+    [remove, palette.danger],
+  ] as const) {
+    await item.hover();
+    await page.mouse.down();
+    await expect(item).toHaveCSS("color", color);
+    await page.mouse.move(2, 2);
+    await page.mouse.up();
+  }
+  await recolor.focus();
+  await page.keyboard.down(" ");
+  await expect(recolor).toHaveCSS("color", palette.strong);
+  await page.keyboard.up(" ");
+  await expect(panel.getByRole("menuitemradio", { name: "Rose" })).toBeFocused();
+});
+
 test("a narrow annotations drawer preserves note wrapping, selection, and system keyboard focus", async ({
   page,
 }) => {

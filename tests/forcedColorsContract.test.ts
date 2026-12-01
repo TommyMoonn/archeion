@@ -183,11 +183,11 @@ describe("forced-colors and focus visibility contract", () => {
     const normalizedForcedColors = normalizeSelectorWhitespace(forcedColorsSource);
     const wrapperSelectors = [
       ':root[data-focus-presentation="keyboard-navigation"] .input-shell:has(input:focus-visible)',
-      ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field:has(textarea:focus-visible)',
+      ':root[data-focus-presentation="keyboard-navigation"] [data-reader-note-field]:has(textarea:focus-visible)',
     ].join(", ");
     const wrappedChildSelectors = [
       ':root[data-focus-presentation="keyboard-navigation"] .input-shell input:focus-visible',
-      ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field textarea:focus-visible',
+      ':root[data-focus-presentation="keyboard-navigation"] [data-reader-note-field] textarea:focus-visible',
     ].join(", ");
     const wrapperFocus = cssBlock(wrapperSelectors, normalizedForcedColors);
     const wrappedChildFocus = cssBlock(wrappedChildSelectors, normalizedForcedColors);
@@ -213,7 +213,6 @@ describe("forced-colors and focus visibility contract", () => {
     ];
     const readerFocusContracts = [
       cssBlock(".epub-viewer__click-zone:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-note-editor__field:has(textarea:focus-visible)", normalizedReaderSource),
     ];
 
     for (const contract of focusContracts) {

@@ -1,5 +1,39 @@
 import { expect, test } from "@playwright/test";
 
+for (const forcedColors of ["none", "active"] as const) {
+  test(`Reader note entry has a single keyboard outline and stable save feedback (${forcedColors})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors });
+    await page.goto("/tests/browser/fixtures/?view=note-confirmation&save-error");
+    const note = page.getByRole("complementary", { name: "Annotation note" });
+    const input = note.getByRole("textbox", { name: "Note text" });
+    const field = note.locator("label").filter({
+      has: page.getByRole("textbox", { name: "Note text" }),
+    });
+    const status = note.getByRole("status");
+    const retry = status.getByRole("button", { name: "Retry" });
+
+    await input.click();
+    await expect(field).toHaveCSS("outline-style", "none");
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveCSS("outline-style", "none");
+    await expect(field).toHaveCSS("outline-width", "2px");
+    await expect(field).toHaveCSS("outline-style", "solid");
+    await expect(field).toHaveCSS("outline-offset", "-2px");
+
+    const before = await status.boundingBox();
+    expect(before?.height).toBe(28);
+    await page.keyboard.press("Tab");
+    await expect(retry).toBeFocused();
+    await retry.press("Enter");
+    await expect(status).toHaveText("Changes save automatically");
+    expect(await status.boundingBox()).toEqual(before);
+  });
+}
+
 for (const key of ["Enter", "Space"]) {
   test(`Reader note confirmation cancels safely on repeated ${key}`, async ({ page }) => {
     await page.goto("/tests/browser/fixtures/?view=note-confirmation");

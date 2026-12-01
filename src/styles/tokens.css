@@ -159,6 +159,17 @@
   --color-reader-annotation-green: #7ebc89;
   --color-reader-annotation-blue: #74a8d8;
   --color-reader-annotation-rose: #d98eaa;
+  --color-reader-highlight-yellow: #f2c94c;
+  --color-reader-highlight-green: #6fcf97;
+  --color-reader-highlight-blue: #56ccf2;
+  --color-reader-highlight-rose: #eb8fa3;
+  --spacing-reader-highlight-divider: 22px;
+  --spacing-reader-note-area: 150px;
+  --spacing-reader-note-status: 28px;
+  --spacing-reader-note-footer: 48px;
+  --leading-reader-note: 1.55;
+  --container-reader-annotation-feedback: min(420px, calc(100vw - 32px));
+  --container-reader-highlight-feedback: min(380px, calc(100% - 32px));
   --spacing-reader-stepper-value: 48px;
   --spacing-reader-panel-title: 2px;
   --tracking-reader-panel-eyebrow: 0.08em;
@@ -939,6 +950,8 @@
   --color-reader-annotation-detached: color-mix(in srgb, var(--reader-danger) 8%, transparent);
   --color-reader-annotation-date: color-mix(in srgb, var(--reader-muted) 82%, transparent);
   --color-reader-annotation-rename-focus: color-mix(in srgb, var(--reader-focus) 22%, transparent);
+  --color-reader-note-field: color-mix(in srgb, var(--reader-focus) 7%, transparent);
+  --color-reader-highlight-note-hover: color-mix(in srgb, var(--reader-strong) 8%, transparent);
   --color-reader-settings-error: color-mix(in srgb, var(--reader-danger) 9%, transparent);
   --inset-shadow-reader-search-mark: inset 0 -2px 0
     color-mix(in srgb, var(--reader-focus) 82%, transparent);
@@ -1190,6 +1203,16 @@
 
 @utility grid-cols-reader-annotation-actions {
   grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+@utility grid-cols-reader-annotation-color {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+@utility grid-rows-reader-note {
+  grid-template-rows:
+    auto minmax(var(--spacing-reader-note-area), 1fr) var(--spacing-reader-note-status)
+    auto;
 }
 
 @utility opacity-reader-annotation-disabled {

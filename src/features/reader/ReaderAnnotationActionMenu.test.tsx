@@ -157,7 +157,7 @@ describe("ReaderAnnotationActionMenu", () => {
 
     const menu = target.querySelector<HTMLElement>('[role="menu"]')!;
     expect(menu.dataset.placement).toBe("above");
-    expect(menu.style.getPropertyValue("--annotation-menu-right")).toBe("10px");
+    expect(menu.style.right).toBe("10px");
     const first = textButton(target, "Go to location");
     const last = textButton(target, "Remove highlight");
     expect(document.activeElement).toBe(first);
@@ -328,7 +328,8 @@ describe("ReaderAnnotationActionMenu", () => {
       rect({ bottom: 120, left: 260, right: 300, top: 90 }),
     );
     act(() => textButton(target, "Recolor highlight").click());
-    const green = target.querySelector<HTMLButtonElement>('[data-color="green"]')!;
+    const green = textButton(target, "Green");
+    expect(green.getAttribute("role")).toBe("menuitemradio");
 
     await act(async () => green.click());
     expect(target.querySelector('[role="menu"]')).not.toBeNull();

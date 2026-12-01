@@ -268,6 +268,8 @@ Shared action menus use adapted shadcn Base UI menu items, popups and collision 
 
 Every icon-only control has an accessible name. Controls with an unclear purpose also have a tooltip. Collapsed navigation keeps its accessible label when the visible text is hidden.
 
+Reader annotation actions use the shared menu and button styles within their existing positioned shells. The selection palette measures its own size and clamps its position against the viewport of the source selection, including when the selection originates in an EPUB iframe. The note editor uses the shared Field and Textarea with an inset keyboard outline on the field and a fixed-height autosave status row.
+
 ### Borders and elevation
 
 Borders mark boundaries. Shadows show overlap and elevation. A quiet border and a small surface contrast come before a shadow. A surface uses both a strong border and a strong shadow only when there is a clear reason.
