@@ -1,12 +1,15 @@
 import ePub from "epubjs";
 import JSZip from "jszip";
+import { focusPresentationRuntime } from "../../../src/app/inputModality";
 import { createReaderAppearanceController } from "../../../src/features/reader/readerAppearanceController";
 import { ReaderContentDocumentRegistry } from "../../../src/features/reader/readerContentDocumentRegistry";
 import { createInstalledFontCatalog } from "../../../src/storage/installedFontCatalog";
 import { AppPreferencesStore } from "../../../src/stores/appPreferencesStore";
 import { AppearanceRuntime } from "../../../src/themes/AppearanceRuntime";
+import { resolveTheme } from "../../../src/themes/resolveTheme";
 import type { AppPreferencesChanges } from "../../../src/types/appSettings";
 import type { ReaderFontSelection } from "../../../src/types/reader";
+import { shellStressThemes } from "../../fixtures/themes/shellStressThemes";
 import { mountReaderFontPanel } from "./reader-font-panel";
 import { largeFontCatalog } from "./font-catalog";
 import "../../../src/styles/index.css";
@@ -42,6 +45,9 @@ const store = new AppPreferencesStore();
 const runtime = new AppearanceRuntime({ globalPreferences: store, fontCatalog });
 runtime.start();
 await store.initialize();
+if (new URLSearchParams(location.search).has("custom")) {
+  runtime.applyPreview(resolveTheme(shellStressThemes.distinct).app);
+}
 const controller = createReaderAppearanceController({ preferences: store, runtime, fontCatalog });
 controller.activate();
 const registry = new ReaderContentDocumentRegistry();
@@ -120,5 +126,6 @@ window.readerFontFixture = {
   }),
 };
 if (new URLSearchParams(window.location.search).has("panel")) {
+  focusPresentationRuntime.start(document);
   mountReaderFontPanel(controller, fontCatalog);
 }

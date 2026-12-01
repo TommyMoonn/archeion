@@ -1627,7 +1627,7 @@ describe("ReaderPage Quick Actions", () => {
         );
       });
 
-      expect(rendered.container.querySelector(".reader-settings")).toBeInstanceOf(HTMLElement);
+      expect(rendered.container.querySelector("#reader-settings")).toBeInstanceOf(HTMLElement);
       expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
       expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
       expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
@@ -1701,7 +1701,7 @@ describe("ReaderPage Quick Actions", () => {
     [
       "Reader settings",
       { key: "s" },
-      ".reader-settings",
+      "#reader-settings",
       'button[aria-label="Close reader settings"]',
       'button[aria-label="Reader settings"]',
     ],
@@ -1803,7 +1803,7 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "s" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-settings")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-settings")).toBeInstanceOf(HTMLElement);
     expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
   });
 

@@ -20,7 +20,7 @@ function render(changes: Partial<typeof props> = {}) {
   act(() => root.render(<ReaderFontPicker {...props} />));
 }
 function trigger() {
-  return host.querySelector<HTMLButtonElement>(".app-select__trigger")!;
+  return host.querySelector<HTMLButtonElement>('button[aria-label^="Reader typeface:"]')!;
 }
 function search() {
   return host.querySelector<HTMLInputElement>('input[role="combobox"]')!;

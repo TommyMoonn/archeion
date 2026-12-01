@@ -1,4 +1,7 @@
-import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
+import {
+  readerAppearanceControlClass,
+  readerPageClass,
+} from "../../../src/features/reader/readerPresentationStyles";
 import { useState } from "react";
 import { AppSelect } from "../../../src/components/AppSelect";
 import { Dialog } from "../../../src/components/Dialog";
@@ -106,9 +109,10 @@ function ReaderSelectFixture() {
           transformOrigin: "bottom right",
         }}
       >
-        <div className="reader-settings" style={{ backdropFilter: "blur(10px)" }}>
+        <div className="@container/reader-settings" style={{ backdropFilter: "blur(10px)" }}>
           <AppSelect
             ariaLabel="Reader choice"
+            className={readerAppearanceControlClass}
             onChange={setValue}
             options={options}
             value={value}

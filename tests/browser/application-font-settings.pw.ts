@@ -411,6 +411,31 @@ test("font rows and keyboard indicators retain contrast in both built-in appeara
   }
 });
 
+test("the default Reader font picker in Settings uses the application palette", async ({
+  page,
+}) => {
+  await openAppearance(page, "?light");
+  const popup = page.locator('[data-slot="combobox-content"]');
+  const interfaceTrigger = fontTrigger(page, "Interface");
+  const applicationTriggerColor = await interfaceTrigger.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await interfaceTrigger.click();
+  await expect(popup).toBeVisible();
+  const applicationPopupColor = await popup.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Reader", exact: true }).click();
+  const readerTrigger = page.getByRole("button", { name: /^Reader font family:/ });
+  await expect(readerTrigger).toHaveCSS("background-color", applicationTriggerColor);
+  await readerTrigger.click();
+  const search = page.getByRole("combobox", { name: "Search fonts for Reader font family" });
+  await expect(search).toBeFocused();
+  await expect(search).toHaveCSS("color-scheme", "light");
+  await expect(popup).toHaveCSS("background-color", applicationPopupColor);
+});
+
 test("Settings keeps navigation and row layout stable while searching and resizing", async ({
   page,
 }) => {

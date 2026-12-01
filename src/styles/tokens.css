@@ -149,6 +149,8 @@
   --container-reader-search-message: 260px;
   --radius-reader-search-mark: 2px;
   --spacing-reader-panel-leading: 9px;
+  --spacing-reader-settings-row: 15px;
+  --spacing-reader-stepper-value: 48px;
   --spacing-reader-panel-title: 2px;
   --tracking-reader-panel-eyebrow: 0.08em;
   --blur-reader-panel: 10px;
@@ -893,6 +895,24 @@
     var(--reader-surface)
   );
   --color-reader-search-mark: color-mix(in srgb, var(--reader-focus) 26%, transparent);
+  --color-reader-segments: color-mix(in srgb, var(--reader-bg) 88%, var(--reader-surface));
+  --color-reader-setting-hover: color-mix(
+    in srgb,
+    var(--reader-surface) 82%,
+    var(--reader-text) 8%
+  );
+  --color-reader-setting-open: color-mix(in srgb, var(--reader-focus) 48%, var(--reader-line));
+  --color-reader-setting-selected: color-mix(
+    in srgb,
+    var(--reader-surface) 88%,
+    var(--reader-text) 8%
+  );
+  --color-reader-setting-active: color-mix(
+    in srgb,
+    var(--reader-surface) 78%,
+    var(--reader-text) 14%
+  );
+  --color-reader-settings-error: color-mix(in srgb, var(--reader-danger) 9%, transparent);
   --inset-shadow-reader-search-mark: inset 0 -2px 0
     color-mix(in srgb, var(--reader-focus) 82%, transparent);
   --color-reader-quotation: var(--reader-quotation);
@@ -1114,6 +1134,46 @@
 }
 
 @custom-variant reader-panel-icon (& .icon-button);
+
+@custom-variant reader-settings-short {
+  @media (height <= 640px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-settings-stacked {
+  @container reader-settings (width <= 260px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-light-palette (.reader-page:is([data-reader-theme="light"], [data-reader-theme="sepia"]) &);
+
+@custom-variant reader-choice-trigger (& :is([data-slot="select-trigger"], [data-slot="combobox-trigger"]));
+@custom-variant reader-choice-popup (& :is([data-slot="select-content"], [data-slot="combobox-content"]));
+@custom-variant reader-choice-option (& :is([data-slot="select-item"], [data-slot="combobox-item"]));
+@custom-variant reader-choice-highlighted (&:is(:hover, [data-highlighted]));
+@custom-variant reader-segment (& [data-slot="radio-group-item"]);
+
+@utility grid-cols-reader-settings-inline {
+  grid-template-columns: 1fr auto;
+}
+
+@utility grid-cols-reader-stepper {
+  grid-template-columns: var(--spacing-control-compact) var(--spacing-reader-stepper-value) var(
+      --spacing-control-compact
+    );
+}
+
+/* Shared Combobox subparts resolve these properties inside the local Reader popup. */
+@utility reader-font-palette {
+  --surface: var(--reader-surface);
+  --surface-raised: var(--reader-surface);
+  --line: var(--reader-line);
+  --accent-border: var(--reader-focus);
+  --text: var(--reader-text);
+  --muted: var(--reader-muted);
+}
 
 @utility transform-reader-drawer-rest {
   transform: translateX(0);
