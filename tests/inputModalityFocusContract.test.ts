@@ -88,7 +88,12 @@ describe("focus presentation contract", () => {
     const gatedCompoundSelector = `:root[data-focus-presentation="keyboard-navigation"] ${focusableControls}:focus-visible`;
     const malformedDescendantSelector = `${focusableControls} :focus-visible`;
 
-    expect(base).toContain(gatedCompoundSelector);
+    expect(base).toContain(
+      gatedCompoundSelector.replace(
+        ":focus-visible",
+        ":not(:where([data-reader-inset-focus])):focus-visible",
+      ),
+    );
     expect(base).not.toContain(malformedDescendantSelector);
     expect(forcedColors).toContain(gatedCompoundSelector);
     expect(forcedColors).not.toContain(malformedDescendantSelector);

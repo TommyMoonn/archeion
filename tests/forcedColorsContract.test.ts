@@ -97,7 +97,7 @@ const auditedErrorSources = [
   [
     "Reader book navigation",
     "src/features/reader/ReaderNavigationPanel.tsx",
-    /className="reader-panel-error reader-navigation__error" data-tone="error" role="alert"/,
+    /<p\s+className="[^"]+"\s+data-tone="error"\s+role="alert"/,
   ],
 ] as const;
 
@@ -213,7 +213,6 @@ describe("forced-colors and focus visibility contract", () => {
     ];
     const readerFocusContracts = [
       cssBlock(".epub-viewer__click-zone:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-navigation__item:focus-visible", normalizedReaderSource),
       cssBlock(".reader-annotations__target:focus-visible", normalizedReaderSource),
       cssBlock(".reader-annotations__rename input:focus-visible", normalizedReaderSource),
       cssBlock(".reader-annotations__show-more:focus-visible", normalizedReaderSource),

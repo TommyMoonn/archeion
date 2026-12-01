@@ -123,7 +123,7 @@ describe("ReaderSearchPanel", () => {
   it("reports total matches before navigation and active orientation after navigation", () => {
     const { callbacks, inputRef } = renderPanel(state({ truncated: true }));
     let resultButtons = [
-      ...container!.querySelectorAll<HTMLButtonElement>(".reader-search__result > button"),
+      ...container!.querySelectorAll<HTMLButtonElement>('ol[aria-label="Search results"] button'),
     ];
 
     expect(container?.textContent).toContain("2 matches shown · More matches available");
@@ -134,18 +134,13 @@ describe("ReaderSearchPanel", () => {
     expect(resultButtons[0]?.hasAttribute("aria-current")).toBe(false);
     expect(resultButtons[1]?.hasAttribute("aria-current")).toBe(false);
 
-    const excerpts = [
-      ...container!.querySelectorAll<HTMLElement>(".reader-search__result-excerpt"),
-    ];
-    const indicators = [
-      ...container!.querySelectorAll<HTMLElement>("mark.reader-search__result-match"),
-    ];
-    expect(excerpts.map((excerpt) => excerpt.textContent)).toEqual([
-      "Before <b>alpha</b> after",
-      "Before BeTa after",
+    expect(resultButtons[0]?.textContent).toContain("Before <b>alpha</b> after");
+    expect(resultButtons[1]?.textContent).toContain("Before BeTa after");
+    expect(resultButtons.map((button) => button.querySelector("mark")?.textContent)).toEqual([
+      "alpha",
+      "BeTa",
     ]);
-    expect(indicators.map((indicator) => indicator.textContent)).toEqual(["alpha", "BeTa"]);
-    expect(excerpts[0]?.querySelector("b")).toBeNull();
+    expect(resultButtons[0]?.querySelector("b")).toBeNull();
 
     renderPanel(
       state({ selectedResult: results[1] ?? null, truncated: true }),
@@ -153,17 +148,12 @@ describe("ReaderSearchPanel", () => {
       inputRef,
     );
     resultButtons = [
-      ...container!.querySelectorAll<HTMLButtonElement>(".reader-search__result > button"),
+      ...container!.querySelectorAll<HTMLButtonElement>('ol[aria-label="Search results"] button'),
     ];
     expect(container?.textContent).toContain("2 of 2 matches shown · More matches available");
     expect(resultButtons[0]?.hasAttribute("aria-current")).toBe(false);
     expect(resultButtons[1]?.getAttribute("aria-current")).toBe("true");
-    expect(
-      container
-        ?.querySelectorAll<HTMLElement>("mark.reader-search__result-match")[1]
-        ?.closest(".reader-search__result")
-        ?.hasAttribute("data-active"),
-    ).toBe(true);
+    expect(resultButtons[1]?.querySelector("mark")?.textContent).toBe("BeTa");
 
     act(() => resultButtons[0]?.click());
     expect(callbacks.onActivateResult).toHaveBeenCalledWith("result-1");
@@ -172,8 +162,10 @@ describe("ReaderSearchPanel", () => {
   it("reveals an off-screen active result inside the results viewport without moving focus", () => {
     const { callbacks, inputRef } = renderPanel(state());
     const input = inputRef.current!;
-    const viewport = container!.querySelector<HTMLElement>(".reader-search__body")!;
-    const rows = [...container!.querySelectorAll<HTMLElement>(".reader-search__result")];
+    const viewport = container!.querySelector<HTMLElement>("[data-reader-search-scroll]")!;
+    const rows = [
+      ...container!.querySelectorAll<HTMLElement>('ol[aria-label="Search results"] li'),
+    ];
 
     viewport.scrollTop = 12;
     vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
@@ -198,9 +190,9 @@ describe("ReaderSearchPanel", () => {
     const { callbacks } = renderPanel(
       state({ results: Object.freeze([]), selectedResult: null, status: "searching" }),
     );
-    expect(container?.querySelector(".reader-search__loading")?.getAttribute("aria-hidden")).toBe(
-      "true",
-    );
+    expect(
+      container?.querySelector("[data-reader-search-loading]")?.getAttribute("aria-hidden"),
+    ).toBe("true");
     expect(container?.querySelectorAll('[role="status"]')).toHaveLength(1);
     expect(container?.textContent).toContain("Searching…");
 

@@ -9,6 +9,7 @@ import { LazyReaderNavigationPanel } from "../../../src/features/reader/LazyRead
 import { LazyReaderSearchPanel } from "../../../src/features/reader/LazyReaderSearchPanel";
 import { LazyReaderAnnotationsPanel } from "../../../src/features/reader/LazyReaderAnnotationsPanel";
 import { useReaderPanelPrewarm } from "../../../src/features/reader/useReaderPanelPrewarm";
+import type { ReaderPublicationSearchResult } from "../../../src/features/reader/readerPublicationSearch";
 import {
   navigationPanelModule,
   searchPanelModule,
@@ -21,12 +22,34 @@ import { createInstalledFontCatalog } from "../../../src/storage/installedFontCa
 import { defaultReaderSettings, type ReaderNavigationState } from "../../../src/types/reader";
 import type { ReaderTransitionRequest } from "../../../src/features/reader/useReaderControlledTransitions";
 
+const fixtureParams = new URLSearchParams(location.search);
+const chapters = fixtureParams.has("chapters")
+  ? Array.from({ length: 13 }, (_, index) => ({
+      id: `chapter-${index + 1}`,
+      depth: index,
+      href: "chapter.xhtml",
+      target: "chapter.xhtml",
+      position: {},
+      label: index === 1 ? "Chapter 2 " + "LongChapterTitle".repeat(8) : `Chapter ${index + 1}`,
+    }))
+  : [];
 const navigation: ReaderNavigationState = {
-  chapters: [],
+  chapters,
+  currentChapterId: chapters[0]?.id,
   landmarks: [],
   pageReferences: [],
   status: "ready",
 };
+const searchResult: ReaderPublicationSearchResult = {
+  id: "match-1",
+  chapterLabel: "Chapter 1",
+  excerpt: "Before fixture after",
+  excerptMatch: { start: 7, end: 14 },
+  matchedText: "fixture",
+  position: { spineIndex: 0, matchIndex: 0 },
+  target: "chapter.xhtml",
+};
+const showSearchResult = fixtureParams.has("result");
 const fontCatalog = createInstalledFontCatalog(async () => []);
 const ignore = () => undefined;
 const succeed = async () => true;
@@ -45,7 +68,7 @@ let switchBook: () => void;
 let prewarm: () => void;
 
 export function Drawers() {
-  const [loading, setLoading] = useState(new URLSearchParams(location.search).has("pending"));
+  const [loading, setLoading] = useState(fixtureParams.has("pending"));
   const [book, setBook] = useState(1);
   const [ready, setReady] = useState(false);
   useReaderPanelPrewarm(ready, book);
@@ -127,7 +150,7 @@ export function Drawers() {
                   onModuleReload={() => window.location.reload()}
                   navigation={{ ...navigation, status: loading ? "loading" : "ready" }}
                   onClose={api.closeNavigation}
-                  onNavigate={succeed}
+                  onNavigate={fixtureParams.has("fail-navigation") ? async () => false : succeed}
                 />
               ) : null}
               {api.searchOpen ? (
@@ -140,11 +163,11 @@ export function Drawers() {
                   onQueryChange={ignore}
                   state={{
                     error: null,
-                    query: loading ? "fixture" : "",
+                    query: loading || showSearchResult ? "fixture" : "",
                     requestRevision: 0,
-                    results: [],
-                    selectedResult: null,
-                    status: loading ? "searching" : "idle",
+                    results: !loading && showSearchResult ? [searchResult] : [],
+                    selectedResult: !loading && showSearchResult ? searchResult : null,
+                    status: loading ? "searching" : showSearchResult ? "ready" : "idle",
                     truncated: false,
                   }}
                 />

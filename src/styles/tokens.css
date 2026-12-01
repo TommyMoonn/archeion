@@ -137,6 +137,17 @@
   --spacing-reader-panel-header: 64px;
   --spacing-reader-panel-inset: 14px;
   --spacing-reader-panel-gap: 4px;
+  --spacing-reader-panel-edge: 12px;
+  --spacing-reader-panel-block: 8px;
+  --spacing-reader-panel-row-gap: 6px;
+  --spacing-reader-panel-message-icon: 28px;
+  --leading-reader-panel-copy: var(--text-body--line-height);
+  --spacing-reader-navigation-row: 38px;
+  --leading-reader-navigation-meta: 1.3;
+  --spacing-reader-search-result-block: 11px;
+  --spacing-reader-search-skeleton: 74px;
+  --container-reader-search-message: 260px;
+  --radius-reader-search-mark: 2px;
   --spacing-reader-panel-leading: 9px;
   --spacing-reader-panel-title: 2px;
   --tracking-reader-panel-eyebrow: 0.08em;
@@ -849,6 +860,41 @@
   --color-reader-code-background: var(--reader-code-background);
   --color-reader-selection: var(--reader-selection);
   --color-reader-line-subtle: var(--reader-line-subtle);
+  --color-reader-field-focus: color-mix(in srgb, var(--reader-surface) 84%, var(--reader-bg));
+  --color-reader-navigation-focus-line: color-mix(in srgb, var(--accent) 62%, var(--reader-line));
+  --color-reader-navigation-hover: color-mix(in srgb, var(--reader-surface) 72%, transparent);
+  --color-reader-current-chapter: color-mix(in srgb, var(--reader-strong) 6%, transparent);
+  --color-reader-navigation-error-line: color-mix(in srgb, var(--reader-danger) 38%, transparent);
+  --color-reader-navigation-error: color-mix(in srgb, var(--reader-danger) 9%, var(--reader-bg));
+  --color-reader-search-field-focus-line: color-mix(
+    in srgb,
+    var(--reader-focus) 62%,
+    var(--reader-line)
+  );
+  --color-reader-search-result-line: color-mix(
+    in srgb,
+    var(--reader-focus) 52%,
+    var(--reader-line)
+  );
+  --color-reader-search-result: color-mix(in srgb, var(--reader-surface) 62%, transparent);
+  --color-reader-search-result-hover: color-mix(
+    in srgb,
+    var(--reader-focus) 7%,
+    var(--reader-surface)
+  );
+  --color-reader-search-result-active: color-mix(
+    in srgb,
+    var(--reader-focus) 9%,
+    var(--reader-surface)
+  );
+  --color-reader-search-result-focus: color-mix(
+    in srgb,
+    var(--reader-focus) 10%,
+    var(--reader-surface)
+  );
+  --color-reader-search-mark: color-mix(in srgb, var(--reader-focus) 26%, transparent);
+  --inset-shadow-reader-search-mark: inset 0 -2px 0
+    color-mix(in srgb, var(--reader-focus) 82%, transparent);
   --color-reader-quotation: var(--reader-quotation);
   --color-reader-link-visited: var(--reader-link-visited);
   --color-backdrop: var(--backdrop);
@@ -1083,6 +1129,29 @@
 
 @utility transition-reader-drawer {
   transition: transform var(--motion-duration-view) var(--ease-standard);
+}
+
+@utility grid-cols-reader-navigation-chapters {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-reader-navigation-landmarks {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-reader-navigation-pages {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+@utility pl-reader-chapter-indent {
+  padding-left: calc(
+    var(--spacing-reader-panel-edge) + var(--reader-chapter-depth) *
+      var(--spacing-reader-float-inset)
+  );
+}
+
+@utility max-w-reader-panel-message-copy {
+  max-width: var(--container-reader-panel-message);
 }
 
 @utility reader-panel-sheen {

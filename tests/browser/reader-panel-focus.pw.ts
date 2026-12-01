@@ -1,5 +1,25 @@
 import { installAnimationWaits } from "./animation-waits";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function forcedSystemColors(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.forcedColorAdjust = "none";
+    document.body.append(probe);
+    const resolve = (name: string) => {
+      probe.style.color = name;
+      return getComputedStyle(probe).color;
+    };
+    const colors = {
+      buttonText: resolve("ButtonText"),
+      canvas: resolve("Canvas"),
+      canvasText: resolve("CanvasText"),
+      highlight: resolve("Highlight"),
+    };
+    probe.remove();
+    return colors;
+  });
+}
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(installAnimationWaits);
@@ -61,6 +81,119 @@ test("Tab stays in the active drawer and close restores its current toolbar trig
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
   await expect(page.locator("[data-reader-drawer]")).toHaveCount(0);
+});
+
+test("keyboard chapter traversal preserves the current location and nested title layout", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.goto("/tests/browser/fixtures/reader-drawers.html?chapters");
+  await page.evaluate(() => {
+    document.documentElement.dataset.focusPresentation = "keyboard-navigation";
+    document.documentElement.style.fontSize = "150%";
+  });
+  const trigger = page.getByRole("button", { name: "Navigation", exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const search = page.getByRole("searchbox", { name: "Search chapters" });
+  await expect(search).toBeFocused();
+  const chapters = page.getByRole("navigation", { name: "Book chapters" });
+  const current = chapters.getByRole("button", { name: "Chapter 1", exact: true });
+  const nested = chapters.getByRole("button", { name: /^Chapter 2 LongChapterTitle/ });
+  await expect(current).toHaveAttribute("aria-current", "location");
+  await expect(current).toHaveCSS("padding-left", "12px");
+  await expect(nested).toHaveCSS("padding-left", "30px");
+  await expect.poll(() => nested.evaluate((row) => row.clientHeight)).toBeGreaterThan(38);
+  expect(await nested.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+
+  await page.keyboard.press("Tab");
+  await expect(current).toBeFocused();
+  await expect(current).toHaveCSS("outline-style", "solid");
+  await expect(current).toHaveCSS("outline-width", "2px");
+  await expect(current).toHaveCSS("outline-offset", "-2px");
+  await page.keyboard.press("Tab");
+  await expect(nested).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(chapters).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+test("the current chapter has the row hover fill until keyboard focus takes precedence", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tests/browser/fixtures/reader-drawers.html?chapters");
+  await page.evaluate(() => {
+    document.documentElement.dataset.focusPresentation = "keyboard-navigation";
+    document.documentElement.dataset.motion = "off";
+  });
+  const trigger = page.getByRole("button", { name: "Navigation", exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("searchbox", { name: "Search chapters" })).toBeFocused();
+  const chapters = page.getByRole("navigation", { name: "Book chapters" });
+  const current = chapters.getByRole("button", { name: "Chapter 1", exact: true });
+  const other = chapters.getByRole("button", { name: "Chapter 3", exact: true });
+  const restingFill = await current.evaluate((row) => getComputedStyle(row).backgroundColor);
+  await other.hover();
+  const hoverFill = await other.evaluate((row) => getComputedStyle(row).backgroundColor);
+  expect(hoverFill).not.toBe(restingFill);
+  await current.hover();
+  await expect(current).toHaveCSS("background-color", hoverFill);
+  await page.keyboard.press("Tab");
+  await expect(current).toBeFocused();
+  await expect(current).toHaveCSS("outline-width", "2px");
+  await expect(current).not.toHaveCSS("background-color", hoverFill);
+  await page.emulateMedia({ forcedColors: "active" });
+  const { buttonText } = await forcedSystemColors(page);
+  await expect(current).toHaveCSS("color", buttonText);
+});
+
+test("forced colors keep the active search match and keyboard focus visible", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/tests/browser/fixtures/reader-drawers.html?result");
+  await page.evaluate(() => {
+    document.documentElement.dataset.focusPresentation = "keyboard-navigation";
+  });
+  const trigger = page.getByRole("button", { name: "Search", exact: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("searchbox", { name: "Find text in book" })).toBeFocused();
+  const results = page.getByRole("list", { name: "Search results" });
+  const result = results.getByRole("button", { name: /Chapter 1.*fixture/ });
+  const emphasis = results.getByText("fixture", { exact: true });
+  const { buttonText, highlight } = await forcedSystemColors(page);
+  await expect(result).toHaveAttribute("aria-current", "true");
+  await expect(emphasis).toHaveCSS("background-color", highlight);
+  await expect(emphasis).toHaveCSS("box-shadow", "none");
+  await result.hover();
+  await page.keyboard.press("Tab");
+  await expect(result).toBeFocused();
+  await expect(result).toHaveCSS("outline-color", highlight);
+  await expect(result).toHaveCSS("outline-style", "solid");
+  await expect(result).toHaveCSS("outline-offset", "-2px");
+  await expect(result).toHaveCSS("color", buttonText);
+});
+
+test("a failed chapter destination keeps the Reader canvas colors in forced colors", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/tests/browser/fixtures/reader-drawers.html?chapters&fail-navigation");
+  await page.getByRole("button", { name: "Navigation", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Book navigation" });
+  const chapters = panel.getByRole("navigation", { name: "Book chapters" });
+  await chapters.getByRole("button", { name: /^Chapter 2 LongChapterTitle/ }).click();
+  const alert = panel.getByRole("alert");
+  await expect(alert).toHaveText("That destination could not be opened.");
+  const { canvas, canvasText } = await forcedSystemColors(page);
+  await expect(alert).toHaveCSS("background-color", canvas);
+  await expect(alert).toHaveCSS("color", canvasText);
+  await expect(alert).toHaveCSS("border-top-color", canvasText);
+  await expect(chapters.getByRole("button", { name: "Chapter 1", exact: true })).toHaveAttribute(
+    "aria-current",
+    "location",
+  );
 });
 
 for (const mode of ["continuous", "paged"] as const) {

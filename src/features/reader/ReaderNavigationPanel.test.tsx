@@ -101,13 +101,14 @@ describe("ReaderNavigationPanel", () => {
     );
     const current = container.querySelector<HTMLButtonElement>('[aria-current="location"]');
 
-    expect(container.querySelectorAll(".reader-navigation__collection")).toHaveLength(0);
+    expect(
+      container.querySelector('[role="group"][aria-label="Book navigation collections"]'),
+    ).toBeNull();
     expect(container.querySelector("[data-reader-panel-header]")?.textContent).toContain(
       "Contents",
     );
     expect(container.querySelector('nav[aria-label="Book chapters"]')).not.toBeNull();
     expect(current?.textContent).toContain("Chapter One");
-    expect(current?.style.getPropertyValue("--chapter-indent")).toBe("18px");
   });
 
   it("preserves Contents search for large chapter collections", () => {
@@ -120,7 +121,7 @@ describe("ReaderNavigationPanel", () => {
     expect(search).not.toBeNull();
     setSearchValue(search!, "last");
 
-    const chapterButtons = container.querySelectorAll(".reader-navigation__chapter");
+    const chapterButtons = container.querySelectorAll('nav[aria-label="Book chapters"] button');
     expect(chapterButtons).toHaveLength(1);
     expect(chapterButtons[0]?.textContent).toContain("The Last Chapter");
   });
@@ -133,7 +134,9 @@ describe("ReaderNavigationPanel", () => {
       }),
     );
     const tabs = [
-      ...container.querySelectorAll<HTMLButtonElement>(".reader-navigation__collection"),
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[role="group"][aria-label="Book navigation collections"] button',
+      ),
     ].map((tab) => tab.textContent);
 
     expect(tabs).toEqual(["Contents", "Pages"]);
@@ -257,7 +260,7 @@ describe("ReaderNavigationPanel", () => {
     let search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
 
     setSearchValue(search, "appendix");
-    expect(container.querySelectorAll(".reader-navigation__chapter")).toHaveLength(1);
+    expect(container.querySelectorAll('nav[aria-label="Book chapters"] button')).toHaveLength(1);
 
     clickButtonByText(container, "Pages");
     search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -271,7 +274,7 @@ describe("ReaderNavigationPanel", () => {
     clickButtonByText(container, "Contents");
     search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     expect(search.value).toBe("appendix");
-    expect(container.querySelectorAll(".reader-navigation__chapter")).toHaveLength(1);
+    expect(container.querySelectorAll('nav[aria-label="Book chapters"] button')).toHaveLength(1);
 
     clickButtonByText(container, "Pages");
     search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -288,9 +291,7 @@ describe("ReaderNavigationPanel", () => {
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
 
     setSearchValue(search, "not-a-page");
-    expect(container.querySelector(".reader-navigation__no-results")?.textContent).toContain(
-      "No page labels match “not-a-page”",
-    );
+    expect(container.textContent).toContain("No page labels match “not-a-page”");
     expect(container.querySelector('nav[aria-label="Book pages"]')).toBeNull();
 
     clickButtonByText(container, "Clear search");
@@ -342,7 +343,7 @@ describe("ReaderNavigationPanel", () => {
     const bounds = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
-        if (this.classList.contains("reader-navigation__body")) {
+        if (this.hasAttribute("data-reader-navigation-scroll")) {
           return new DOMRect(0, 100, 380, 200);
         }
         if (this.getAttribute("aria-current") === "location") {
@@ -359,7 +360,7 @@ describe("ReaderNavigationPanel", () => {
       const { container, onNavigate } = renderPanel(
         navigation({ chapters, currentChapterId: "chapter-8" }),
       );
-      const body = container.querySelector<HTMLElement>(".reader-navigation__body")!;
+      const body = container.querySelector<HTMLElement>("[data-reader-navigation-scroll]")!;
 
       expect(body.scrollTop).toBe(158);
       expect(document.documentElement.scrollTop).toBe(0);
@@ -379,7 +380,9 @@ describe("ReaderNavigationPanel", () => {
     const { container } = renderPanel(navigation());
 
     expect(container.textContent).toContain("No book navigation");
-    expect(container.querySelectorAll(".reader-navigation__collection")).toHaveLength(0);
+    expect(
+      container.querySelector('[role="group"][aria-label="Book navigation collections"]'),
+    ).toBeNull();
     expect(container.querySelector('nav[aria-label="Book chapters"]')).toBeNull();
     expect(container.querySelector('nav[aria-label="Book landmarks"]')).toBeNull();
     expect(container.querySelector('nav[aria-label="Book pages"]')).toBeNull();

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
 import { Input } from "../../components/Input";
+import { Button } from "../../components/ui/button";
 import type {
   ReaderChapter,
   ReaderLandmark,
@@ -26,6 +27,12 @@ type ReaderNavigationPanelProps = {
   onClose: () => void;
   onNavigate: (itemId: string) => Promise<boolean>;
 };
+
+const navigationInputClass =
+  "mx-reader-panel-inset mt-reader-panel-edge mb-reader-panel-gap w-auto flex-none border-reader-line bg-reader-surface text-reader-muted focus-within:border-reader-navigation-focus-line focus-within:bg-reader-field-focus [&_[data-slot=input-group-control]]:text-reader-strong [&_[data-slot=input-group-control]]:placeholder:text-reader-muted";
+
+const navigationRowClass =
+  "grid min-h-reader-navigation-row w-full items-center gap-reader-compact-gap border-transparent px-reader-panel-edge py-reader-panel-block text-start text-meta text-reader-muted transition-select control-hover:bg-reader-navigation-hover control-hover:text-reader-strong disabled:cursor-wait keyboard-navigation:focus-visible:border-reader-navigation-focus-line keyboard-navigation:focus-visible:bg-reader-surface keyboard-navigation:focus-visible:text-reader-strong keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-reader-focus keyboard-navigation:focus-visible:-outline-offset-2";
 
 const COLLECTION_LABELS: Readonly<Record<ReaderNavigationCollection, string>> = Object.freeze({
   contents: "Contents",
@@ -117,7 +124,6 @@ export function ReaderNavigationPanel({
     <ReaderSidePanel
       accessibleLabel="Book navigation"
       ariaBusy={navigation.status === "loading"}
-      className="reader-navigation"
       closeLabel="Close book navigation"
       eyebrow="Navigate"
       id="reader-publication-navigation"
@@ -131,28 +137,31 @@ export function ReaderNavigationPanel({
         <div
           role="group"
           aria-label="Book navigation collections"
-          className="reader-navigation__collections"
+          className="flex flex-none gap-reader-panel-gap px-reader-panel-inset pt-reader-panel-edge pb-reader-panel-gap"
         >
           {availableCollections.map((collection) => (
-            <button
+            <Button
               aria-pressed={activeCollection === collection}
-              className="reader-navigation__collection"
+              className="min-h-control-compact border-transparent bg-transparent px-reader-compact-gap py-0 text-caption-size font-semibold text-reader-muted control-hover:bg-reader-surface control-hover:text-reader-strong aria-pressed:bg-reader-surface aria-pressed:text-reader-strong keyboard-navigation:focus-visible:border-reader-navigation-focus-line keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-reader-focus keyboard-navigation:focus-visible:-outline-offset-2"
+              data-reader-inset-focus=""
               key={collection}
               onClick={() => {
                 setRequestedCollection(collection);
                 setNavigationFailed(false);
               }}
+              size={null}
               type="button"
+              variant={null}
             >
               {COLLECTION_LABELS[collection]}
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}
 
       {showContentsSearch ? (
         <Input
-          className="reader-navigation__search"
+          className={navigationInputClass}
           icon={<Search aria-hidden="true" />}
           label="Search chapters"
           onChange={(event) => setContentsQuery(event.currentTarget.value)}
@@ -166,7 +175,7 @@ export function ReaderNavigationPanel({
 
       {showPageSearch ? (
         <Input
-          className="reader-navigation__search"
+          className={navigationInputClass}
           icon={<Search aria-hidden="true" />}
           label="Find page"
           onChange={(event) => setPageQuery(event.currentTarget.value)}
@@ -178,14 +187,24 @@ export function ReaderNavigationPanel({
         />
       ) : null}
 
-      <div className="reader-panel-scroll reader-navigation__body" ref={bodyRef}>
+      <div
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-reader-panel-title pt-reader-compact-gap pb-reader-float-inset scrollbar-gutter-stable"
+        data-reader-navigation-scroll=""
+        ref={bodyRef}
+      >
         {navigation.status === "loading" ? <ReaderPanelSkeleton /> : null}
 
         {navigation.status === "ready" && availableCollections.length === 0 ? (
-          <div className="reader-panel-empty reader-navigation__empty">
-            <BookOpenText aria-hidden="true" size={28} strokeWidth={1.5} />
-            <p>No book navigation</p>
-            <span>
+          <div className="flex min-h-reader-panel-message-min flex-col items-center justify-center gap-reader-panel-message-gap p-reader-panel-message text-center text-reader-muted">
+            <BookOpenText
+              aria-hidden="true"
+              className="size-reader-panel-message-icon"
+              strokeWidth={1.5}
+            />
+            <p className="m-0 mt-reader-panel-gap font-app-display text-title text-reader-strong">
+              No book navigation
+            </p>
+            <span className="max-w-reader-panel-message-copy text-caption-size leading-reader-panel-copy">
               This book does not include usable Contents, Landmarks, or Page List entries.
             </span>
           </div>
@@ -224,7 +243,11 @@ export function ReaderNavigationPanel({
       </div>
 
       {navigationFailed ? (
-        <p className="reader-panel-error reader-navigation__error" data-tone="error" role="alert">
+        <p
+          className="m-0 flex-none border-0 border-t border-solid border-reader-navigation-error-line bg-reader-navigation-error px-reader-float-inset py-reader-compact-gap text-center text-caption-size text-reader-danger"
+          data-tone="error"
+          role="alert"
+        >
           That destination could not be opened.
         </p>
       ) : null}
@@ -249,19 +272,14 @@ function ContentsCollection({
 }) {
   if (chapters.length === 0) {
     return (
-      <div className="reader-navigation__no-results">
-        <p>No matching chapters</p>
-        <button onClick={onClearSearch} type="button">
-          Clear search
-        </button>
-      </div>
+      <NavigationNoResults onClearSearch={onClearSearch}>No matching chapters</NavigationNoResults>
     );
   }
 
   return (
     <nav
       aria-label="Book chapters"
-      className="reader-navigation__chapters"
+      className="grid gap-reader-panel-title"
       id="reader-navigation-contents"
     >
       {chapters.map((chapter) => {
@@ -269,27 +287,28 @@ function ContentsCollection({
         const isNavigating = chapter.id === navigatingId;
 
         return (
-          <button
+          <Button
             aria-current={isCurrent ? "location" : undefined}
-            className="reader-navigation__item reader-navigation__chapter"
-            data-current={isCurrent || undefined}
+            className={`${navigationRowClass} grid-cols-reader-navigation-chapters pl-reader-chapter-indent ${isCurrent ? "bg-reader-current-chapter text-reader-strong" : "bg-transparent"}`}
+            data-reader-inset-focus=""
             disabled={navigatingId !== undefined}
             key={chapter.id}
             onClick={() => void onSelect(chapter)}
             ref={isCurrent ? currentChapterRef : undefined}
-            style={
-              {
-                "--chapter-indent": `${Math.min(chapter.depth, 6) * 18}px`,
-              } as CSSProperties
-            }
+            size={null}
+            style={{ "--reader-chapter-depth": Math.min(chapter.depth, 6) } as CSSProperties}
             type="button"
+            variant={null}
           >
-            <span className="reader-navigation__item-label">{chapter.label}</span>
+            <span className="min-w-0 wrap-anywhere">{chapter.label}</span>
             {isCurrent ? (
-              <Check aria-hidden="true" className="reader-navigation__current-icon" size={14} />
+              <Check
+                aria-hidden="true"
+                className="size-icon-glyph-compact text-accent forced-colors:text-current forced-colors:forced-color-adjust-auto"
+              />
             ) : null}
             {isNavigating ? <span className="sr-only">Opening</span> : null}
-          </button>
+          </Button>
         );
       })}
     </nav>
@@ -308,28 +327,33 @@ function LandmarksCollection({
   return (
     <nav
       aria-label="Book landmarks"
-      className="reader-navigation__items"
+      className="grid gap-reader-panel-title"
       id="reader-navigation-landmarks"
     >
       {landmarks.map((landmark) => (
-        <button
-          className="reader-navigation__item"
+        <Button
+          className={`${navigationRowClass} grid-cols-reader-navigation-landmarks bg-transparent`}
+          data-reader-inset-focus=""
           disabled={navigatingId !== undefined}
           key={landmark.id}
           onClick={() => void onSelect(landmark)}
+          size={null}
           type="button"
+          variant={null}
         >
-          <span aria-hidden="true" className="reader-navigation__item-icon">
-            <Flag size={14} />
+          <span aria-hidden="true" className="inline-grid place-items-center text-reader-muted">
+            <Flag className="size-icon-glyph-compact" />
           </span>
-          <span className="reader-navigation__item-copy">
-            <span className="reader-navigation__item-label">{landmark.label}</span>
+          <span className="grid min-w-0 gap-reader-panel-title">
+            <span className="min-w-0 wrap-anywhere">{landmark.label}</span>
             {landmark.semanticType ? (
-              <span className="reader-navigation__item-meta">{landmark.semanticType}</span>
+              <span className="wrap-anywhere text-caption-size leading-reader-navigation-meta text-reader-muted">
+                {landmark.semanticType}
+              </span>
             ) : null}
           </span>
           {landmark.id === navigatingId ? <span className="sr-only">Opening</span> : null}
-        </button>
+        </Button>
       ))}
     </nav>
   );
@@ -350,37 +374,62 @@ function PagesCollection({
 }) {
   if (pageReferences.length === 0 && query.trim()) {
     return (
-      <div className="reader-navigation__no-results">
-        <p>No page labels match “{query.trim()}”</p>
-        <button onClick={onClearSearch} type="button">
-          Clear search
-        </button>
-      </div>
+      <NavigationNoResults onClearSearch={onClearSearch}>
+        No page labels match “{query.trim()}”
+      </NavigationNoResults>
     );
   }
 
   return (
     <nav
       aria-label="Book pages"
-      className="reader-navigation__items reader-navigation__pages"
+      className="grid gap-reader-panel-title"
       id="reader-navigation-pages"
     >
       {pageReferences.map((pageReference) => (
-        <button
-          className="reader-navigation__item"
+        <Button
+          className={`${navigationRowClass} grid-cols-reader-navigation-pages bg-transparent`}
+          data-reader-inset-focus=""
           disabled={navigatingId !== undefined}
           key={pageReference.id}
           onClick={() => void onSelect(pageReference)}
+          size={null}
           type="button"
+          variant={null}
         >
-          <span aria-hidden="true" className="reader-navigation__item-icon">
-            <Hash size={14} />
+          <span aria-hidden="true" className="inline-grid place-items-center text-reader-muted">
+            <Hash className="size-icon-glyph-compact" />
           </span>
-          <span className="reader-navigation__item-label">{pageReference.label}</span>
+          <span className="min-w-0 wrap-anywhere">{pageReference.label}</span>
           {pageReference.id === navigatingId ? <span className="sr-only">Opening</span> : null}
-        </button>
+        </Button>
       ))}
     </nav>
+  );
+}
+
+function NavigationNoResults({
+  children,
+  onClearSearch,
+}: {
+  children: React.ReactNode;
+  onClearSearch: () => void;
+}) {
+  return (
+    <div className="flex min-h-reader-panel-message-min flex-col items-center justify-center gap-reader-panel-message-gap p-reader-panel-message text-center text-reader-muted">
+      <p className="m-0 mt-reader-panel-gap font-app-display text-title text-reader-strong">
+        {children}
+      </p>
+      <Button
+        className="min-h-control-compact rounded-small border-0 bg-transparent px-reader-compact-gap py-0 text-caption-size text-reader-muted underline underline-offset-3 control-hover:bg-reader-surface control-hover:text-reader-strong focus-visible:bg-reader-surface focus-visible:text-reader-strong"
+        onClick={onClearSearch}
+        size={null}
+        type="button"
+        variant={null}
+      >
+        Clear search
+      </Button>
+    </div>
   );
 }
 

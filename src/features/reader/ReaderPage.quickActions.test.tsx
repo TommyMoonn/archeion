@@ -947,7 +947,7 @@ describe("ReaderPage Quick Actions", () => {
 
         await act(async () => tocButton.click());
         await vi.waitFor(() =>
-          expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(
+          expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
             HTMLElement,
           ),
         );
@@ -1258,7 +1258,7 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      if (rendered.container.querySelector(".reader-navigation")) {
+      if (rendered.container.querySelector("#reader-publication-navigation")) {
         break;
       }
       await act(async () => {
@@ -1266,7 +1266,9 @@ describe("ReaderPage Quick Actions", () => {
       });
     }
 
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(rendered.router.state.location.pathname).toBe("/reader/book");
     expect(rendered.router.state.location.state).toEqual({
       readerReturnContext: rendered.returnContext,
@@ -1375,7 +1377,7 @@ describe("ReaderPage Quick Actions", () => {
     expect(shortcutEvent.defaultPrevented).toBe(true);
 
     const input = rendered.container.querySelector<HTMLInputElement>(
-      '.reader-search input[type="search"]',
+      '#reader-find-in-book input[type="search"]',
     );
     expect(input).toBeInstanceOf(HTMLInputElement);
     expect(document.activeElement).toBe(input);
@@ -1427,7 +1429,7 @@ describe("ReaderPage Quick Actions", () => {
     expect(shortcutEvent.defaultPrevented).toBe(true);
     expect(rendered.container.querySelector(".reader-annotations")).toBeNull();
     const bookSearch = rendered.container.querySelector<HTMLInputElement>(
-      '.reader-search input[type="search"]',
+      '#reader-find-in-book input[type="search"]',
     );
     expect(bookSearch).toBeInstanceOf(HTMLInputElement);
     expect(document.activeElement).toBe(bookSearch);
@@ -1441,7 +1443,7 @@ describe("ReaderPage Quick Actions", () => {
 
     await act(async () => searchButton.click());
     const input = rendered.container.querySelector<HTMLInputElement>(
-      '.reader-search input[type="search"]',
+      '#reader-find-in-book input[type="search"]',
     );
     expect(input).toBeInstanceOf(HTMLInputElement);
     expect(document.activeElement).toBe(input);
@@ -1450,7 +1452,9 @@ describe("ReaderPage Quick Actions", () => {
       'button[aria-label="Close Find in Book"]',
     )!;
     await act(async () => close.click());
-    await vi.waitFor(() => expect(rendered.container.querySelector(".reader-search")).toBeNull());
+    await vi.waitFor(() =>
+      expect(rendered.container.querySelector("#reader-find-in-book")).toBeNull(),
+    );
     await vi.waitFor(() => expect(document.activeElement).toBe(searchButton));
     expect(viewerMock.closePublicationSearch).toHaveBeenCalledTimes(1);
   });
@@ -1468,9 +1472,9 @@ describe("ReaderPage Quick Actions", () => {
     await act(async () => appearance.click());
     expect(viewerMock.closePublicationSearch).not.toHaveBeenCalled();
     await act(async () => search.click());
-    expect(rendered.container.querySelector<HTMLInputElement>(".reader-search input")?.value).toBe(
-      "Retained query",
-    );
+    expect(
+      rendered.container.querySelector<HTMLInputElement>("#reader-find-in-book input")?.value,
+    ).toBe("Retained query");
     await act(async () => appearance.click());
     await act(async () =>
       rendered.container
@@ -1490,7 +1494,7 @@ describe("ReaderPage Quick Actions", () => {
     vi.useFakeTimers();
     try {
       await act(async () => searchButton.click());
-      expect(rendered.container.querySelector(".reader-search")).toBeInstanceOf(HTMLElement);
+      expect(rendered.container.querySelector("#reader-find-in-book")).toBeInstanceOf(HTMLElement);
       expect(controls.getAttribute("data-visible")).toBe("true");
 
       await act(async () => vi.advanceTimersByTimeAsync(4_000));
@@ -1503,7 +1507,7 @@ describe("ReaderPage Quick Actions", () => {
         close.click();
         vi.advanceTimersToNextFrame();
       });
-      expect(rendered.container.querySelector(".reader-search")).toBeNull();
+      expect(rendered.container.querySelector("#reader-find-in-book")).toBeNull();
       expect(document.activeElement).toBe(searchButton);
       expect(controls.getAttribute("data-visible")).toBe("true");
 
@@ -1676,14 +1680,14 @@ describe("ReaderPage Quick Actions", () => {
     [
       "Find in Book",
       { ctrlKey: true, key: "f" },
-      ".reader-search",
+      "#reader-find-in-book",
       'button[aria-label="Close Find in Book"]',
       'button[aria-label="Find in book"]',
     ],
     [
       "Book navigation",
       { key: "t" },
-      ".reader-navigation",
+      "#reader-publication-navigation",
       'button[aria-label="Close book navigation"]',
       'button[aria-label="Book navigation"]',
     ],
@@ -1773,7 +1777,7 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     const resultButton = rendered.container.querySelector<HTMLButtonElement>(
-      ".reader-search__result > button",
+      "[data-reader-search-result] > button",
     );
     expect(resultButton?.textContent).toContain("A searchable phrase in context");
 
@@ -1790,7 +1794,9 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "t" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
 
     await act(async () => {
       target.dispatchEvent(
@@ -1798,7 +1804,7 @@ describe("ReaderPage Quick Actions", () => {
       );
     });
     expect(rendered.container.querySelector(".reader-settings")).toBeInstanceOf(HTMLElement);
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
   });
 
   it("executes configurable reader commands from ordinary EPUB content", async () => {
@@ -1924,13 +1930,15 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "t" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
     await act(async () => {
       target.dispatchEvent(
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "q" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
 
     await act(async () => {
       target.dispatchEvent(
@@ -1946,7 +1954,7 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "q" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
 
     await act(async () => {
       await appPreferencesStore.update({ keyboard: { shortcuts: {} } });
@@ -1957,7 +1965,9 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "t" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
   });
 
   it("blocks EPUB reader commands while the parent Quick Actions dialog is open", async () => {

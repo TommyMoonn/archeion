@@ -322,7 +322,31 @@
     border-color: ButtonText;
   }
 
-  .reader-search__result-match {
+  :root[data-focus-presentation="keyboard-navigation"] [data-reader-inset-focus]:focus-visible {
+    outline-offset: -2px;
+  }
+
+  :root[data-focus-presentation="keyboard-navigation"]
+    :is(
+      #reader-publication-navigation nav button,
+      [data-reader-search-result] > button
+    ):hover:focus-visible {
+    color: ButtonText;
+  }
+
+  /* Preserve the browser's system colors for the TOC rows and failure footer. */
+  #reader-publication-navigation nav button:disabled {
+    border-color: revert-layer;
+    color: revert-layer;
+  }
+
+  #reader-publication-navigation [data-tone="error"] {
+    border-top-color: revert-layer;
+    color: revert-layer;
+    background-color: revert-layer;
+  }
+
+  [data-reader-search-match] {
     color: HighlightText;
     background: Highlight;
     box-shadow: none;
@@ -334,7 +358,7 @@
     filter: none;
   }
 
-  :where(.icon-slot, .segmented-control__icon, .reader-navigation__current-icon) {
+  :where(.icon-slot, .segmented-control__icon) {
     color: currentColor;
     forced-color-adjust: auto;
   }

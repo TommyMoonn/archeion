@@ -351,13 +351,15 @@ describe("ReaderPage series continuation", () => {
       tocButton?.click();
       await Promise.resolve();
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(viewerMock.sessionsStarted).toBe(1);
 
     await act(async () => {
       tocButton?.click();
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
     expect(viewerMock.sessionsStarted).toBe(1);
   });
 
