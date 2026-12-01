@@ -89,27 +89,13 @@ describe("Phase 0.4.0.6 UI integration gate", () => {
     expect(nextFocus).toContain("var(--reader-focus)");
   });
 
-  it("keeps annotation targets and annotation feedback controls keyboard-visible", () => {
-    const annotationTargetFocus = cssBlock(
-      ".reader-annotations__target:focus-visible",
-      readerSource,
-    );
-    const currentAnnotation = cssBlock(
-      ".reader-annotations__item[data-current] article",
-      readerSource,
-    );
-
-    expect(annotationTargetFocus).toContain("box-shadow: inset 0 0 0 2px var(--reader-focus)");
-    expect(annotationTargetFocus).toContain("outline: 2px solid var(--reader-focus)");
-    expect(annotationTargetFocus).toContain("background:");
-    expect(currentAnnotation).toContain("border-color:");
+  it("uses the shared icon action for dismissing annotation feedback", () => {
     expect(readerPageSource).toContain('className="reader-annotation-feedback"');
     expect(readerPageSource).toContain('label="Dismiss annotation message"');
     expect(readerPageSource).not.toContain("reader-bookmark-feedback");
     expect(readerPageSource).not.toContain('label="Dismiss bookmark message"');
     expect(readerPageSource).toContain("<IconButton");
     expect(readerPageSource).not.toContain(">×</button>");
-    expect(readerSource).not.toContain(".reader-annotations__note--primary");
   });
 
   it("keeps note autosave states geometrically stable and keyboard reachable", () => {

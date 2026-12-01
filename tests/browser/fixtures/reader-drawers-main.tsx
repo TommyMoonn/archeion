@@ -19,6 +19,7 @@ import { ReaderSettingsPanel } from "../../../src/features/reader/ReaderSettings
 import { useReaderSideSurface } from "../../../src/features/reader/useReaderSideSurface";
 import { ReaderSideSurfaceDismissContext } from "../../../src/features/reader/readerSideSurfaceDismissal";
 import { createInstalledFontCatalog } from "../../../src/storage/installedFontCatalog";
+import type { Annotation } from "../../../src/types/annotation";
 import { defaultReaderSettings, type ReaderNavigationState } from "../../../src/types/reader";
 import type { ReaderTransitionRequest } from "../../../src/features/reader/useReaderControlledTransitions";
 
@@ -50,6 +51,29 @@ const searchResult: ReaderPublicationSearchResult = {
   target: "chapter.xhtml",
 };
 const showSearchResult = fixtureParams.has("result");
+const annotationDate = "2026-07-12T00:00:00.000Z";
+const longNote = "A long note with a sentence that wraps in the Reader. ".repeat(12);
+const fixtureAnnotations: Annotation[] = [
+  {
+    cfiRange: "epubcfi(/6/2)",
+    createdAt: annotationDate,
+    id: "bookmark",
+    label: "Opening",
+    type: "bookmark",
+    updatedAt: annotationDate,
+  },
+  {
+    anchorStatus: "detached",
+    cfiRange: "epubcfi(/6/4,/1:0,/1:12)",
+    color: "rose",
+    createdAt: annotationDate,
+    id: "highlight",
+    note: longNote,
+    selectedText: "A passage from the book.",
+    type: "highlight",
+    updatedAt: annotationDate,
+  },
+];
 const fontCatalog = createInstalledFontCatalog(async () => []);
 const ignore = () => undefined;
 const succeed = async () => true;
@@ -175,7 +199,8 @@ export function Drawers() {
               {api.annotationsOpen ? (
                 <LazyReaderAnnotationsPanel
                   onModuleReload={() => window.location.reload()}
-                  annotations={[]}
+                  annotations={fixtureParams.has("annotations") ? fixtureAnnotations : []}
+                  currentAnnotationId={fixtureParams.has("annotations") ? "bookmark" : undefined}
                   loadStatus={loading ? "loading" : "ready"}
                   navigation={navigation}
                   onClose={api.closeAnnotations}

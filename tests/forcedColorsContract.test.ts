@@ -82,12 +82,12 @@ const auditedErrorSources = [
   [
     "Reader annotation loading",
     "src/features/reader/ReaderAnnotationList.tsx",
-    /className="reader-annotations__load-error" data-tone="error" role="alert"/,
+    /<div\s+className="[^"]+"\s+data-tone="error"\s+role="alert"/,
   ],
   [
     "Reader annotation actions",
     "src/features/reader/ReaderAnnotationsPanel.tsx",
-    /className="reader-panel-error" data-tone="error" role="alert"/,
+    /<p\s+className="[^"]+"\s+data-tone="error"\s+role="alert"/,
   ],
   [
     "Reader highlight persistence",
@@ -213,9 +213,6 @@ describe("forced-colors and focus visibility contract", () => {
     ];
     const readerFocusContracts = [
       cssBlock(".epub-viewer__click-zone:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-annotations__target:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-annotations__rename input:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-annotations__show-more:focus-visible", normalizedReaderSource),
       cssBlock(".reader-note-editor__field:has(textarea:focus-visible)", normalizedReaderSource),
     ];
 

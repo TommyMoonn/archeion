@@ -136,6 +136,8 @@ vi.mock("./useReaderSeriesContinuation", () => ({
 
 const timestamp = "2026-07-13T00:00:00.000Z";
 const nextTimestamp = "2026-07-13T00:00:01.000Z";
+const unavailableAnnotationAction =
+  '[data-annotation-row]:has(button[aria-disabled="true"][aria-label^="Go to"]) button[aria-label^="Actions for"]';
 
 const books: Record<string, Book> = {
   "book-1": {
@@ -569,9 +571,7 @@ describe("ReaderPage annotation notes", () => {
     await renderReader(harness);
 
     act(() => button("Annotations").click());
-    const trigger = await waitForElement<HTMLButtonElement>(
-      'li[data-detached] button[aria-label^="Actions for"]',
-    );
+    const trigger = await waitForElement<HTMLButtonElement>(unavailableAnnotationAction);
     act(() => trigger.click());
     act(() => button("Recolor highlight").click());
     await act(async () => button("Green").click());
@@ -691,7 +691,7 @@ describe("ReaderPage annotation notes", () => {
 
     act(() => button("Annotations").click());
     const target = await waitForElement<HTMLButtonElement>(
-      '.reader-annotations__target[aria-label^="Go to"]',
+      '[data-annotation-row-target][aria-label^="Go to"]',
     );
     await act(async () => target.click());
     if (!container?.querySelector('aside[aria-label="Annotations"]')) {
@@ -699,7 +699,7 @@ describe("ReaderPage annotation notes", () => {
       await waitForElement('aside[aria-label="Annotations"]');
     }
     expect(
-      container?.querySelector(".reader-annotations__item")?.hasAttribute("data-current"),
+      container?.querySelector("[data-annotation-row-target]")?.hasAttribute("aria-current"),
     ).toBe(true);
 
     await act(async () => {
@@ -708,7 +708,7 @@ describe("ReaderPage annotation notes", () => {
     await waitForHighlights([]);
 
     expect(
-      container?.querySelector(".reader-annotations__item")?.hasAttribute("data-current"),
+      container?.querySelector("[data-annotation-row-target]")?.hasAttribute("aria-current"),
     ).toBe(false);
   });
 
@@ -731,9 +731,7 @@ describe("ReaderPage annotation notes", () => {
     await renderReader(harness);
 
     act(() => button("Annotations").click());
-    const trigger = await waitForElement<HTMLButtonElement>(
-      'li[data-detached] button[aria-label^="Actions for"]',
-    );
+    const trigger = await waitForElement<HTMLButtonElement>(unavailableAnnotationAction);
     act(() => trigger.click());
     await act(async () => button("Attempt to locate").click());
 
@@ -762,9 +760,7 @@ describe("ReaderPage annotation notes", () => {
     await renderReader(harness);
 
     act(() => button("Annotations").click());
-    const trigger = await waitForElement<HTMLButtonElement>(
-      'li[data-detached] button[aria-label^="Actions for"]',
-    );
+    const trigger = await waitForElement<HTMLButtonElement>(unavailableAnnotationAction);
     act(() => trigger.click());
     await act(async () => button("Attempt to locate").click());
 
@@ -802,9 +798,7 @@ describe("ReaderPage annotation notes", () => {
     await renderReader(harness);
 
     act(() => button("Annotations").click());
-    const trigger = await waitForElement<HTMLButtonElement>(
-      'li[data-detached] button[aria-label^="Actions for"]',
-    );
+    const trigger = await waitForElement<HTMLButtonElement>(unavailableAnnotationAction);
     act(() => trigger.click());
     await act(async () => button("Attempt to locate").click());
 
@@ -825,9 +819,7 @@ describe("ReaderPage annotation notes", () => {
     await renderReader(harness);
 
     act(() => button("Annotations").click());
-    const trigger = await waitForElement<HTMLButtonElement>(
-      'li[data-detached] button[aria-label^="Actions for"]',
-    );
+    const trigger = await waitForElement<HTMLButtonElement>(unavailableAnnotationAction);
     act(() => trigger.click());
     await act(async () => button("Attempt to locate").click());
 
@@ -836,9 +828,7 @@ describe("ReaderPage annotation notes", () => {
     expect(harness.records.get("book-1")).toEqual([detached]);
 
     viewerControl.resolveAnnotationAnchor.mockResolvedValueOnce({ kind: "cancelled" });
-    const retryTrigger = await waitForElement<HTMLButtonElement>(
-      'li[data-detached] button[aria-label^="Actions for"]',
-    );
+    const retryTrigger = await waitForElement<HTMLButtonElement>(unavailableAnnotationAction);
     act(() => retryTrigger.click());
     await act(async () => button("Attempt to locate").click());
     expect(harness.updateAnnotation).not.toHaveBeenCalled();
@@ -930,7 +920,7 @@ describe("ReaderPage annotation notes", () => {
       'aside[aria-label="Annotations"] input[type="search"]',
     );
     const panel = search.closest<HTMLElement>('aside[aria-label="Annotations"]')!;
-    const panelBody = panel.querySelector<HTMLElement>(".reader-annotations__body")!;
+    const panelBody = panel.querySelector<HTMLElement>("[data-reader-annotations-scroll]")!;
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(search, "Passage");

@@ -150,6 +150,15 @@
   --radius-reader-search-mark: 2px;
   --spacing-reader-panel-leading: 9px;
   --spacing-reader-settings-row: 15px;
+  --spacing-reader-annotation-sort: 142px;
+  --tracking-reader-annotation-group: 0.04em;
+  --leading-reader-annotation-quote: 1.48;
+  --leading-reader-annotation-recovery: 1.45;
+  --radius-reader-annotation-target: calc(var(--radius-control) - var(--border-width));
+  --color-reader-annotation-yellow: #e9c46a;
+  --color-reader-annotation-green: #7ebc89;
+  --color-reader-annotation-blue: #74a8d8;
+  --color-reader-annotation-rose: #d98eaa;
   --spacing-reader-stepper-value: 48px;
   --spacing-reader-panel-title: 2px;
   --tracking-reader-panel-eyebrow: 0.08em;
@@ -846,10 +855,10 @@
   --color-reader-chrome-selected: color-mix(in srgb, var(--reader-focus) 14%, transparent);
   --color-reader-toolbar-border: color-mix(in srgb, var(--reader-line) 72%, transparent);
   --color-reader-progress-border: color-mix(in srgb, var(--reader-line) 88%, transparent);
-  --color-reader-progress-preview: color-mix(in srgb, var(--reader-bg) 96%, transparent);
+  --color-reader-overlay: color-mix(in srgb, var(--reader-bg) 96%, transparent);
   --color-reader-surface-hover: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
   --color-reader-panel: color-mix(in srgb, var(--reader-bg) 97%, transparent);
-  --color-reader-next-volume: color-mix(in srgb, var(--reader-bg) 94%, transparent);
+  --color-reader-overlay-subtle: color-mix(in srgb, var(--reader-bg) 94%, transparent);
   --color-reader-line: var(--reader-line);
   --color-reader-next-volume-line: color-mix(in srgb, var(--reader-line) 86%, transparent);
   --color-reader-next-volume-hover: color-mix(in srgb, var(--reader-muted) 68%, var(--reader-line));
@@ -912,6 +921,24 @@
     var(--reader-surface) 78%,
     var(--reader-text) 14%
   );
+  --color-reader-annotation-error-line: color-mix(in srgb, var(--reader-danger) 38%, transparent);
+  --color-reader-annotation-error: color-mix(in srgb, var(--reader-danger) 9%, var(--reader-bg));
+  --color-reader-annotation-row-focus: color-mix(in srgb, var(--reader-focus) 10%, transparent);
+  --color-reader-annotation-more-hover: color-mix(
+    in srgb,
+    var(--reader-surface) 82%,
+    var(--reader-bg)
+  );
+  --color-reader-annotation-quote: color-mix(in srgb, var(--reader-muted) 38%, transparent);
+  --color-reader-annotation-swatch: color-mix(in srgb, currentcolor 30%, transparent);
+  --color-reader-annotation-detached-line: color-mix(
+    in srgb,
+    var(--reader-danger) 34%,
+    transparent
+  );
+  --color-reader-annotation-detached: color-mix(in srgb, var(--reader-danger) 8%, transparent);
+  --color-reader-annotation-date: color-mix(in srgb, var(--reader-muted) 82%, transparent);
+  --color-reader-annotation-rename-focus: color-mix(in srgb, var(--reader-focus) 22%, transparent);
   --color-reader-settings-error: color-mix(in srgb, var(--reader-danger) 9%, transparent);
   --inset-shadow-reader-search-mark: inset 0 -2px 0
     color-mix(in srgb, var(--reader-focus) 82%, transparent);
@@ -1145,6 +1172,28 @@
   @container reader-settings (width <= 260px) {
     @slot;
   }
+}
+
+@custom-variant reader-annotation-tools-stacked {
+  @container reader-annotation-tools (width <= 320px) {
+    @slot;
+  }
+}
+
+@utility grid-cols-reader-annotation-tools {
+  grid-template-columns: minmax(0, 1fr) var(--spacing-reader-annotation-sort);
+}
+
+@utility grid-cols-reader-annotation-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-reader-annotation-actions {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+@utility opacity-reader-annotation-disabled {
+  opacity: 0.68;
 }
 
 @custom-variant reader-light-palette (.reader-page:is([data-reader-theme="light"], [data-reader-theme="sepia"]) &);

@@ -320,23 +320,79 @@ test("an export menu consumes one Escape or outside gesture before Annotations",
   page,
 }) => {
   await page.getByRole("button", { name: "Annotations", exact: true }).click();
-  const menu = page.locator(".reader-annotations__export-menu");
-  await menu.locator("summary").click();
-  await expect(menu).toHaveAttribute("open", "");
-  await page.getByRole("combobox", { name: "Sort annotations" }).focus();
-  await page.keyboard.press("Tab");
-  await expect(menu.locator("summary")).toBeFocused();
+  const panel = page.getByRole("complementary", { name: "Annotations" });
+  const trigger = panel.getByRole("button", { name: "Export annotations" });
+  const menu = panel.getByRole("menu", { name: "Export annotations" });
+  const originalBounds = await trigger.boundingBox();
+  await trigger.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Export Markdown" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Export JSON" })).toBeFocused();
+  expect(await trigger.boundingBox()).toEqual(originalBounds);
   await page.keyboard.press("Escape");
-  await expect(menu).not.toHaveAttribute("open");
-  await expect(menu.locator("summary")).toBeFocused();
-  await expect(page.locator("[data-reader-panel]")).toBeVisible();
-  await menu.locator("summary").click();
-  await expect(menu).toHaveAttribute("open", "");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(panel).toBeVisible();
+  await trigger.press("ArrowDown");
+  await page.keyboard.press("Tab");
+  await expect(menu).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Close annotations" })).toBeFocused();
+  await trigger.click();
+  await expect(menu).toBeVisible();
   await page.mouse.click(100, 300);
-  await expect(menu).not.toHaveAttribute("open");
-  await expect(page.locator("[data-reader-panel]")).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await expect(panel).toBeVisible();
   await page.mouse.click(100, 300);
   await expect(page.locator("[data-reader-drawer]")).toHaveCount(0);
+});
+
+test("a narrow annotations drawer preserves note wrapping, selection, and system keyboard focus", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+  await page.goto("/tests/browser/fixtures/reader-drawers.html?annotations");
+  await expect.poll(() => page.evaluate(() => window.readerInteractions?.ready())).toBe(true);
+  await page.evaluate(() => {
+    document.documentElement.dataset.focusPresentation = "keyboard-navigation";
+  });
+  const colors = await forcedSystemColors(page);
+  await page.getByRole("button", { name: "Annotations", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Annotations" });
+  const current = panel.getByRole("button", { name: "Go to Opening" });
+  const detached = panel.getByRole("button", { name: "Go to Highlight" });
+  await expect(current).toHaveAttribute("aria-current", "location");
+  await expect(detached).toHaveAccessibleDescription("This annotation has no saved location.");
+
+  const note = panel.getByText(/^A long note with a sentence/);
+  expect(
+    await note.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const lineHeight = Number.parseFloat(getComputedStyle(node).lineHeight);
+      return node.scrollHeight > box.height && Math.abs(box.height - lineHeight * 3) < 1;
+    }),
+  ).toBe(true);
+
+  const detachedActions = panel.getByRole("button", { name: "Actions for Highlight" });
+  await detachedActions.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(detached).toBeFocused();
+  await expect(detached).toHaveCSS("outline-color", colors.highlight);
+  await expect(detached).toHaveCSS("outline-offset", "-2px");
+
+  const bookmarkActions = panel.getByRole("button", { name: "Actions for Opening" });
+  await bookmarkActions.focus();
+  await page.keyboard.press("Enter");
+  await expect(bookmarkActions).toHaveAttribute("aria-expanded", "true");
+  await expect(bookmarkActions).toHaveCSS("border-top-color", colors.buttonText);
+  await panel.getByRole("menuitem", { name: "Rename bookmark" }).click();
+  const label = panel.getByRole("textbox", { name: "Bookmark label" });
+  await expect(label).toBeFocused();
+  await panel.getByRole("button", { name: "Save bookmark label" }).press("Shift+Tab");
+  await expect(label).toBeFocused();
+  await expect(label).toHaveCSS("outline-color", colors.highlight);
+  await expect(label).toHaveCSS("outline-offset", "2px");
 });
 
 for (const motion of ["on", "off", "reduced"] as const) {

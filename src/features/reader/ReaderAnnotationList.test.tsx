@@ -118,8 +118,12 @@ describe("ReaderAnnotationList", () => {
       "Chapter One",
       "Chapter Two",
     ]);
-    expect(target.querySelector('[data-current="true"]')?.textContent).toContain("Opening");
-    expect(target.querySelector('[data-detached="true"]')?.textContent).toContain("Detached");
+    expect(target.querySelector('button[aria-current="location"]')?.textContent).toContain(
+      "Opening",
+    );
+    expect(target.querySelector('button[aria-label="Go to Highlight"]')?.textContent).toContain(
+      "Detached",
+    );
     expect(target.textContent).toContain("Quoted passage");
     expect(target.textContent).toContain("Remember this");
     expect(target.querySelector('[aria-label="rose highlight"]')).not.toBeNull();
@@ -204,7 +208,7 @@ describe("ReaderAnnotationList", () => {
       />,
     );
 
-    expect(target.querySelectorAll(".reader-annotations__item")).toHaveLength(200);
+    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(200);
     const showMore = Array.from(target.querySelectorAll<HTMLButtonElement>("button")).find(
       (button) => button.textContent?.includes("Show more"),
     )!;

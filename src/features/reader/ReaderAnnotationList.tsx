@@ -1,3 +1,6 @@
+import { Badge } from "../../components/ui/badge";
+import { Button as UiButton } from "../../components/ui/button";
+import { Empty } from "../../components/ui/empty";
 import { Input as FieldInput } from "../../components/ui/input";
 import { Tooltip } from "../../components/Tooltip";
 import { Bookmark, Check, Ellipsis, Highlighter, NotebookPen, X } from "lucide-react";
@@ -131,15 +134,20 @@ export const ReaderAnnotationList = forwardRef<
 
   return (
     <div
-      className="reader-panel-scroll reader-annotations__body"
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-reader-compact-gap pb-reader-float-inset scrollbar-gutter-stable"
+      data-reader-annotations-scroll=""
       onKeyDown={handleRowKeyboardNavigation}
       ref={bodyRef}
     >
       {loadStatus === "loading" ? <ReaderPanelSkeleton /> : null}
 
       {loadStatus === "error" ? (
-        <div className="reader-annotations__load-error" data-tone="error" role="alert">
-          <p>Annotations could not be loaded.</p>
+        <div
+          className="flex min-h-reader-panel-message-min flex-col items-center justify-center gap-reader-compact-gap p-reader-panel-message text-center text-reader-muted"
+          data-tone="error"
+          role="alert"
+        >
+          <p className="m-0">Annotations could not be loaded.</p>
           <Button onClick={onReload} size="compact" variant="secondary">
             Retry
           </Button>
@@ -157,11 +165,13 @@ export const ReaderAnnotationList = forwardRef<
       ) : null}
 
       {loadStatus === "ready" && model.visibleAnnotations.length > 0 ? (
-        <div className="reader-annotations__groups">
+        <div className="grid gap-reader-inset pt-reader-compact-gap">
           {model.groups.map((group) => (
-            <section className="reader-annotations__group" key={group.key}>
-              <h3>{group.label}</h3>
-              <ol className="reader-annotations__list">
+            <section className="grid gap-reader-panel-row-gap" key={group.key}>
+              <h3 className="sticky top-0 z-1 m-0 bg-reader-overlay-subtle px-menu-padding pt-reader-panel-message-gap pb-menu-padding text-caption-size font-semibold tracking-reader-annotation-group text-reader-muted">
+                {group.label}
+              </h3>
+              <ol className="m-0 grid list-none gap-reader-panel-row-gap p-0">
                 {group.annotations.map((annotation) => {
                   const label = readerAnnotationLabel(annotation);
                   const isBusy = rowMutation?.annotationId === annotation.id;
@@ -183,27 +193,29 @@ export const ReaderAnnotationList = forwardRef<
                   );
 
                   return (
-                    <li
-                      className="reader-annotations__item"
-                      data-current={isCurrent || undefined}
-                      data-detached={annotation.anchorStatus === "detached" || undefined}
-                      key={annotation.id}
-                    >
-                      <article>
+                    <li data-annotation-row="" key={annotation.id}>
+                      <article
+                        className={`relative grid grid-cols-reader-annotation-row items-start min-w-0 rounded-control border-standard border-solid transition-input-surface ${isCurrent ? "border-reader-search-result-line bg-reader-search-result-active" : "border-transparent bg-reader-search-result"}`}
+                      >
                         {isEditing && annotation.type === "bookmark" ? (
                           <form
-                            className="reader-annotations__rename"
+                            className="col-span-full grid gap-reader-panel-row-gap p-reader-compact-gap"
                             onSubmit={(event) => {
                               event.preventDefault();
                               onSaveBookmarkLabel(annotation);
                             }}
                           >
-                            <label htmlFor={`annotation-label-${annotation.id}`}>
+                            <label
+                              className="text-caption-size font-semibold text-reader-muted"
+                              htmlFor={`annotation-label-${annotation.id}`}
+                            >
                               Bookmark label
                             </label>
-                            <div>
+                            <div className="grid grid-cols-reader-annotation-actions gap-menu-padding">
                               <FieldInput
                                 standalone
+                                className="h-control-compact min-w-0 rounded-control border-standard border-solid border-reader-line bg-reader-bg px-reader-panel-leading font-app-ui text-meta-only text-reader-strong outline-0 keyboard-navigation:focus-visible:border-reader-focus keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-reader-focus keyboard-navigation:focus-visible:outline-offset-2 keyboard-navigation:focus-visible:ring-2 keyboard-navigation:focus-visible:ring-reader-annotation-rename-focus"
+                                data-reader-annotation-focus=""
                                 disabled={isBusy}
                                 id={`annotation-label-${annotation.id}`}
                                 maxLength={80}
@@ -234,13 +246,14 @@ export const ReaderAnnotationList = forwardRef<
                           </form>
                         ) : (
                           <>
-                            <button
+                            <UiButton
                               aria-current={isCurrent ? "location" : undefined}
                               aria-describedby={navigationUnavailableReasonId}
                               aria-disabled={!canNavigate || undefined}
                               aria-label={`Go to ${label}`}
-                              className="reader-annotations__target"
+                              className="grid min-w-0 gap-reader-panel-row-gap rounded-reader-annotation-target border-0 bg-transparent py-reader-search-result-block pr-reader-panel-block pl-reader-panel-edge text-start text-reader-text hover:not-disabled:bg-reader-search-result-hover hover:not-disabled:text-reader-strong keyboard-navigation:focus-visible:bg-reader-annotation-row-focus keyboard-navigation:focus-visible:text-reader-strong keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-reader-focus keyboard-navigation:focus-visible:-outline-offset-2 keyboard-navigation:focus-visible:inset-ring-2 keyboard-navigation:focus-visible:inset-ring-reader-focus disabled:cursor-default disabled:opacity-reader-annotation-disabled"
                               data-annotation-row-target
+                              data-reader-inset-focus=""
                               disabled={isBusy || isNavigationPending}
                               onClick={(event) => {
                                 if (!canNavigate) {
@@ -250,7 +263,9 @@ export const ReaderAnnotationList = forwardRef<
                                 }
                                 onNavigate(annotation);
                               }}
+                              size={null}
                               type="button"
+                              variant={null}
                             >
                               <AnnotationContent annotation={annotation} />
                               {navigationUnavailableReasonId ? (
@@ -258,15 +273,15 @@ export const ReaderAnnotationList = forwardRef<
                                   This annotation has no saved location.
                                 </span>
                               ) : null}
-                            </button>
+                            </UiButton>
                             <Tooltip content={`Actions for ${label}`}>
-                              <button
+                              <UiButton
                                 aria-busy={isPanelActionPending || undefined}
                                 aria-disabled={panelAction ? true : undefined}
                                 aria-expanded={menuAnnotationId === annotation.id}
                                 aria-haspopup="menu"
                                 aria-label={`Actions for ${label}`}
-                                className="menu-trigger reader-annotations__menu-trigger"
+                                className="inline-grid size-control-compact place-items-center mt-menu-padding mr-reader-panel-gap bg-transparent p-0 text-reader-muted border-transparent transition-select control-enabled:cursor-pointer hover:not-disabled:border-reader-line hover:not-disabled:bg-reader-surface hover:not-disabled:text-reader-strong aria-expanded:border-reader-setting-open aria-expanded:bg-reader-setting-selected aria-expanded:text-reader-strong control-active:border-reader-line control-active:bg-reader-setting-active control-active:text-reader-strong aria-expanded:control-hover:border-reader-setting-open aria-expanded:control-hover:bg-reader-setting-selected aria-expanded:control-active:border-reader-line aria-expanded:control-active:bg-reader-setting-active"
                                 data-annotation-menu-trigger
                                 disabled={Boolean(rowMutation)}
                                 onClick={(event) => {
@@ -277,19 +292,21 @@ export const ReaderAnnotationList = forwardRef<
                                   if (node) actionTriggerRefs.current.set(annotation.id, node);
                                   else actionTriggerRefs.current.delete(annotation.id);
                                 }}
+                                size={null}
                                 type="button"
+                                variant={null}
                               >
                                 <span aria-hidden="true" className="icon-slot">
                                   <Ellipsis />
                                 </span>
-                              </button>
+                              </UiButton>
                             </Tooltip>
                           </>
                         )}
 
                         {isPendingRemoval ? (
                           <div
-                            className="reader-annotations__confirmation"
+                            className="col-span-full grid grid-cols-reader-annotation-actions items-center gap-reader-panel-row-gap border-0 border-t border-solid border-reader-line px-reader-compact-gap py-reader-panel-block text-caption-size text-reader-muted"
                             ref={removalConfirmationRef}
                           >
                             <span>{readerAnnotationRemovalPrompt(annotation)}</span>
@@ -316,7 +333,7 @@ export const ReaderAnnotationList = forwardRef<
 
                         {recoveryFeedback?.annotationId === annotation.id ? (
                           <span
-                            className="reader-annotations__recovery-status"
+                            className="col-span-full block px-reader-compact-gap pb-reader-panel-leading text-caption-size leading-reader-annotation-recovery text-reader-muted data-[status=resolved]:text-reader-focus data-[status=failed]:text-reader-danger data-[status=warning]:text-reader-danger"
                             data-status={recoveryFeedback.status}
                             role={
                               recoveryFeedback.status === "failed" ||
@@ -337,9 +354,19 @@ export const ReaderAnnotationList = forwardRef<
           ))}
 
           {model.hasMore ? (
-            <button className="reader-annotations__show-more" onClick={onShowMore} type="button">
-              Show more <span>{model.remaining} remaining</span>
-            </button>
+            <UiButton
+              className="flex w-full min-h-control-standard items-center justify-center gap-reader-panel-row-gap border-reader-line bg-reader-surface text-meta-only text-reader-text hover:border-reader-search-result-line hover:bg-reader-annotation-more-hover hover:text-reader-strong keyboard-navigation:focus-visible:border-reader-search-result-line keyboard-navigation:focus-visible:bg-reader-annotation-more-hover keyboard-navigation:focus-visible:text-reader-strong keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-reader-focus keyboard-navigation:focus-visible:outline-offset-2"
+              data-reader-annotation-focus=""
+              onClick={onShowMore}
+              size={null}
+              type="button"
+              variant={null}
+            >
+              Show more{" "}
+              <span className="text-caption-size text-reader-muted">
+                {model.remaining} remaining
+              </span>
+            </UiButton>
           ) : null}
         </div>
       ) : null}
@@ -356,7 +383,7 @@ export const ReaderAnnotationList = forwardRef<
       "[data-annotation-row-target], [data-annotation-menu-trigger]",
     );
     if (!control || !bodyRef.current?.contains(control)) return;
-    const row = control.closest<HTMLElement>(".reader-annotations__item");
+    const row = control.closest<HTMLElement>("[data-annotation-row]");
     if (!row) return;
 
     let destination: HTMLButtonElement | null | undefined;
@@ -395,39 +422,67 @@ function AnnotationContent({ annotation }: { annotation: Annotation }) {
 
   return (
     <>
-      <span className="reader-annotations__type">
+      <span className="flex min-w-0 items-center gap-reader-panel-row-gap text-caption-size font-semibold text-reader-muted">
         <span aria-hidden="true" className="icon-slot icon-slot--compact">
           {annotation.type === "bookmark" ? <Bookmark fill="currentColor" /> : <Highlighter />}
         </span>
-        <span>{label}</span>
+        <span className="min-w-0 truncate">{label}</span>
         {annotation.type === "highlight" ? (
           <span
             aria-label={`${highlightColor} highlight`}
-            className="reader-annotations__color"
+            className="size-reader-panel-block flex-none rounded-full border-standard border-solid border-reader-annotation-swatch bg-reader-annotation-yellow data-[color=green]:bg-reader-annotation-green data-[color=blue]:bg-reader-annotation-blue data-[color=rose]:bg-reader-annotation-rose"
             data-color={highlightColor}
             role="img"
           />
         ) : null}
         {annotation.anchorStatus === "detached" ? (
-          <span className="reader-annotations__anchor-status">Detached</span>
+          <Badge
+            className="ms-auto rounded-pill border-standard border-solid border-reader-annotation-detached-line bg-reader-annotation-detached px-menu-padding py-reader-toolbar-action-gap font-semibold text-reader-danger whitespace-normal"
+            variant="plain"
+          >
+            Detached
+          </Badge>
         ) : null}
       </span>
-      {selectedText ? <span className="reader-annotations__quote">{selectedText}</span> : null}
-      {note ? <span className="reader-annotations__note">{note}</span> : null}
-      {!selectedText && !note && annotation.type !== "bookmark" ? (
-        <span className="reader-annotations__missing-text">No saved text</span>
+      {selectedText ? (
+        <span className="m-0 line-clamp-3 border-0 border-s-2 border-solid border-reader-annotation-quote ps-reader-panel-leading font-app-ui text-meta-only leading-reader-annotation-quote text-reader-strong">
+          {selectedText}
+        </span>
       ) : null}
-      <time dateTime={annotation.updatedAt}>Updated {formatMediumDate(annotation.updatedAt)}</time>
+      {note ? (
+        <span className="m-0 line-clamp-3 text-caption-size leading-normal text-reader-muted">
+          {note}
+        </span>
+      ) : null}
+      {!selectedText && !note && annotation.type !== "bookmark" ? (
+        <span className="m-0 line-clamp-3 text-caption-size leading-normal text-reader-muted italic">
+          No saved text
+        </span>
+      ) : null}
+      <time
+        className="m-0 block text-caption-size text-reader-annotation-date"
+        dateTime={annotation.updatedAt}
+      >
+        Updated {formatMediumDate(annotation.updatedAt)}
+      </time>
     </>
   );
 }
 
 function AnnotationEmptyState({ children, label }: { children: string; label: string }) {
   return (
-    <div className="reader-panel-empty reader-annotations__empty">
-      <NotebookPen aria-hidden="true" size={28} strokeWidth={1.5} />
-      <p>{label}</p>
-      <span>{children}</span>
-    </div>
+    <Empty className="min-h-reader-panel-message-min items-center justify-center gap-reader-panel-message-gap p-reader-panel-message text-center text-reader-muted">
+      <NotebookPen
+        aria-hidden="true"
+        className="size-reader-panel-message-icon"
+        strokeWidth={1.5}
+      />
+      <p className="m-0 mt-reader-panel-gap font-app-display text-title text-reader-strong">
+        {label}
+      </p>
+      <span className="max-w-reader-panel-message-copy text-caption-size leading-normal">
+        {children}
+      </span>
+    </Empty>
   );
 }

@@ -77,7 +77,7 @@ describe("transient surface ownership", () => {
     registerTransientSurface({ element: surface("first"), kind: "reader-panel", onDismiss: first });
     registerTransientSurface({
       element: surface("second"),
-      kind: "details-disclosure",
+      kind: "popover",
       onDismiss: second,
     });
     const event = new KeyboardEvent("keydown", {
@@ -99,7 +99,7 @@ describe("transient surface ownership", () => {
     const onDismiss = vi.fn();
     registerTransientSurface({
       element: surface("menu"),
-      kind: "details-disclosure",
+      kind: "popover",
       onDismiss,
     });
     const event = new KeyboardEvent("keydown", { cancelable: true, key: "Escape" });
@@ -147,7 +147,7 @@ describe("transient surface ownership", () => {
     registerTransientSurface({
       dismissOnOutsidePointer: true,
       element: surface("first"),
-      kind: "details-disclosure",
+      kind: "popover",
       onDismiss: first,
     });
     registerTransientSurface({
@@ -171,7 +171,7 @@ describe("transient surface ownership", () => {
     const modalDismiss = vi.fn();
     registerTransientSurface({
       element: surface("menu"),
-      kind: "details-disclosure",
+      kind: "popover",
       onDismiss: menuDismiss,
     });
     registerTransientSurface({
@@ -232,11 +232,11 @@ describe("transient surface ownership", () => {
     const element = surface("menu");
     const unregister = registerTransientSurface({
       element,
-      kind: "details-disclosure",
+      kind: "popover",
       onDismiss: vi.fn(),
     });
 
-    expect(element.dataset.applicationTransient).toBe("details-disclosure");
+    expect(element.dataset.applicationTransient).toBe("popover");
     unregister();
 
     expect(element.hasAttribute("data-application-transient")).toBe(false);
@@ -248,7 +248,7 @@ describe("transient surface ownership", () => {
     const removeListener = vi.spyOn(window, "removeEventListener");
     const unregisterFirst = registerTransientSurface({
       element: surface("first"),
-      kind: "details-disclosure",
+      kind: "popover",
       onDismiss: vi.fn(),
     });
     const unregisterSecond = registerTransientSurface({

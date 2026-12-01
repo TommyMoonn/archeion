@@ -61,12 +61,13 @@ export function ReaderSideSurfaceLayer({
   function containTab(event: ReactKeyboardEvent<HTMLDivElement>) {
     const layer = layerRef.current;
     if (!active || !layer) return;
-    const topSurface = activeTransientSurfaceElement();
-    const ownsTab =
-      topSurface === layer ||
-      (topSurface?.dataset.applicationTransient === "details-disclosure" &&
-        layer.contains(topSurface));
-    if (event.key !== "Tab" || event.defaultPrevented || !ownsTab) return;
+    if (
+      event.key !== "Tab" ||
+      event.defaultPrevented ||
+      activeTransientSurfaceElement() !== layer
+    ) {
+      return;
+    }
     const targets = [
       ...layer.querySelectorAll<HTMLElement>(
         "button, a[href], input, select, textarea, summary, [tabindex]",

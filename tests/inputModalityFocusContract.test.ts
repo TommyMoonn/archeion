@@ -91,7 +91,7 @@ describe("focus presentation contract", () => {
     expect(base).toContain(
       gatedCompoundSelector.replace(
         ":focus-visible",
-        ":not(:where([data-reader-inset-focus])):focus-visible",
+        ":not(:where([data-reader-inset-focus], [data-reader-annotation-focus])):focus-visible",
       ),
     );
     expect(base).not.toContain(malformedDescendantSelector);

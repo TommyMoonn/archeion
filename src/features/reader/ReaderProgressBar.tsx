@@ -404,7 +404,7 @@ export function ReaderProgressBar({
           />
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute z-2 grid w-max max-w-reader-progress-viewport gap-reader-progress-top-track rounded-control border-standard border-solid border-reader-progress-border bg-reader-progress-preview px-2 py-reader-progress-preview-block text-caption-size leading-control-label text-reader-text shadow-app-card ${vertical ? "top-reader-progress-preview start-reader-progress-preview-offset -translate-y-1/2" : "top-reader-progress-preview-offset left-reader-progress-preview -translate-x-1/2"}`}
+            className={`pointer-events-none absolute z-2 grid w-max max-w-reader-progress-viewport gap-reader-progress-top-track rounded-control border-standard border-solid border-reader-progress-border bg-reader-overlay px-2 py-reader-progress-preview-block text-caption-size leading-control-label text-reader-text shadow-app-card ${vertical ? "top-reader-progress-preview start-reader-progress-preview-offset -translate-y-1/2" : "top-reader-progress-preview-offset left-reader-progress-preview -translate-x-1/2"}`}
             data-reader-progress-preview
             ref={previewElementRef}
             style={previewPositionStyle}

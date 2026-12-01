@@ -188,7 +188,7 @@
     color: LinkText;
   }
 
-  :where([aria-expanded="true"], details[open] > .menu-trigger) {
+  :where([aria-expanded="true"]) {
     border-color: Highlight;
     color: CanvasText;
   }
@@ -212,7 +212,8 @@
   }
 
   /* Reader theme choices use the browser's system colors and the selected checkmark. */
-  #reader-settings [data-slot="select-item"]:is([aria-selected="true"], [data-highlighted]) {
+  :is(#reader-settings, #reader-annotations)
+    [data-slot="select-item"]:is([aria-selected="true"], [data-highlighted]) {
     color: revert-layer;
     background-color: revert-layer;
   }
@@ -343,6 +344,26 @@
     border-top-color: revert-layer;
     color: revert-layer;
     background-color: revert-layer;
+  }
+
+  /* Preserve the system colors of the export disclosure and focusable detached rows. */
+  [data-reader-annotation-export-trigger] {
+    border-color: LinkText;
+    color: LinkText;
+  }
+
+  #reader-annotations [data-slot="select-trigger"][aria-expanded="true"]:not(:active) {
+    border-color: revert-layer;
+    color: revert-layer;
+  }
+
+  [data-annotation-menu-trigger][aria-expanded="true"]:not(:active) {
+    border-color: revert-layer;
+  }
+
+  [data-annotation-row-target][aria-disabled="true"]:not(:disabled) {
+    border-color: revert-layer;
+    color: revert-layer;
   }
 
   [data-reader-search-match] {

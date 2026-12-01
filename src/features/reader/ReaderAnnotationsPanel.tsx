@@ -1,7 +1,6 @@
 import { Download, Search, X } from "lucide-react";
 import {
   useCallback,
-  useContext,
   useDeferredValue,
   useId,
   useLayoutEffect,
@@ -14,11 +13,17 @@ import { AppSelect } from "../../components/AppSelect";
 import { Button } from "../../components/Button";
 import { IconButton } from "../../components/IconButton";
 import { Input } from "../../components/Input";
-import { ActionListButton } from "../../components/MenuItem";
+import { PrimitiveMenuItem } from "../../components/MenuItem";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "../../components/ui/dropdown-menu";
 import { Tooltip } from "../../components/Tooltip";
 import type { Annotation, BookmarkAnnotation, HighlightAnnotation } from "../../types/annotation";
 import type { ReaderNavigationState } from "../../types/reader";
-import { useDismissibleDetails } from "../../utils/useDismissibleDetails";
+import { focusElementIfUsable } from "../../utils/focusRestoration";
+import { registerTransientSurface } from "../../utils/transientSurfaceOwnership";
 import { ReaderAnnotationActionMenu } from "./ReaderAnnotationActionMenu";
 import { ReaderAnnotationList, type ReaderAnnotationListHandle } from "./ReaderAnnotationList";
 import type { ReaderAnnotationExportFormat } from "./readerAnnotationExport";
@@ -37,7 +42,6 @@ import { useReaderAnnotationActionMenu } from "./useReaderAnnotationActionMenu";
 import { useReaderAnnotationPanelActions } from "./useReaderAnnotationPanelActions";
 import { ReaderSidePanel } from "./ReaderSidePanel";
 import { useReaderPanelFocus } from "./useReaderPanelFocus";
-import { ReaderPanelFrameContext } from "./readerPanelFrameContext";
 
 const SORT_OPTIONS = [
   { label: "Book order", value: "book-order" },
@@ -89,10 +93,26 @@ export function ReaderAnnotationsPanel({
   const listRef = useRef<ReaderAnnotationListHandle>(null);
   const focusInitialTarget = useReaderPanelFocus();
   const returningFromNoteRef = useRef(false);
-  const frame = useContext(ReaderPanelFrameContext);
-  const { closeDetails: closeExportDetails, detailsRef: exportMenuRef } = useDismissibleDetails(
-    frame?.actionsHost,
-  );
+  const exportTriggerRef = useRef<HTMLButtonElement>(null);
+  const [exportHost, setExportHost] = useState<HTMLSpanElement | null>(null);
+  const [exportPopup, setExportPopup] = useState<HTMLElement | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const closeExportMenu = useCallback((restoreFocus = false) => {
+    setExportOpen(false);
+    if (restoreFocus) focusElementIfUsable(exportTriggerRef.current);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!active || !exportOpen || !exportPopup) return;
+    return registerTransientSurface({
+      element: exportPopup,
+      trigger: exportTriggerRef.current,
+      kind: "popover",
+      closeOnModalOpen: true,
+      dismissOnOutsidePointer: true,
+      onDismiss: (reason) => closeExportMenu(reason === "escape"),
+    });
+  }, [active, closeExportMenu, exportOpen, exportPopup]);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [sort, setSort] = useState<ReaderAnnotationSort>("book-order");
@@ -166,9 +186,8 @@ export function ReaderAnnotationsPanel({
   }, [active, focusInitialTarget, restoreFocusAnnotationId, restoreFocusOnOpen]);
 
   function dismissNestedSurface(restoreFocus = true) {
-    // Native details toggle events are deferred. Honor an open menu even before registration settles.
-    if (exportMenuRef.current?.open) {
-      closeExportDetails({ restoreFocus });
+    if (exportOpen) {
+      closeExportMenu(restoreFocus);
       return true;
     } else if (actions.editing) {
       actions.cancelBookmarkRename(actions.editing.annotationId, { restoreFocus });
@@ -181,10 +200,6 @@ export function ReaderAnnotationsPanel({
   }
 
   useReaderSideSurfaceDismiss(dismissNestedSurface, active, "annotation-detail");
-
-  function closeExportMenu(options: { restoreFocus?: boolean } = {}) {
-    closeExportDetails(options);
-  }
 
   function resetListTransientState() {
     setRenderLimit(READER_ANNOTATION_RENDER_BATCH);
@@ -203,7 +218,7 @@ export function ReaderAnnotationsPanel({
   }
 
   async function exportAnnotations(format: ReaderAnnotationExportFormat) {
-    closeExportMenu({ restoreFocus: true });
+    if (exportOpen) closeExportMenu(true);
     await actions.exportAnnotations(format);
   }
 
@@ -211,34 +226,63 @@ export function ReaderAnnotationsPanel({
     <ReaderSidePanel
       accessibleLabel="Annotations"
       ariaBusy={loadStatus === "loading"}
-      className="reader-annotations"
       wide
       closeLabel="Close annotations"
       eyebrow="Reading"
       headerActions={
-        <details className="reader-annotations__export-menu" ref={exportMenuRef}>
-          <Tooltip content="Export annotations">
-            <summary aria-label="Export annotations" className="menu-trigger">
-              <span aria-hidden="true" className="icon-slot icon-slot--compact">
-                <Download />
-              </span>
-            </summary>
-          </Tooltip>
-          <div className="menu-popover">
-            <ActionListButton
-              disabled={actions.exportState?.status === "exporting"}
-              onClick={() => void exportAnnotations("markdown")}
-            >
-              Export Markdown
-            </ActionListButton>
-            <ActionListButton
-              disabled={actions.exportState?.status === "exporting"}
-              onClick={() => void exportAnnotations("json")}
-            >
-              Export JSON
-            </ActionListButton>
-          </div>
-        </details>
+        <span className="relative" ref={setExportHost}>
+          <DropdownMenu
+            modal={false}
+            open={active && exportOpen}
+            onOpenChange={(open, details) => {
+              if (
+                exportPopup &&
+                (details.reason === "outside-press" || details.reason === "escape-key")
+              ) {
+                details.cancel();
+                return;
+              }
+              setExportOpen(open);
+            }}
+          >
+            <Tooltip content="Export annotations">
+              <DropdownMenuTrigger
+                aria-label="Export annotations"
+                data-reader-annotation-export-trigger=""
+                className="inline-grid size-control-compact place-items-center rounded-control border-standard border-solid border-transparent bg-transparent p-0 text-muted transition-select control-enabled:cursor-pointer hover:border-line-strong hover:bg-surface-hover hover:text-text-strong aria-expanded:border-line-strong aria-expanded:bg-surface-raised aria-expanded:text-text-strong control-active:border-line-strong control-active:bg-action-neutral-active control-active:text-text-strong aria-expanded:control-active:bg-action-neutral-active"
+                ref={exportTriggerRef}
+              >
+                <span aria-hidden="true" className="icon-slot icon-slot--compact">
+                  <Download />
+                </span>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            {active && exportOpen && exportHost ? (
+              <DropdownMenuContent
+                align="end"
+                aria-label="Export annotations"
+                container={exportHost}
+                ref={setExportPopup}
+                sideOffset={6}
+              >
+                <PrimitiveMenuItem
+                  disabled={actions.exportState?.status === "exporting"}
+                  onClick={() => void exportAnnotations("markdown")}
+                  point={false}
+                >
+                  Export Markdown
+                </PrimitiveMenuItem>
+                <PrimitiveMenuItem
+                  disabled={actions.exportState?.status === "exporting"}
+                  onClick={() => void exportAnnotations("json")}
+                  point={false}
+                >
+                  Export JSON
+                </PrimitiveMenuItem>
+              </DropdownMenuContent>
+            ) : null}
+          </DropdownMenu>
+        </span>
       }
       hidden={!active}
       id={active ? "reader-annotations" : undefined}
@@ -250,11 +294,11 @@ export function ReaderAnnotationsPanel({
     >
       {actions.exportState ? (
         <div
-          className="reader-annotations__export-status"
+          className="flex items-center gap-reader-panel-block border-0 border-b border-solid border-reader-line px-reader-panel-inset py-reader-panel-block text-caption-size text-reader-muted data-[status=error]:text-reader-danger data-[status=warning]:text-reader-danger data-[status=success]:text-reader-focus"
           data-status={actions.exportState.status}
           role={actions.exportState.status === "error" ? "alert" : "status"}
         >
-          <span>{actions.exportState.message}</span>
+          <span className="min-w-0 flex-1">{actions.exportState.message}</span>
           {actions.exportState.status === "error" ? (
             <Button
               onClick={() => void exportAnnotations(actions.exportState!.format)}
@@ -276,10 +320,10 @@ export function ReaderAnnotationsPanel({
         </div>
       ) : null}
 
-      <div className="reader-annotations__controls">
-        <div className="reader-annotations__tools">
+      <div className="@container/reader-annotation-tools grid flex-none gap-reader-compact-gap border-0 border-b border-solid border-reader-line px-reader-panel-inset py-reader-panel-edge">
+        <div className="grid grid-cols-reader-annotation-tools gap-reader-panel-block reader-annotation-tools-stacked:grid-cols-1">
           <Input
-            className="reader-annotations__search"
+            className="w-full border-reader-line bg-reader-surface text-reader-muted focus-within:border-reader-search-field-focus-line focus-within:bg-reader-field-focus [&_[data-slot=input-group-control]]:text-reader-strong [&_[data-slot=input-group-control]]:placeholder:text-reader-muted"
             icon={<Search aria-hidden="true" />}
             label="Search annotations"
             onChange={(event) => changeQuery(event.currentTarget.value)}
@@ -291,7 +335,19 @@ export function ReaderAnnotationsPanel({
           />
           <AppSelect
             ariaLabel="Sort annotations"
-            className="reader-annotations__sort"
+            className="min-w-0 text-reader-text reader-annotation-tools-stacked:w-full
+              reader-choice-trigger:border-reader-line reader-choice-trigger:bg-reader-surface reader-choice-trigger:text-reader-text
+              reader-choice-trigger:control-hover:border-reader-search-result-line reader-choice-trigger:control-hover:bg-reader-field-focus reader-choice-trigger:control-hover:text-reader-strong
+              reader-choice-trigger:aria-expanded:border-reader-search-result-line reader-choice-trigger:aria-expanded:bg-reader-surface reader-choice-trigger:aria-expanded:text-reader-strong
+              reader-choice-trigger:aria-expanded:control-hover:bg-reader-surface
+              reader-choice-trigger:control-active:border-reader-search-result-line reader-choice-trigger:control-active:bg-reader-setting-active reader-choice-trigger:control-active:text-reader-strong
+              reader-choice-trigger:aria-expanded:control-active:bg-reader-setting-active
+              reader-choice-popup:border-reader-line reader-choice-popup:bg-reader-overlay
+              reader-choice-option:text-reader-muted reader-choice-option:control-active:bg-transparent reader-choice-option:control-active:text-reader-muted
+              reader-choice-option:reader-choice-highlighted:not-aria-selected:bg-reader-surface reader-choice-option:reader-choice-highlighted:text-reader-strong
+              reader-choice-option:reader-choice-highlighted:not-aria-selected:control-active:bg-reader-surface reader-choice-option:reader-choice-highlighted:control-active:text-reader-strong
+              reader-choice-option:aria-selected:bg-reader-setting-selected reader-choice-option:aria-selected:text-reader-strong
+              reader-choice-option:aria-selected:control-active:bg-reader-setting-selected reader-choice-option:aria-selected:control-active:text-reader-strong"
             id="reader-annotations-sort"
             onChange={changeSort}
             options={SORT_OPTIONS}
@@ -345,7 +401,11 @@ export function ReaderAnnotationsPanel({
       />
 
       {actions.actionError ? (
-        <p className="reader-panel-error" data-tone="error" role="alert">
+        <p
+          className="m-0 flex-none border-0 border-t border-solid border-reader-annotation-error-line bg-reader-annotation-error px-reader-float-inset py-reader-compact-gap text-center text-caption-size text-reader-danger"
+          data-tone="error"
+          role="alert"
+        >
           {actions.actionError.message}
         </p>
       ) : null}

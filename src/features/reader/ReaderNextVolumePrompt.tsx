@@ -17,7 +17,7 @@ export function ReaderNextVolumePrompt({ book, onOpen }: ReaderNextVolumePromptP
   return (
     <aside
       aria-label="Next volume"
-      className="absolute bottom-reader-float-inset left-1/2 z-6 flex w-reader-next-volume min-w-0 -translate-x-1/2 items-center justify-between gap-reader-float-inset rounded-menu border-standard border-solid border-reader-next-volume-line bg-reader-next-volume py-empty-text pr-reader-next-volume-end pl-reader-inset text-reader-text shadow-app-card page-short:bottom-reader-compact-gap page-mobile:flex-col page-mobile:items-stretch page-mobile:gap-reader-compact-gap"
+      className="absolute bottom-reader-float-inset left-1/2 z-6 flex w-reader-next-volume min-w-0 -translate-x-1/2 items-center justify-between gap-reader-float-inset rounded-menu border-standard border-solid border-reader-next-volume-line bg-reader-overlay-subtle py-empty-text pr-reader-next-volume-end pl-reader-inset text-reader-text shadow-app-card page-short:bottom-reader-compact-gap page-mobile:flex-col page-mobile:items-stretch page-mobile:gap-reader-compact-gap"
       data-reader-next-volume
     >
       <div className="grid min-w-0 gap-reader-copy">

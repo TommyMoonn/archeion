@@ -1285,13 +1285,15 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      if (rendered.container.querySelector(".reader-annotations")) break;
+      if (rendered.container.querySelector('aside[aria-label="Annotations"]')) break;
       await act(async () => {
         await new Promise((resolve) => window.setTimeout(resolve, 0));
       });
     }
 
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(rendered.router.state.location.pathname).toBe("/reader/book");
     expect(rendered.router.state.location.state).toEqual({
       readerReturnContext: rendered.returnContext,
@@ -1427,7 +1429,7 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     expect(shortcutEvent.defaultPrevented).toBe(true);
-    expect(rendered.container.querySelector(".reader-annotations")).toBeNull();
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeNull();
     const bookSearch = rendered.container.querySelector<HTMLInputElement>(
       '#reader-find-in-book input[type="search"]',
     );
@@ -1694,7 +1696,7 @@ describe("ReaderPage Quick Actions", () => {
     [
       "Annotations",
       { key: "a" },
-      ".reader-annotations",
+      'aside[aria-label="Annotations"]',
       'button[aria-label="Close annotations"]',
       'button[aria-label="Annotations"]',
     ],
@@ -1817,7 +1819,9 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     expect(event.defaultPrevented).toBe(true);
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
   });
 
   it("updates the bookmark control quietly for direct add and remove shortcuts", async () => {
@@ -1982,7 +1986,7 @@ describe("ReaderPage Quick Actions", () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(document.querySelector(".quick-actions")).not.toBeNull();
-    expect(rendered.container.querySelector(".reader-annotations")).toBeNull();
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeNull();
   });
 
   it("closes the palette on Escape before the reader handles its own Back action", async () => {
@@ -2035,17 +2039,21 @@ describe("ReaderPage Quick Actions", () => {
       '[aria-label="Go to Highlight"]',
     )!;
     await act(async () => firstTarget.click());
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(firstTarget.getAttribute("aria-current")).toBeNull();
 
     act(() => firstTarget.click());
     expect(firstTarget.getAttribute("aria-current")).toBeNull();
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
     await act(async () => {
       settleNavigation(true);
       await pendingNavigation;
     });
-    expect(rendered.container.querySelector(".reader-annotations")).toBeNull();
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeNull();
     const navigationTarget = viewerMock.navigateToLocation.mock.calls[1]?.[0] as string;
     expect(navigationTarget).not.toBe(highlight.cfiRange);
     expect(navigationTarget).toContain(":10");

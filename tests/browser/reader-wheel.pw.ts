@@ -26,7 +26,7 @@ for (const kind of [
         ? ".reader-footnote__content"
         : kind.startsWith("illustration")
           ? ".reader-illustration-viewer__viewport"
-          : ".reader-panel-scroll",
+          : "[data-reader-annotations-scroll]",
     );
     await expect(target).toBeVisible();
     const image = page.locator(".reader-illustration-viewer img");

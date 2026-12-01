@@ -88,7 +88,12 @@ export function mountWheelOverlay(
               closeLabel="Close test panel"
               onClose={close}
             >
-              <div className="reader-panel-scroll">{paragraphs}</div>
+              <div
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-control-inset pt-reader-compact-gap pb-reader-float-inset scrollbar-gutter-stable"
+                data-reader-annotations-scroll=""
+              >
+                {paragraphs}
+              </div>
             </ReaderSidePanel>
           </ReaderSideSurfaceLayer>
         )}

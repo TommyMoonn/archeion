@@ -41,7 +41,7 @@ a {
     summary,
     [tabindex]:not([tabindex="-1"]),
     main[tabindex="-1"]
-  ):not(:where([data-reader-inset-focus])):focus-visible {
+  ):not(:where([data-reader-inset-focus], [data-reader-annotation-focus])):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }

@@ -187,14 +187,14 @@ afterEach(() => {
 describe("ReaderAnnotationsPanel", () => {
   it("uses the shared Reader drawer frame without changing annotation controls", () => {
     const { container } = renderPanel();
-    const panel = container.querySelector<HTMLElement>("[data-reader-panel].reader-annotations");
+    const panel = container.querySelector<HTMLElement>('aside[aria-label="Annotations"]');
 
     expect(panel).not.toBeNull();
     expect(panel?.querySelector("[data-reader-panel-header]")?.textContent).toContain(
       "Annotations",
     );
-    expect(panel?.querySelector(".reader-annotations__controls")).not.toBeNull();
-    expect(panel?.querySelector(".reader-annotations__body")).not.toBeNull();
+    expect(panel?.querySelector('input[type="search"]')).not.toBeNull();
+    expect(panel?.querySelector("[data-reader-annotations-scroll]")).not.toBeNull();
   });
 
   it("exports the current book in either format and reports completion", async () => {
@@ -206,9 +206,7 @@ describe("ReaderAnnotationsPanel", () => {
     }));
     const { container } = renderPanel({ onExport });
 
-    const exportTrigger = container.querySelector<HTMLElement>(
-      'summary[aria-label="Export annotations"]',
-    )!;
+    const exportTrigger = button(container, "Export annotations");
     pointerClick(exportTrigger);
     await act(async () => {
       pointerClick(textButton(container, "Export Markdown"));
@@ -222,24 +220,21 @@ describe("ReaderAnnotationsPanel", () => {
 
   it("dismisses export on capture-phase pointers while preserving the outside action and focus", () => {
     const rendered = renderPanel({ onNavigate: vi.fn(async () => false) });
-    const exportTrigger = rendered.container.querySelector<HTMLElement>(
-      'summary[aria-label="Export annotations"]',
-    )!;
-    const exportDetails = exportTrigger.closest("details")!;
+    const exportTrigger = button(rendered.container, "Export annotations");
     const search = rendered.container.querySelector<HTMLInputElement>('input[type="search"]')!;
     search.addEventListener("pointerdown", () => search.focus());
 
     pointerClick(exportTrigger);
-    expect(exportDetails.open).toBe(true);
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("true");
     pointerClick(search);
 
-    expect(exportDetails.open).toBe(false);
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(search);
     expect(rendered.props.onClose).not.toHaveBeenCalled();
 
     pointerClick(exportTrigger);
     pointerClick(button(rendered.container, "Sort annotations"));
-    expect(exportDetails.open).toBe(false);
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("false");
     expect(button(rendered.container, "Sort annotations").getAttribute("aria-expanded")).toBe(
       "true",
     );
@@ -248,10 +243,7 @@ describe("ReaderAnnotationsPanel", () => {
   it("dismisses export before an annotation row action without consuming the action", async () => {
     const onNavigate = vi.fn(async () => false);
     const rendered = renderPanel({ onNavigate });
-    const exportTrigger = rendered.container.querySelector<HTMLElement>(
-      'summary[aria-label="Export annotations"]',
-    )!;
-    const exportDetails = exportTrigger.closest("details")!;
+    const exportTrigger = button(rendered.container, "Export annotations");
 
     pointerClick(exportTrigger);
     await act(async () => {
@@ -259,21 +251,18 @@ describe("ReaderAnnotationsPanel", () => {
       await Promise.resolve();
     });
 
-    expect(exportDetails.open).toBe(false);
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("false");
     expect(onNavigate).toHaveBeenCalledWith(bookmark);
   });
 
   it("closes export with Escape before the panel and restores the export trigger", () => {
     const rendered = renderPanel();
-    const exportTrigger = rendered.container.querySelector<HTMLElement>(
-      'summary[aria-label="Export annotations"]',
-    )!;
-    const exportDetails = exportTrigger.closest("details")!;
+    const exportTrigger = button(rendered.container, "Export annotations");
 
     pointerClick(exportTrigger);
     pressEscape(exportTrigger);
 
-    expect(exportDetails.open).toBe(false);
+    expect(exportTrigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(exportTrigger);
     expect(rendered.props.onClose).not.toHaveBeenCalled();
   });
@@ -286,9 +275,7 @@ describe("ReaderAnnotationsPanel", () => {
       status: "saved" as const,
     }));
     const rendered = renderPanel({ onExport });
-    const exportTrigger = rendered.container.querySelector<HTMLElement>(
-      'summary[aria-label="Export annotations"]',
-    )!;
+    const exportTrigger = button(rendered.container, "Export annotations");
     const search = rendered.container.querySelector<HTMLInputElement>('input[type="search"]')!;
 
     pointerClick(exportTrigger);
@@ -305,21 +292,22 @@ describe("ReaderAnnotationsPanel", () => {
     expect(onExport).toHaveBeenCalledWith("json");
   });
 
-  it("exposes export actions as a native disclosure with ordinary buttons", () => {
-    const rendered = renderPanel();
-    const exportTrigger = rendered.container.querySelector<HTMLElement>(
-      'summary[aria-label="Export annotations"]',
-    )!;
-    const exportDetails = exportTrigger.closest("details")!;
+  it("keeps both export formats unavailable during a pending export", async () => {
+    const pending =
+      deferred<Awaited<ReturnType<ComponentProps<typeof ReaderAnnotationsPanel>["onExport"]>>>();
+    const onExport = vi.fn(() => pending.promise);
+    const { container } = renderPanel({ onExport });
+    const trigger = button(container, "Export annotations");
 
-    expect(exportTrigger.getAttribute("aria-haspopup")).toBeNull();
-    expect(exportDetails.querySelector('[role="menu"]')).toBeNull();
-    expect(exportDetails.querySelector('[role="menuitem"]')).toBeNull();
+    pointerClick(trigger);
+    pointerClick(textButton(container, "Export Markdown"));
+    pointerClick(trigger);
+    expect(textButton(container, "Export Markdown").disabled).toBe(true);
+    expect(textButton(container, "Export JSON").disabled).toBe(true);
+    expect(onExport).toHaveBeenCalledTimes(1);
 
-    pointerClick(exportTrigger);
-    expect(exportDetails.open).toBe(true);
-    expect(textButton(rendered.container, "Export Markdown").type).toBe("button");
-    expect(textButton(rendered.container, "Export JSON").type).toBe("button");
+    await act(async () => pending.resolve({ status: "cancelled" }));
+    expect(textButton(container, "Export JSON").disabled).toBe(false);
   });
 
   it("keeps export failure visible and retries the same format", async () => {
@@ -335,7 +323,7 @@ describe("ReaderAnnotationsPanel", () => {
     const { container } = renderPanel({ onExport });
 
     act(() => {
-      container.querySelector<HTMLElement>('summary[aria-label="Export annotations"]')?.click();
+      button(container, "Export annotations").click();
     });
     await act(async () => {
       textButton(container, "Export JSON").click();
@@ -587,7 +575,7 @@ describe("ReaderAnnotationsPanel", () => {
 
     pressEscape(confirmRemove);
 
-    expect(rendered.container.querySelector(".reader-annotations__confirmation")).toBeNull();
+    expect(rendered.container.querySelector("[data-confirm-annotation-removal]")).toBeNull();
     expect(document.activeElement).toBe(menuTrigger);
     expect(rendered.props.onClose).not.toHaveBeenCalled();
 
@@ -667,14 +655,14 @@ describe("ReaderAnnotationsPanel", () => {
 
     act(() => button(rendered.container, "Actions for Highlight").click());
     act(() => textButton(rendered.container, "Remove highlight").click());
-    expect(rendered.container.querySelector(".reader-annotations__confirmation")).toBeInstanceOf(
+    expect(rendered.container.querySelector("[data-confirm-annotation-removal]")).toBeInstanceOf(
       HTMLElement,
     );
 
     act(() => button(rendered.container, "Actions for Chapter start").click());
     act(() => textButton(rendered.container, "Rename bookmark").click());
 
-    expect(rendered.container.querySelector(".reader-annotations__confirmation")).toBeNull();
+    expect(rendered.container.querySelector("[data-confirm-annotation-removal]")).toBeNull();
     expect(document.activeElement).toBe(
       rendered.container.querySelector("#annotation-label-bookmark-1"),
     );
@@ -785,7 +773,7 @@ describe("ReaderAnnotationsPanel", () => {
     await act(async () => recolorResult.resolve(true));
 
     expect(onRecolorHighlight).toHaveBeenCalledWith(highlight.id, "rose");
-    expect(target.querySelector('.reader-annotations__color[data-color="rose"]')).toBeInstanceOf(
+    expect(target.querySelector('[role="img"][aria-label="rose highlight"]')).toBeInstanceOf(
       HTMLElement,
     );
     expect(target.textContent).toContain(highlight.selectedText);
@@ -835,7 +823,7 @@ describe("ReaderAnnotationsPanel", () => {
 
     expect(onRecolorHighlight).toHaveBeenCalledTimes(2);
     expect(target.querySelector('[role="alert"]')).toBeNull();
-    expect(target.querySelector('.reader-annotations__color[data-color="rose"]')).toBeInstanceOf(
+    expect(target.querySelector('[role="img"][aria-label="rose highlight"]')).toBeInstanceOf(
       HTMLElement,
     );
   });
@@ -894,10 +882,9 @@ describe("ReaderAnnotationsPanel", () => {
     expect(rendered.container.textContent).toContain(detachedHighlight.note);
     expect(rendered.container.textContent).toContain("Chapter Two");
     expect(
-      rendered.container.querySelector(".reader-annotations__item")?.hasAttribute("data-current"),
-    ).toBe(false);
-    expect(
-      rendered.container.querySelector(".reader-annotations__target")?.hasAttribute("aria-current"),
+      rendered.container
+        .querySelector("[data-annotation-row-target]")
+        ?.hasAttribute("aria-current"),
     ).toBe(false);
 
     act(() => button(rendered.container, "Actions for Highlight").click());
@@ -954,7 +941,7 @@ describe("ReaderAnnotationsPanel", () => {
       }),
     );
 
-    expect(target.querySelectorAll(".reader-annotations__item")).toHaveLength(1);
+    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(1);
     expect(target.textContent).not.toContain("Detached");
     expect(target.textContent).toContain("Location recovered.");
     expect(document.activeElement).toBe(button(target, "Actions for Highlight"));
@@ -1162,7 +1149,6 @@ describe("ReaderAnnotationsPanel", () => {
     expect(rendered.container.textContent).toContain("Bookmarks and highlights appear here.");
     expect(rendered.container.textContent).toContain("Highlights can include notes.");
     expect(rendered.container.querySelector('[aria-label="Annotation view"]')).toBeNull();
-    expect(rendered.container.querySelector(".reader-annotations__views")).toBeNull();
     expect(rendered.container.querySelectorAll('button[role="radio"]')).toHaveLength(0);
     expect(rendered.container.textContent).not.toContain("Notes");
     expect(rendered.container.querySelector('[aria-label^="Actions for Note"]')).toBeNull();
@@ -1198,7 +1184,7 @@ describe("ReaderAnnotationsPanel", () => {
 
     const target = mount(<NavigatingPanel />);
     const highlightTargets = target.querySelectorAll<HTMLButtonElement>(
-      ".reader-annotations__target",
+      "[data-annotation-row-target]",
     );
 
     await act(async () => highlightTargets[0]?.click());
@@ -1216,7 +1202,7 @@ describe("ReaderAnnotationsPanel", () => {
     };
     const rendered = renderPanel({ annotations: [bookmark, highlight, locationlessBookmark] });
     const targets = rendered.container.querySelectorAll<HTMLButtonElement>(
-      ".reader-annotations__target",
+      "[data-annotation-row-target]",
     );
 
     for (const target of targets) {
@@ -1240,9 +1226,9 @@ describe("ReaderAnnotationsPanel", () => {
       label: `Bookmark ${index}`,
     }));
     const rendered = renderPanel({ annotations, currentCfi: undefined });
-    expect(rendered.container.querySelectorAll(".reader-annotations__item")).toHaveLength(200);
+    expect(rendered.container.querySelectorAll("[data-annotation-row]")).toHaveLength(200);
     act(() => textButton(rendered.container, "Show more 5 remaining").click());
-    expect(rendered.container.querySelectorAll(".reader-annotations__item")).toHaveLength(205);
+    expect(rendered.container.querySelectorAll("[data-annotation-row]")).toHaveLength(205);
   });
   it("preserves query, scroll, and row focus across note-editor transitions", () => {
     const annotations = Array.from({ length: 3 }, (_, index): Annotation => ({
@@ -1278,7 +1264,7 @@ describe("ReaderAnnotationsPanel", () => {
     const target = mount(<NoteTransitionHarness />);
     const search = target.querySelector<HTMLInputElement>('input[type="search"]')!;
     setInputValue(search, "passage");
-    const body = target.querySelector<HTMLElement>(".reader-annotations__body")!;
+    const body = target.querySelector<HTMLElement>("[data-reader-annotations-scroll]")!;
     act(() => {
       body.scrollTop = 146;
     });
@@ -1290,7 +1276,7 @@ describe("ReaderAnnotationsPanel", () => {
     expect(search.value).toBe("passage");
     expect(body.scrollTop).toBe(146);
     const restoredRow = Array.from(
-      target.querySelectorAll<HTMLElement>(".reader-annotations__item"),
+      target.querySelectorAll<HTMLElement>("[data-annotation-row]"),
     ).find((row) => row.textContent?.includes("Passage 2"));
     expect(document.activeElement).toBe(
       restoredRow?.querySelector<HTMLButtonElement>("[data-annotation-menu-trigger]"),
@@ -1324,13 +1310,13 @@ describe("ReaderAnnotationsPanel", () => {
 
     const target = mount(<NoteTransitionHarness />);
     act(() => textButton(target, "Show more 1 remaining").click());
-    expect(target.querySelectorAll(".reader-annotations__item")).toHaveLength(201);
+    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(201);
 
     pointerClick(button(target, "Open note editor"));
     expect(target.querySelector("aside")?.hidden).toBe(true);
     pointerClick(button(target, "Return to annotations"));
 
-    expect(target.querySelectorAll(".reader-annotations__item")).toHaveLength(201);
+    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(201);
     expect(
       Array.from(target.querySelectorAll<HTMLButtonElement>("button")).some((candidate) =>
         candidate.textContent?.includes("Show more"),
