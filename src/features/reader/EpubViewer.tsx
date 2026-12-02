@@ -27,6 +27,7 @@ import { observeReaderStageSize, type ReaderStageSize } from "./readerStageGeome
 import { readerContentThemeForPresentation, type ReaderContentTheme } from "./readerTheme";
 import { IconButton } from "../../components/IconButton";
 import { SurfacePresence } from "../../components/SurfacePresence";
+import { Alert } from "../../components/ui/alert";
 import { ReaderExternalLinkDialog } from "./ReaderExternalLinkDialog";
 import { ReaderFootnotePopover } from "./ReaderFootnotePopover";
 import { ReaderIllustrationViewer } from "./ReaderIllustrationViewer";
@@ -771,16 +772,22 @@ const EpubViewerComponent = forwardRef<EpubViewerHandle, EpubViewerProps>(functi
         />
       ) : null}
       {contentActionFeedback ? (
-        <div className="reader-content-action-feedback" data-tone="error" role="status">
-          <span>{contentActionFeedback}</span>
+        <Alert
+          className="absolute bottom-reader-float-inset left-1/2 z-11 flex min-h-reader-link-feedback-height max-w-reader-link-feedback -translate-x-1/2 items-center gap-reader-compact-gap rounded-menu border-standard border-solid border-reader-line bg-reader-surface py-reader-panel-gap pr-reader-link-feedback-end pl-reader-link-feedback-start wrap-normal text-reader-text shadow-app-card"
+          data-reader-link-feedback=""
+          data-tone="error"
+          role="status"
+        >
+          <span className="min-w-0 text-meta-only">{contentActionFeedback}</span>
           <IconButton
+            className="flex-none text-reader-muted control-hover:text-reader-muted control-active:text-reader-muted"
             label="Dismiss link message"
             onClick={clearContentActionFeedback}
             size="compact"
           >
             <X aria-hidden="true" />
           </IconButton>
-        </div>
+        </Alert>
       ) : null}
       {menu ? (
         <ReaderHighlightPalette

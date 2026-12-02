@@ -135,6 +135,64 @@ test("the footnote close glyph uses the system button color on hover", async ({ 
   await expect(close.locator("svg")).toHaveCSS("color", buttonText);
 });
 
+test("external destinations wrap and dismissal returns focus to the EPUB link", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 420, height: 600 });
+  await openSurface(page);
+  await page.locator("#root").evaluate((host) => {
+    host.style.width = "100vw";
+    host.style.height = "100dvh";
+  });
+  await page.evaluate(() => window.readerInteractions.open("nested-prose", "paged"));
+  await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
+  const frame = await chapter(page, "nested");
+  const url = `https://example.com/${"longunbrokenpath".repeat(18)}`;
+  const link = frame.getByRole("link", { name: "Read the field note" });
+  await link.evaluate((anchor, href) => {
+    anchor.removeAttribute("epub:type");
+    anchor.removeAttributeNS("http://www.idpf.org/2007/ops", "type");
+    anchor.setAttribute("href", href);
+  }, url);
+  await link.press("Enter");
+
+  const dialog = page.getByRole("dialog", { name: "Open external link?" });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  const destination = dialog.getByText(url, { exact: true });
+  await expect(destination).toBeVisible();
+  expect(await destination.evaluate((element) => element.scrollWidth)).toBe(
+    await destination.evaluate((element) => element.clientWidth),
+  );
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Open in browser" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-reader-external-link]")).toHaveCount(0);
+  await expect(link).toBeFocused();
+
+  await page.emulateMedia({ forcedColors: "active" });
+  await link.evaluate((anchor) => anchor.setAttribute("href", "javascript:void(0)"));
+  await link.press("Enter");
+  const feedback = page.getByRole("status").filter({ hasText: "This EPUB link cannot be opened" });
+  await expect(feedback).toBeInViewport({ ratio: 1 });
+  const { canvas, canvasText } = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.cssText = "forced-color-adjust: none; color: CanvasText; background: Canvas";
+    const { backgroundColor: canvas, color: canvasText } = getComputedStyle(probe);
+    probe.remove();
+    return { canvas, canvasText };
+  });
+  await expect(feedback).toHaveCSS("background-color", canvas);
+  await expect(feedback).toHaveCSS("color", canvasText);
+  await expect(feedback).toHaveCSS("border-top-color", canvasText);
+  await expect(feedback.getByText("This EPUB link cannot be opened safely.")).toBeInViewport({
+    ratio: 1,
+  });
+  await feedback.getByRole("button", { name: "Dismiss link message" }).click();
+  await expect(feedback).toHaveCount(0);
+});
+
 test("annotations, bookmark CFIs, search emphasis and event hooks survive 42 section transitions and remounts", async ({
   page,
 }, testInfo) => {
@@ -257,9 +315,9 @@ test("annotations, bookmark CFIs, search emphasis and event hooks survive 42 sec
   await settlePassage(page);
   await illustration.focus();
   await illustration.press("Enter");
-  await expect(page.locator(".reader-illustration-viewer")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Illustration", exact: true })).toBeVisible();
   await navigate(page, "section-42");
-  await expect(page.locator(".reader-illustration-viewer")).toHaveCount(0);
+  await expect(page.locator("[data-reader-illustration]")).toHaveCount(0);
   expect(await page.evaluate(() => window.readerInteractions.errors())).toEqual([]);
   await page.evaluate(() => window.readerInteractions.dispose());
   await expect(page.locator(".epub-viewer iframe")).toHaveCount(0);
@@ -352,10 +410,10 @@ test("selection, dictionary and illustration transients retire on eviction and b
   const imageFrame = await chapter(page, "isolated");
   await imageFrame.locator("#isolated-image").focus();
   await imageFrame.locator("#isolated-image").press("Enter");
-  await expect(page.locator(".reader-illustration-viewer")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Illustration", exact: true })).toBeVisible();
   await page.evaluate(() => window.readerInteractions.open("nested-prose", "paged"));
   await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
-  await expect(page.locator(".reader-illustration-viewer")).toHaveCount(0);
+  await expect(page.locator("[data-reader-illustration]")).toHaveCount(0);
   const nested = await chapter(page, "nested");
   await nested.locator("#note-link").click();
   await expect(page.getByRole("dialog", { name: "Footnote", exact: true })).toBeVisible();

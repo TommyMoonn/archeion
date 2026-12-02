@@ -29,7 +29,7 @@ for (const kind of [
             kind === "footnote"
               ? "[data-reader-footnote-scroll]"
               : kind.startsWith("illustration")
-                ? ".reader-illustration-viewer__viewport"
+                ? "[data-reader-illustration-viewport]"
                 : "[data-reader-annotations-scroll]",
           );
     await expect(target).toBeVisible();
@@ -38,7 +38,7 @@ for (const kind of [
       await expect(note).toHaveCSS("width", "380px");
       await expect(note).toHaveCSS("height", "420px");
     }
-    const image = page.locator(".reader-illustration-viewer img");
+    const image = page.getByRole("dialog", { name: "Illustration", exact: true }).locator("img");
     const imageWidth = kind === "illustration" ? (await image.boundingBox())!.width : null;
     await target.hover();
     await page.mouse.wheel(0, 95);
@@ -63,6 +63,39 @@ for (const kind of [
     await expect.poll(async () => (await driver.snapshot()).scrollTop).toBeGreaterThan(before);
   });
 }
+
+test("the narrow illustration viewer keeps pan and fit controls usable", async ({ page }) => {
+  await page.setViewportSize({ width: 520, height: 600 });
+  const driver = new ReaderRuntimeDriver(page);
+  await driver.open({ fixture: "long-spine", mode: "continuous", profile: "archeion" });
+  await page.evaluate(() => window.readerFixture.showWheelOverlay("illustration"));
+  const dialog = page.getByRole("dialog", { name: "Illustration", exact: true });
+  await expect(dialog).toHaveCSS("width", "504px");
+  await expect(dialog).toHaveCSS("height", "584px");
+  await expect(dialog.getByRole("button", { name: "Close illustration" })).toBeFocused();
+
+  await dialog.getByRole("button", { name: "Actual size" }).click();
+  const viewport = dialog.getByLabel(/^Illustration viewport/);
+  await expect(viewport).toHaveCSS("cursor", "grab");
+  await expect(viewport).toHaveCSS("touch-action", "none");
+  const bounds = await viewport.boundingBox();
+  if (!bounds) throw new Error("Illustration viewport has no layout bounds");
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 100);
+  await expect(viewport).toHaveCSS("cursor", "grabbing");
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await page.mouse.up();
+  await expect(viewport).toHaveCSS("cursor", "grab");
+
+  await dialog.getByRole("button", { name: "Fit to viewport" }).click();
+  await expect(viewport).toHaveCSS("cursor", "auto");
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-reader-illustration]")).toHaveCount(0);
+});
 
 for (const target of ["body", "text", "illustration", "stage"] as const) {
   test(`native and historical forwarded pixel input over ${target}`, async ({ page }, info) => {

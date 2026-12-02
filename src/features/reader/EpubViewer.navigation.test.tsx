@@ -541,7 +541,7 @@ describe("EpubViewer navigation lifecycle", () => {
       await act(async () => image.click());
       await act(async () => Promise.resolve());
 
-      const dialog = container.querySelector<HTMLDialogElement>(".reader-illustration-viewer");
+      const dialog = container.querySelector<HTMLDialogElement>("[data-reader-illustration]");
       expect(dialog?.open).toBe(true);
       expect(dialog?.querySelector("img")?.getAttribute("src")).toBe("blob:plate");
       expect(epubModuleMock.openBook).toHaveBeenCalledTimes(1);
@@ -554,7 +554,7 @@ describe("EpubViewer navigation lifecycle", () => {
         deltaY: 80,
       });
       act(() =>
-        dialog?.querySelector(".reader-illustration-viewer__viewport")?.dispatchEvent(modalWheel),
+        dialog?.querySelector("[data-reader-illustration-viewport]")?.dispatchEvent(modalWheel),
       );
       expect(modalWheel.defaultPrevented).toBe(true);
       expect(scroller.scrollTop).toBe(40);
@@ -588,7 +588,7 @@ describe("EpubViewer navigation lifecycle", () => {
         expect(scroller.scrollTop).toBe(40);
         expect(session.rendition.next).not.toHaveBeenCalled();
       }
-      expect(container.querySelector(".reader-illustration-viewer")).toBeNull();
+      expect(container.querySelector("[data-reader-illustration]")).toBeNull();
       expect(release).toHaveBeenCalledOnce();
       expect(frame.contentDocument?.activeElement).toBe(image);
       expect(session.destroy).not.toHaveBeenCalled();

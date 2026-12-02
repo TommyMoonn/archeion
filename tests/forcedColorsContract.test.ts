@@ -56,17 +56,17 @@ const auditedErrorSources = [
   [
     "Reader external links",
     "src/features/reader/ReaderExternalLinkDialog.tsx",
-    /className="reader-external-link-dialog__error" data-tone="error" role="alert"/,
+    /<Alert\b[^>]*data-tone="error"/,
   ],
   [
     "Reader content actions",
     "src/features/reader/EpubViewer.tsx",
-    /className="reader-content-action-feedback" data-tone="error" role="status"/,
+    /<Alert[^>]*data-reader-link-feedback=""\s+data-tone="error"\s+role="status"/,
   ],
   [
     "Reader illustration loading",
     "src/features/reader/ReaderIllustrationViewer.tsx",
-    /<p data-tone="error" role="alert">/,
+    /<Alert[^>]*data-reader-illustration-error=""\s+data-tone="error"/,
   ],
   [
     "Reader illustration saving",

@@ -80,11 +80,11 @@
     [data-slot="cover-editor-preview"],
     .settings-status,
     .settings-window,
-    .reader-illustration-viewer,
+    [data-reader-illustration],
     [data-reader-next-volume],
     [data-reader-panel],
     [data-reader-lookup],
-    .reader-content-action-feedback,
+    [data-reader-link-feedback],
     [data-reader-annotation-feedback],
     [data-reader-highlight-feedback],
     .page-shell[data-import-drop-active="true"]::after,
@@ -105,11 +105,11 @@
     [data-slot="cover-editor-preview"],
     .settings-status,
     .settings-window,
-    .reader-illustration-viewer,
+    [data-reader-illustration],
     [data-reader-next-volume],
     [data-reader-panel],
     [data-reader-lookup],
-    .reader-content-action-feedback,
+    [data-reader-link-feedback],
     [data-reader-annotation-feedback],
     [data-reader-highlight-feedback],
     .page-shell[data-import-drop-active="true"]::after,
@@ -359,6 +359,12 @@
     border-color: revert-layer;
     color: revert-layer;
     background-color: revert-layer;
+  }
+
+  :is([data-reader-illustration-error], [data-reader-link-feedback])[data-tone="error"] {
+    border-color: CanvasText;
+    color: CanvasText;
+    background: Canvas;
   }
 
   /* Preserve the system colors of the export disclosure and focusable detached rows. */

@@ -189,6 +189,25 @@
   );
   --leading-reader-footnote-copy: 1.62;
   --text-underline-offset-reader-footnote: 0.16em;
+  --container-reader-link-feedback: min(
+    var(--container-reader-next-volume),
+    calc(100% - 2 * var(--spacing-reader-inset))
+  );
+  --spacing-reader-link-feedback-height: 38px;
+  --spacing-reader-link-feedback-start: 13px;
+  --spacing-reader-link-feedback-end: 5px;
+  --spacing-reader-illustration-width: min(
+    1120px,
+    calc(100% - 2 * var(--spacing-reader-panel-inset))
+  );
+  --spacing-reader-illustration-height: min(
+    820px,
+    calc(100dvh - 2 * var(--spacing-reader-panel-inset))
+  );
+  --spacing-reader-illustration-narrow-width: calc(100% - 2 * var(--spacing-reader-panel-block));
+  --spacing-reader-illustration-narrow-height: calc(100dvh - 2 * var(--spacing-reader-panel-block));
+  --spacing-reader-illustration-zoom-label: 76px;
+  --container-reader-illustration-message: 36ch;
   --container-reader-annotation-feedback: min(420px, calc(100vw - 32px));
   --container-reader-highlight-feedback: min(380px, calc(100% - 32px));
   --spacing-reader-stepper-value: 48px;
@@ -903,6 +922,7 @@
   --color-reader-muted: var(--reader-muted);
   --color-reader-focus: var(--reader-focus);
   --color-reader-danger: var(--reader-danger);
+  --color-reader-link-destination: color-mix(in srgb, var(--reader-bg) 58%, var(--reader-surface));
   --color-reader-link: var(--reader-link);
   --color-reader-code-background: var(--reader-code-background);
   --color-reader-selection: var(--reader-selection);
@@ -1199,6 +1219,34 @@
 }
 
 @custom-variant reader-panel-icon (& .icon-button);
+
+@custom-variant reader-illustration-narrow {
+  @media (width <= 520px) {
+    @slot;
+  }
+}
+
+@utility grid-rows-reader-illustration {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+@utility reader-illustration-checker {
+  --checker-step: var(--spacing-reader-compact-gap);
+  --checker-tile: calc(2 * var(--checker-step));
+  --checker-tint: color-mix(in srgb, var(--reader-line) 18%, transparent);
+  --checker-gradient: linear-gradient(
+    45deg,
+    var(--checker-tint) 25%,
+    transparent 25%,
+    transparent 75%,
+    var(--checker-tint) 75%
+  );
+  background:
+    var(--checker-gradient) 0 0 / var(--checker-tile) var(--checker-tile),
+    var(--checker-gradient) var(--checker-step) var(--checker-step) / var(--checker-tile)
+      var(--checker-tile),
+    var(--reader-bg);
+}
 
 @custom-variant reader-footnote-narrow {
   @media (max-width: 520px) {
@@ -1895,6 +1943,9 @@
 }
 @utility text-caption-size {
   font-size: var(--text-caption);
+}
+@utility text-section-title-size {
+  font-size: var(--text-section-title);
 }
 @custom-variant series-stacked {
   @media (max-width: 900px) {

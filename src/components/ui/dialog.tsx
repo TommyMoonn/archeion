@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { cn } from "@/utils/cn";
 
 import {
   dialogFrameClass,
@@ -19,9 +20,7 @@ export function DialogFrame({
     <dialog
       data-slot="dialog"
       aria-modal="true"
-      className={[dialogFrameClass, workspace && "dialog--workspace", className]
-        .filter(Boolean)
-        .join(" ")}
+      className={cn(dialogFrameClass, workspace && "dialog--workspace", className)}
       {...props}
     />
   );
@@ -35,8 +34,8 @@ export function DialogHeader(props: ComponentProps<"div">) {
   return <div data-slot="dialog-header" className={dialogCopyClass} {...props} />;
 }
 
-export function DialogTitle(props: ComponentProps<"h2">) {
-  return <h2 data-slot="dialog-title" className={dialogTitleClass} {...props} />;
+export function DialogTitle({ className, ...props }: ComponentProps<"h2">) {
+  return <h2 data-slot="dialog-title" className={cn(dialogTitleClass, className)} {...props} />;
 }
 
 export function DialogFooter(props: ComponentProps<"div">) {

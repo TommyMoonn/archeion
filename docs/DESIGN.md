@@ -270,6 +270,8 @@ Every icon-only control has an accessible name. Controls with an unclear purpose
 
 Reader annotation actions use the shared menu and button styles within their existing positioned shells. The selection palette measures its own size and clamps its position against the viewport of the source selection, including when the selection originates in an EPUB iframe. The note editor uses the shared Field and Textarea with an inset keyboard outline on the field and a fixed-height autosave status row.
 
+Tailwind owns the illustration frame, checkerboard viewport, zoom controls, and link feedback. The illustration viewer's native dialog and interaction hook own focus, measured image placement, and pan and zoom. External link confirmation uses the shared native dialog frame with Reader colors and a wrapping destination. Reader content actions restore focus to the source inside the EPUB iframe. The content-actions stylesheet styles sanitized footnote fragments rendered by the footnote popover.
+
 ### Borders and elevation
 
 Borders mark boundaries. Shadows show overlap and elevation. A quiet border and a small surface contrast come before a shadow. A surface uses both a strong border and a strong shadow only when there is a clear reason.
