@@ -12,6 +12,7 @@ async function frames(page: Page, count = 8) {
 for (const kind of [
   "search",
   "annotations",
+  "dictionary",
   "footnote",
   "illustration",
   "illustration-loading",
@@ -21,14 +22,22 @@ for (const kind of [
     await driver.open({ fixture: "long-spine", mode: "continuous", profile: "archeion" });
     const before = (await driver.snapshot()).scrollTop;
     await page.evaluate((kind) => window.readerFixture.showWheelOverlay(kind), kind);
-    const target = page.locator(
-      kind === "footnote"
-        ? ".reader-footnote__content"
-        : kind.startsWith("illustration")
-          ? ".reader-illustration-viewer__viewport"
-          : "[data-reader-annotations-scroll]",
-    );
+    const target =
+      kind === "dictionary"
+        ? page.getByRole("region", { name: "Dictionary definitions" })
+        : page.locator(
+            kind === "footnote"
+              ? "[data-reader-footnote-scroll]"
+              : kind.startsWith("illustration")
+                ? ".reader-illustration-viewer__viewport"
+                : "[data-reader-annotations-scroll]",
+          );
     await expect(target).toBeVisible();
+    if (kind === "footnote") {
+      const note = page.getByRole("dialog", { name: "Footnote" });
+      await expect(note).toHaveCSS("width", "380px");
+      await expect(note).toHaveCSS("height", "420px");
+    }
     const image = page.locator(".reader-illustration-viewer img");
     const imageWidth = kind === "illustration" ? (await image.boundingBox())!.width : null;
     await target.hover();

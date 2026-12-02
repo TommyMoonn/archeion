@@ -60,7 +60,13 @@ declare global {
       clearEvents: () => void;
       dispose: () => void;
       showWheelOverlay: (
-        kind: "search" | "annotations" | "footnote" | "illustration" | "illustration-loading",
+        kind:
+          | "search"
+          | "annotations"
+          | "dictionary"
+          | "footnote"
+          | "illustration"
+          | "illustration-loading",
       ) => Promise<void>;
       closeWheelOverlay: () => void;
       changeImageSize: (height?: number) => Promise<void>;

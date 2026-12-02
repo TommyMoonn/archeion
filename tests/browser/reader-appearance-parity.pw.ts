@@ -266,7 +266,7 @@ test("nested highlight, search and footnote survive appearance, mode replacement
     const note = chapter!.locator("#long-note-link");
     // Only the current note-owning frame contains this target.
     await note.click();
-    await expect(page.locator(".reader-footnote")).toContainText(
+    await expect(page.getByRole("dialog", { name: "Footnote", exact: true })).toContainText(
       "Original long-spine survey note.",
     );
     await page.keyboard.press("Escape");

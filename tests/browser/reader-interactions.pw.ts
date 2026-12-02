@@ -65,6 +65,76 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
+test("footnote links keep keyboard focus and the overlay follows an offscreen EPUB anchor", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 520, height: 650 });
+  await openSurface(page);
+  await page.locator("#root").evaluate((host) => {
+    host.style.width = "100vw";
+    host.style.height = "100dvh";
+  });
+  await page.evaluate(() => window.readerInteractions.open("nested-prose", "paged"));
+  await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
+  const frame = await chapter(page, "nested");
+  await frame.locator("#note-1 p").evaluate((paragraph) => {
+    const link = paragraph.ownerDocument.createElement("a");
+    link.href = "#nested-anchor";
+    const emphasis = paragraph.ownerDocument.createElement("em");
+    emphasis.textContent = "Survey text";
+    link.append(emphasis);
+    paragraph.append(" ", link);
+  });
+  const anchor = frame.getByRole("link", { name: "Read the field note" });
+  await anchor.press("Enter");
+  const note = page.getByRole("dialog", { name: "Footnote", exact: true });
+  const close = note.getByRole("button", { name: "Close footnote" });
+  const back = note.getByRole("button", { name: "Return", exact: true });
+  const text = note.getByRole("button", { name: "Survey text", exact: true });
+  await expect(close).toBeFocused();
+  await expect(note).toHaveCSS("width", "500px");
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(text).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(text).toBeFocused();
+
+  await anchor.evaluate((element) => {
+    element.style.position = "relative";
+    element.style.left = "-2000px";
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+  await expect.poll(async () => (await note.boundingBox())?.x).toBe(12);
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(note).toHaveCount(0);
+  await expect(anchor).toBeFocused();
+});
+
+test("the footnote close glyph uses the system button color on hover", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await openSurface(page);
+  await page.evaluate(() => window.readerInteractions.open("nested-prose", "paged"));
+  await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
+  const frame = await chapter(page, "nested");
+  await frame.getByRole("link", { name: "Read the field note" }).click();
+  const close = page.getByRole("button", { name: "Close footnote", exact: true });
+  await expect(close).toBeFocused();
+  const buttonText = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.cssText = "forced-color-adjust: none; color: ButtonText";
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await close.hover();
+  await expect(close).toHaveCSS("color", buttonText);
+  await expect(close.locator("svg")).toHaveCSS("color", buttonText);
+});
+
 test("annotations, bookmark CFIs, search emphasis and event hooks survive 42 section transitions and remounts", async ({
   page,
 }, testInfo) => {
@@ -159,19 +229,29 @@ test("annotations, bookmark CFIs, search emphasis and event hooks survive 42 sec
   await selectPassage(page, "section-01", "section-01-p1");
   await page.evaluate(() => window.readerInteractions.holdDictionary());
   await page.getByRole("menuitem", { name: "Define", exact: true }).click();
-  await expect(page.locator(".reader-dictionary-popover")).toBeVisible();
+  await expect(
+    page
+      .getByRole("dialog")
+      .filter({ has: page.getByRole("button", { name: "Close definition" }) }),
+  ).toBeVisible();
   await navigate(page, "section-42");
   await page.evaluate(() => window.readerInteractions.finishDictionary());
-  await expect(page.locator(".reader-dictionary-popover")).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("dialog")
+      .filter({ has: page.getByRole("button", { name: "Close definition" }) }),
+  ).toHaveCount(0);
   await navigate(page, "section-01");
   const noteTarget = await page.evaluate(() => window.readerInteractions.cfi("long-note-link"));
   await navigate(page, noteTarget);
   await settlePassage(page);
   await (await chapter(page, "section-01")).locator("#long-note-link").click();
-  await expect(page.locator(".reader-footnote")).toBeVisible();
-  await expect(page.locator(".reader-footnote")).toContainText("Original long-spine survey note.");
+  await expect(page.getByRole("dialog", { name: "Footnote", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Footnote", exact: true })).toContainText(
+    "Original long-spine survey note.",
+  );
   await navigate(page, "section-21");
-  await expect(page.locator(".reader-footnote")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Footnote", exact: true })).toHaveCount(0);
   const illustration = (await chapter(page, "section-21")).locator("#long-media");
   await illustration.scrollIntoViewIfNeeded();
   await settlePassage(page);
@@ -253,13 +333,21 @@ test("selection, dictionary and illustration transients retire on eviction and b
   await selectPassage(page, "section-01", "section-01-p1");
   await page.evaluate(() => window.readerInteractions.holdDictionary());
   await page.getByRole("menuitem", { name: "Define", exact: true }).click();
-  await expect(page.locator(".reader-dictionary-popover")).toBeVisible();
+  await expect(
+    page
+      .getByRole("dialog")
+      .filter({ has: page.getByRole("button", { name: "Close definition" }) }),
+  ).toBeVisible();
   await page.evaluate(() =>
     window.readerInteractions.open("image-only", "continuous", "archive-b"),
   );
   await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
   await page.evaluate(() => window.readerInteractions.finishDictionary());
-  await expect(page.locator(".reader-dictionary-popover")).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("dialog")
+      .filter({ has: page.getByRole("button", { name: "Close definition" }) }),
+  ).toHaveCount(0);
   await expect(page.getByRole("menu", { name: "Highlight color" })).toHaveCount(0);
   const imageFrame = await chapter(page, "isolated");
   await imageFrame.locator("#isolated-image").focus();
@@ -270,10 +358,10 @@ test("selection, dictionary and illustration transients retire on eviction and b
   await expect(page.locator(".reader-illustration-viewer")).toHaveCount(0);
   const nested = await chapter(page, "nested");
   await nested.locator("#note-link").click();
-  await expect(page.locator(".reader-footnote")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Footnote", exact: true })).toBeVisible();
   await page.evaluate(() => window.readerInteractions.open("long-spine"));
   await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
-  await expect(page.locator(".reader-footnote")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Footnote", exact: true })).toHaveCount(0);
   expect((await page.evaluate(() => window.readerInteractions.metrics())).retiredListeners).toBe(0);
   expect(await page.evaluate(() => window.readerInteractions.errors())).toEqual([]);
   await page.evaluate(() => window.readerInteractions.dispose());

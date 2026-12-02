@@ -168,6 +168,27 @@
   --spacing-reader-note-status: 28px;
   --spacing-reader-note-footer: 48px;
   --leading-reader-note: 1.55;
+  --spacing-reader-definition-header: 56px;
+  --spacing-reader-definition-group-gap: 28px;
+  --spacing-reader-definition-group-pad: 20px;
+  --spacing-reader-definition-heading-gap: 5px;
+  --spacing-reader-definition-paragraph: 0.72em;
+  --spacing-reader-lookup-status: 96px;
+  --leading-reader-definition-copy: 1.6;
+  --spacing-reader-footnote-header: 42px;
+  --spacing-reader-footnote-image: 220px;
+  --spacing-reader-footnote-width: min(
+    var(--container-reader-side-standard),
+    calc(100vw - 2 * var(--spacing-reader-panel-edge))
+  );
+  --spacing-reader-footnote-height: min(420px, calc(100dvh - 2 * var(--spacing-reader-panel-edge)));
+  --spacing-reader-footnote-narrow-width: calc(100vw - 2 * var(--spacing-reader-compact-gap));
+  --spacing-reader-footnote-narrow-height: min(
+    440px,
+    calc(100dvh - 2 * var(--spacing-reader-compact-gap))
+  );
+  --leading-reader-footnote-copy: 1.62;
+  --text-underline-offset-reader-footnote: 0.16em;
   --container-reader-annotation-feedback: min(420px, calc(100vw - 32px));
   --container-reader-highlight-feedback: min(380px, calc(100% - 32px));
   --spacing-reader-stepper-value: 48px;
@@ -865,7 +886,11 @@
   );
   --color-reader-chrome-selected: color-mix(in srgb, var(--reader-focus) 14%, transparent);
   --color-reader-toolbar-border: color-mix(in srgb, var(--reader-line) 72%, transparent);
-  --color-reader-progress-border: color-mix(in srgb, var(--reader-line) 88%, transparent);
+  --color-reader-overlay-border: color-mix(in srgb, var(--reader-line) 88%, transparent);
+  --color-reader-lookup-divider: color-mix(in srgb, var(--reader-line) 82%, transparent);
+  --color-reader-lookup-close-hover: color-mix(in srgb, var(--reader-line) 42%, transparent);
+  --color-reader-lookup-error: var(--reader-danger, var(--error));
+  --color-reader-footnote-link: var(--reader-link, var(--reader-focus));
   --color-reader-overlay: color-mix(in srgb, var(--reader-bg) 96%, transparent);
   --color-reader-surface-hover: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
   --color-reader-panel: color-mix(in srgb, var(--reader-bg) 97%, transparent);
@@ -1174,6 +1199,20 @@
 }
 
 @custom-variant reader-panel-icon (& .icon-button);
+
+@custom-variant reader-footnote-narrow {
+  @media (max-width: 520px) {
+    @slot;
+  }
+}
+
+@utility text-align-inherit {
+  text-align: inherit;
+}
+
+@utility underline-offset-reader-footnote {
+  text-underline-offset: var(--text-underline-offset-reader-footnote);
+}
 
 @custom-variant reader-settings-short {
   @media (height <= 640px) {

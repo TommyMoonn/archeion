@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ReaderSidePanel } from "../../../src/features/reader/ReaderSidePanel";
 import { ReaderSideSurfaceLayer } from "../../../src/features/reader/ReaderSideSurfaceLayer";
+import { ReaderDictionaryPopover } from "../../../src/features/reader/ReaderDictionaryPopover";
 import { ReaderFootnotePopover } from "../../../src/features/reader/ReaderFootnotePopover";
 import { ReaderIllustrationViewer } from "../../../src/features/reader/ReaderIllustrationViewer";
 import "../../../src/styles/index.css";
@@ -13,6 +14,7 @@ export function mountWheelOverlay(
     | "annotations"
     | "navigation"
     | "settings"
+    | "dictionary"
     | "footnote"
     | "illustration"
     | "illustration-loading",
@@ -29,6 +31,7 @@ export function mountWheelOverlay(
     host.remove();
   };
   const paragraphs = Array.from({ length: 80 }, (_, i) => <p key={i}>Original surface row {i}.</p>);
+  const anchorRect = { left: 300, right: 400, top: 150, bottom: 170, width: 100, height: 20 };
   const canvas = document.createElement("canvas");
   canvas.width = 400;
   canvas.height = 600;
@@ -56,9 +59,34 @@ export function mountWheelOverlay(
             resource={kind === "illustration" ? resource : undefined}
             onClose={close}
           />
+        ) : kind === "dictionary" ? (
+          <ReaderDictionaryPopover
+            anchor={{ document, resolveRect: () => anchorRect }}
+            initialAnchorRect={anchorRect}
+            onDismiss={close}
+            onRetry={() => undefined}
+            state={{
+              status: "ready",
+              error: null,
+              requestRevision: 1,
+              results: [
+                {
+                  dictionaryId: "fixture",
+                  dictionaryName: "Fixture dictionary",
+                  displayHeadword: "Example",
+                  definitionTextBlocks: Array.from({ length: 80 }, (_, i) => `Definition ${i}.`),
+                  sourceAttribution: "Synthetic data",
+                },
+              ],
+              selectedTerm: "example",
+              selectionOwner: null,
+              truncated: false,
+            }}
+            viewerRef={{ current: host }}
+          />
         ) : kind === "footnote" ? (
           <ReaderFootnotePopover
-            anchorRect={{ left: 300, right: 400, top: 150, bottom: 170, width: 100, height: 20 }}
+            anchorRect={anchorRect}
             viewportRect={{
               left: 0,
               right: innerWidth,

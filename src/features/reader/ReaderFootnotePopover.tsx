@@ -2,11 +2,19 @@ import { X } from "lucide-react";
 import { createElement, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { IconButton } from "../../components/IconButton";
+import { Alert } from "../../components/ui/alert";
+import { Button } from "../../components/ui/button";
 import { useTransientSurfaceOwnership } from "../../utils/transientSurfaceOwnership";
 import type { EpubContentAction } from "./epubContentActions";
 import type { EpubFootnoteNode, ResolvedEpubFootnote } from "./epubFootnoteResolver";
 import { placeReaderFootnote, type ReaderFootnotePlacement } from "./readerContentActionAnchor";
 import type { ClientRect } from "./readerHighlightPaletteAnchor";
+import {
+  readerLookupCloseClass,
+  readerLookupFrameClass,
+  readerLookupHeaderClass,
+  readerLookupScrollClass,
+} from "./readerLookupPopoverStyles";
 import { trapReaderPopoverFocus } from "./readerPopoverFocus";
 import { useReaderSideSurfaceDismiss } from "./readerSideSurfaceDismissal";
 
@@ -75,8 +83,9 @@ export function ReaderFootnotePopover({
     <aside
       ref={popoverRef}
       aria-label="Footnote"
-      className="reader-footnote"
+      className={`reader-footnote ${readerLookupFrameClass} max-h-reader-footnote-height w-reader-footnote-width reader-footnote-narrow:max-h-reader-footnote-narrow-height reader-footnote-narrow:w-reader-footnote-narrow-width`}
       data-placement={placement.placement}
+      data-reader-lookup
       data-reader-ignore-shortcuts
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => trapReaderPopoverFocus(event, popoverRef.current)}
@@ -84,9 +93,12 @@ export function ReaderFootnotePopover({
       role="dialog"
       style={placementStyle(placement)}
     >
-      <header className="reader-footnote__header">
+      <header
+        className={`${readerLookupHeaderClass} min-h-reader-footnote-header pr-reader-panel-block pl-reader-panel-inset text-meta-only font-semibold text-reader-strong`}
+      >
         <span>Footnote</span>
         <IconButton
+          className={readerLookupCloseClass}
           label="Close footnote"
           onClick={() => dismissal.requestDismissal()}
           ref={closeRef}
@@ -95,8 +107,15 @@ export function ReaderFootnotePopover({
           <X aria-hidden="true" />
         </IconButton>
       </header>
-      <div className="reader-footnote__content">
-        {content ? renderNodes(content.nodes, onAction) : <p>{message}</p>}
+      <div
+        className={`${readerLookupScrollClass} ${content ? "reader-footnote-fragment" : ""} pb-reader-inset font-interface text-body-only leading-reader-footnote-copy`}
+        data-reader-footnote-scroll
+      >
+        {content ? (
+          renderNodes(content.nodes, onAction)
+        ) : (
+          <Alert className="wrap-normal">{message}</Alert>
+        )}
       </div>
     </aside>
   );
@@ -118,17 +137,27 @@ function renderNode(
     case "text":
       return node.text;
     case "image":
-      return <img alt={node.alt} className="reader-footnote__image" key={key} src={node.src} />;
+      return (
+        <img
+          alt={node.alt}
+          className="mx-auto my-reader-compact-gap block max-h-reader-footnote-image max-w-full object-contain"
+          key={key}
+          src={node.src}
+        />
+      );
     case "link":
       return (
-        <button
-          className="reader-footnote__link"
+        <Button
+          className="inline cursor-pointer rounded-none border-0 border-none border-current bg-transparent p-0 text-align-inherit text-reader-footnote-link underline underline-offset-reader-footnote keyboard-navigation:focus-visible:rounded-reader-search-mark keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-offset-2 keyboard-navigation:focus-visible:outline-reader-focus"
+          data-reader-footnote-link
           key={key}
           onClick={() => onAction(node.action)}
+          size={null}
           type="button"
+          variant={null}
         >
           {renderNodes(node.children, onAction)}
-        </button>
+        </Button>
       );
     case "element":
       return node.tag === "br"

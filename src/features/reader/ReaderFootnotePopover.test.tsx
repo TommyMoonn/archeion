@@ -50,9 +50,9 @@ describe("ReaderFootnotePopover", () => {
       );
     });
 
-    const popover = container.querySelector<HTMLElement>(".reader-footnote")!;
+    const popover = container.querySelector<HTMLElement>('[role="dialog"][aria-label="Footnote"]')!;
     const close = container.querySelector<HTMLButtonElement>('[aria-label="Close footnote"]')!;
-    const link = container.querySelector<HTMLButtonElement>(".reader-footnote__link")!;
+    const link = container.querySelector<HTMLButtonElement>("button[data-reader-footnote-link]")!;
     expect(popover.dataset.placement).toBe("below");
     expect(document.activeElement).toBe(close);
     act(() =>

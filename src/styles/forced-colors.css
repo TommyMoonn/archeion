@@ -83,8 +83,7 @@
     .reader-illustration-viewer,
     [data-reader-next-volume],
     [data-reader-panel],
-    .reader-footnote,
-    .reader-dictionary-popover,
+    [data-reader-lookup],
     .reader-content-action-feedback,
     [data-reader-annotation-feedback],
     [data-reader-highlight-feedback],
@@ -109,8 +108,7 @@
     .reader-illustration-viewer,
     [data-reader-next-volume],
     [data-reader-panel],
-    .reader-footnote,
-    .reader-dictionary-popover,
+    [data-reader-lookup],
     .reader-content-action-feedback,
     [data-reader-annotation-feedback],
     [data-reader-highlight-feedback],
@@ -319,9 +317,11 @@
   }
 
   /* Reader chrome keeps button glyphs in the system button color on hover. */
-  :is(#reader-toolbar .icon-button, button[aria-controls="reader-toolbar"]):hover:not(
-      :disabled
-    ):not([aria-disabled="true"]) {
+  :is(
+      #reader-toolbar .icon-button,
+      button[aria-controls="reader-toolbar"],
+      [data-reader-lookup] > header .icon-button
+    ):hover:not(:disabled):not([aria-disabled="true"]) {
     color: ButtonText;
   }
 
