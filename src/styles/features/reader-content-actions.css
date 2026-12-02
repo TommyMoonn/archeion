@@ -25,5 +25,5 @@
   border-radius: var(--radius-small);
   background: color-mix(in srgb, var(--reader-line) 45%, transparent);
   font-family: var(--font-mono);
-  font-size: var(--type-caption);
+  font-size: var(--text-caption);
 }

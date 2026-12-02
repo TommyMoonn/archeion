@@ -1,3 +1,4 @@
+/* Reader and standalone status surfaces share the smaller Reader type scale. */
 .reader-page,
 .reader-status-page {
   --text-caption: var(--text-reader-caption);
@@ -5,13 +6,6 @@
   --text-body: var(--text-reader-body);
   --text-body-large: var(--text-reader-body-large);
   --text-title-small: var(--text-reader-title-small);
-
-  /* Legacy aliases must resolve in this scope, not inherit their root value. */
-  --type-caption: var(--text-caption);
-  --type-meta: var(--text-meta);
-  --type-body: var(--text-body);
-  --type-body-large: var(--text-body-large);
-  --type-title-small: var(--text-title-small);
 }
 
 /* Toolbar measurement and inherited clearance also position the progress and side surfaces. */
@@ -25,29 +19,14 @@
   --reader-header-clearance: var(--reader-toolbar-height);
 }
 
-.epub-viewer {
-  position: relative;
-  width: 100%;
-  flex: 1;
-  height: auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  overscroll-behavior: none;
-  background: var(--reader-bg);
-}
-
-.epub-viewer__stage,
+/* epub.js creates the scroller and frames. Override its inline frame defaults
+ * while preserving the rendition and the styles inside each EPUB document. */
 .epub-viewer__stage > div {
   width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
   overscroll-behavior: none;
-}
-
-.epub-viewer__stage {
-  overflow: hidden;
 }
 
 .epub-viewer__stage iframe {
@@ -64,89 +43,11 @@
   overflow: hidden !important;
 }
 
-.epub-viewer[data-reader-mode="continuous"],
-.epub-viewer[data-reader-mode="continuous"] .epub-viewer__stage,
 .epub-viewer[data-reader-mode="continuous"] .epub-viewer__stage > div {
   overscroll-behavior-y: contain;
 }
 
-.epub-viewer__click-zone {
-  position: absolute;
-  z-index: 2;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  width: var(--reader-page-turn-zone-width, 48px);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.epub-viewer__click-zone-icon {
-  opacity: 0;
-  color: color-mix(in srgb, var(--reader-strong) 58%, transparent);
-  transition:
-    opacity var(--motion-duration-fast) var(--motion-ease-standard),
-    transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.epub-viewer__click-zone:hover .epub-viewer__click-zone-icon,
-.epub-viewer__click-zone:focus-visible .epub-viewer__click-zone-icon {
-  opacity: 0.65;
-  transform: translateX(0);
-}
-
-:root[data-focus-presentation="keyboard-navigation"] .epub-viewer__click-zone:focus-visible {
-  outline: 2px solid var(--reader-focus);
-  outline-offset: -2px;
-  box-shadow: inset 0 0 0 4px var(--reader-bg);
-}
-
-.epub-viewer__click-zone--previous {
-  left: 0;
-  justify-content: flex-start;
-  padding-left: min(22px, calc(var(--reader-page-turn-zone-width, 48px) / 4));
-}
-
-.epub-viewer__click-zone--previous .epub-viewer__click-zone-icon {
-  transform: translateX(6px);
-}
-
-.epub-viewer__click-zone--previous:hover .epub-viewer__click-zone-icon,
-.epub-viewer__click-zone--previous:focus-visible .epub-viewer__click-zone-icon {
-  transform: translateX(0);
-}
-
-:root[data-focus-presentation="keyboard-navigation"]
-  .epub-viewer__click-zone--previous:focus-visible {
-  box-shadow:
-    inset 0 0 0 4px var(--reader-bg),
-    inset 7px 0 var(--reader-focus);
-}
-
-.epub-viewer__click-zone--next {
-  right: 0;
-  justify-content: flex-end;
-  padding-right: min(22px, calc(var(--reader-page-turn-zone-width, 48px) / 4));
-}
-
-.epub-viewer__click-zone--next .epub-viewer__click-zone-icon {
-  transform: translateX(-6px);
-}
-
-.epub-viewer__click-zone--next:hover .epub-viewer__click-zone-icon,
-.epub-viewer__click-zone--next:focus-visible .epub-viewer__click-zone-icon {
-  transform: translateX(0);
-}
-
-:root[data-focus-presentation="keyboard-navigation"] .epub-viewer__click-zone--next:focus-visible {
-  box-shadow:
-    inset 0 0 0 4px var(--reader-bg),
-    inset -7px 0 var(--reader-focus);
-}
-
+/* epub.js draws search match decorations in its host SVG layer. */
 .epub-viewer .archeion-search-match-emphasis line {
   stroke: var(--reader-focus) !important;
   stroke-width: 3.5 !important;

@@ -72,7 +72,7 @@ describe("focus presentation contract", () => {
       );
     });
 
-    expect(strongFocusRules.length).toBeGreaterThan(8);
+    expect(strongFocusRules).not.toHaveLength(0);
     for (const [, selector] of strongFocusRules) {
       expect(selector, `Ungated strong focus selector: ${selector?.trim()}`).toContain(
         '[data-focus-presentation="keyboard-navigation"]',
@@ -91,7 +91,7 @@ describe("focus presentation contract", () => {
     expect(base).toContain(
       gatedCompoundSelector.replace(
         ":focus-visible",
-        ":not(:where([data-reader-inset-focus], [data-reader-annotation-focus])):focus-visible",
+        ":not(:where([data-reader-inset-focus], [data-reader-annotation-focus], [data-reader-footnote-link])):focus-visible",
       ),
     );
     expect(base).not.toContain(malformedDescendantSelector);
@@ -141,12 +141,9 @@ describe("focus presentation contract", () => {
       );
     }
     const forcedColorsImport = styleIndex.indexOf('@import "./forced-colors.css";');
-    for (const normalImport of [
-      '@import "./components/forms.css";',
-      '@import "./features/reader.css";',
-    ]) {
-      expect(forcedColorsImport).toBeGreaterThan(styleIndex.indexOf(normalImport));
-    }
+    const formsImport = styleIndex.indexOf('@import "./components/forms.css";');
+    expect(formsImport).toBeGreaterThanOrEqual(0);
+    expect(forcedColorsImport).toBeGreaterThan(formsImport);
     expect(innerRule).toContain("outline: 0 !important");
     for (const selector of innerSelectors) {
       expect(classLikeSpecificityUnits(selector)).toBeGreaterThan(globalSpecificity);

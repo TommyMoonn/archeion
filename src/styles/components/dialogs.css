@@ -17,13 +17,13 @@
 }
 
 html[data-motion="on"] :is(.dialog, .details-drawer, .quick-actions)[open]::backdrop {
-  animation: surface-backdrop-enter var(--surface-duration) var(--motion-ease-standard) both;
+  animation: surface-backdrop-enter var(--surface-duration) var(--ease-standard) both;
 }
 
 html[data-motion="on"]
   :is(.dialog, .details-drawer, .quick-actions)[open][data-surface-state="closing"]::backdrop {
   animation: surface-backdrop-exit var(--surface-exit-duration, var(--surface-duration))
-    var(--motion-ease-standard) forwards;
+    var(--ease-standard) forwards;
 }
 
 /* The first modal owns the scrim through nested routes. Native stacking stays intact. */

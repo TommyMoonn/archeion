@@ -223,18 +223,8 @@ vi.mock("./EpubViewer", async () => {
           <div className="epub-viewer__stage">
             <iframe data-testid="epub-viewer" title="EPUB rendition" />
           </div>
-          <button
-            aria-hidden="true"
-            className="epub-viewer__click-zone epub-viewer__click-zone--previous"
-            tabIndex={-1}
-            type="button"
-          />
-          <button
-            aria-hidden="true"
-            className="epub-viewer__click-zone epub-viewer__click-zone--next"
-            tabIndex={-1}
-            type="button"
-          />
+          <button aria-hidden="true" data-reader-page-turn="previous" tabIndex={-1} type="button" />
+          <button aria-hidden="true" data-reader-page-turn="next" tabIndex={-1} type="button" />
         </div>
       );
     }),
@@ -919,10 +909,10 @@ describe("ReaderPage Quick Actions", () => {
         const stage = rendered.container.querySelector<HTMLElement>(".epub-viewer__stage")!;
         const toolbar = rendered.container.querySelector<HTMLElement>("#reader-toolbar")!;
         const previousZone = rendered.container.querySelector<HTMLElement>(
-          ".epub-viewer__click-zone--previous",
+          '[data-reader-page-turn="previous"]',
         )!;
         const nextZone = rendered.container.querySelector<HTMLElement>(
-          ".epub-viewer__click-zone--next",
+          '[data-reader-page-turn="next"]',
         )!;
         const tocButton = rendered.container.querySelector<HTMLButtonElement>(
           'button[aria-label="Book navigation"]',
@@ -956,10 +946,10 @@ describe("ReaderPage Quick Actions", () => {
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
         expect(rendered.container.querySelector(".epub-viewer__stage")).toBe(stage);
         expect(rendered.container.querySelector("#reader-toolbar")).toBe(toolbar);
-        expect(rendered.container.querySelector(".epub-viewer__click-zone--previous")).toBe(
+        expect(rendered.container.querySelector('[data-reader-page-turn="previous"]')).toBe(
           previousZone,
         );
-        expect(rendered.container.querySelector(".epub-viewer__click-zone--next")).toBe(nextZone);
+        expect(rendered.container.querySelector('[data-reader-page-turn="next"]')).toBe(nextZone);
         expect(Array.from(geometry.keys(), (element) => element.getBoundingClientRect())).toEqual(
           before,
         );
@@ -1652,7 +1642,7 @@ describe("ReaderPage Quick Actions", () => {
       const controls = rendered.container.querySelector<HTMLElement>("[data-reader-controls]")!;
       const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
       const previousZone = rendered.container.querySelector<HTMLElement>(
-        ".epub-viewer__click-zone--previous",
+        '[data-reader-page-turn="previous"]',
       )!;
       const frame = getRenditionFrame();
 

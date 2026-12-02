@@ -41,10 +41,10 @@ test("desktop utility roles preserve legacy geometry and live theme scope", asyn
   const appProperties = {
     ...appColors,
     "font-family": "var(--font-ui)",
-    "font-size": "var(--type-control-label)",
-    "font-weight": "var(--type-control-label-weight)",
-    "line-height": "var(--type-control-label-line-height)",
-    height: "var(--control-height-standard)",
+    "font-size": "var(--text-control-label)",
+    "font-weight": "var(--text-control-label--font-weight)",
+    "line-height": "var(--text-control-label--line-height)",
+    height: "var(--spacing-control-standard)",
     "border-top-width": "var(--border-width)",
     "border-top-style": "solid",
     "border-top-color": "var(--line)",
@@ -75,14 +75,14 @@ test("desktop utility roles preserve legacy geometry and live theme scope", asyn
   await expect(previewProbe).toHaveCSS("background-color", "rgb(34, 40, 78)");
   await compareStyles(page.locator("#app-in-reader"), {
     ...appColors,
-    "font-size": "var(--type-control-label)",
+    "font-size": "var(--text-control-label)",
   });
   await compareStyles(page.locator("#reader-probe"), {
     "background-color": "var(--reader-bg)",
     color: "var(--reader-text)",
     "border-top-color": "var(--reader-line)",
     "font-family": "var(--font-display)",
-    "font-size": "var(--type-body)",
+    "font-size": "var(--text-body)",
   });
   await expect(page.locator("#reader-probe")).toHaveCSS("background-color", "rgb(238, 229, 210)");
   await expect(page.locator("#reader-probe")).toHaveCSS("font-size", "13px");

@@ -695,49 +695,49 @@ const EpubViewerComponent = forwardRef<EpubViewerHandle, EpubViewerProps>(functi
   return (
     <div
       ref={viewerRef}
-      className="epub-viewer"
+      className="epub-viewer group/reader-viewer relative h-auto w-full min-h-0 min-w-0 flex-1 overflow-hidden overscroll-none bg-reader-bg data-[reader-mode=continuous]:overscroll-y-contain"
       data-reader-mode={publicationMode}
       data-reader-theme={readerTheme.base}
     >
-      <div ref={containerRef} className="epub-viewer__stage" inert={interactionBlocked} />
-      {publicationMode === "paged" ? (
-        <Tooltip content="Previous page">
-          <button
-            aria-label="Previous page"
-            inert={interactionBlocked}
-            className="epub-viewer__click-zone epub-viewer__click-zone--previous"
-            onClick={() => handleClickZone("backward")}
-            tabIndex={-1}
-            type="button"
-          >
-            <span
-              aria-hidden="true"
-              className="epub-viewer__click-zone-icon icon-slot icon-slot--prominent"
-            >
-              <ChevronLeft />
-            </span>
-          </button>
-        </Tooltip>
-      ) : null}
-      {publicationMode === "paged" ? (
-        <Tooltip content="Next page">
-          <button
-            aria-label="Next page"
-            inert={interactionBlocked}
-            className="epub-viewer__click-zone epub-viewer__click-zone--next"
-            onClick={() => handleClickZone("forward")}
-            tabIndex={-1}
-            type="button"
-          >
-            <span
-              aria-hidden="true"
-              className="epub-viewer__click-zone-icon icon-slot icon-slot--prominent"
-            >
-              <ChevronRight />
-            </span>
-          </button>
-        </Tooltip>
-      ) : null}
+      <div
+        ref={containerRef}
+        className="epub-viewer__stage size-full min-h-0 min-w-0 overflow-hidden overscroll-none group-data-[reader-mode=continuous]/reader-viewer:overscroll-y-contain"
+        inert={interactionBlocked}
+      />
+      {publicationMode === "paged"
+        ? (["previous", "next"] as const).map((edge) => {
+            const previous = edge === "previous";
+            const label = previous ? "Previous page" : "Next page";
+            const Chevron = previous ? ChevronLeft : ChevronRight;
+            return (
+              <Tooltip content={label} key={edge}>
+                <button
+                  aria-label={label}
+                  className={`absolute inset-y-0 z-2 flex w-reader-page-turn cursor-pointer items-center border-0 bg-transparent p-0 keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:outline-reader-focus keyboard-navigation:focus-visible:-outline-offset-2 ${
+                    previous
+                      ? "left-0 justify-start pl-reader-page-turn-inset keyboard-navigation:focus-visible:reader-page-turn-previous-shadow"
+                      : "right-0 justify-end pr-reader-page-turn-inset keyboard-navigation:focus-visible:reader-page-turn-next-shadow"
+                  }`}
+                  data-reader-inset-focus=""
+                  data-reader-page-turn={edge}
+                  inert={interactionBlocked}
+                  onClick={() => handleClickZone(previous ? "backward" : "forward")}
+                  tabIndex={-1}
+                  type="button"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`icon-slot icon-slot--prominent text-reader-page-turn-icon opacity-0 transition-reader-page-turn reader-page-turn-revealed:translate-x-0 reader-page-turn-revealed:opacity-65 ${
+                      previous ? "translate-x-motion-small" : "-translate-x-motion-small"
+                    }`}
+                  >
+                    <Chevron />
+                  </span>
+                </button>
+              </Tooltip>
+            );
+          })
+        : null}
       {isLoading && !externalOpeningStatus ? <ReaderOpeningStatus /> : null}
       {footnote ? (
         <ReaderFootnotePopover

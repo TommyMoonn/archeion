@@ -131,7 +131,7 @@ a {
 @keyframes app-motion-disclosure-in {
   from {
     opacity: 0;
-    transform: translateX(calc(var(--motion-distance-small) * -0.66));
+    transform: translateX(calc(var(--spacing-motion-small) * -0.66));
   }
 
   to {

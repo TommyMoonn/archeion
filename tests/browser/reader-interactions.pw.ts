@@ -4,6 +4,98 @@ async function openSurface(page: Page) {
   await page.goto("/tests/browser/fixtures/reader-interactions.html");
   await expect.poll(() => page.evaluate(() => window.readerInteractions?.ready())).toBe(true);
 }
+for (const forcedColors of ["none", "active"] as const) {
+  test(`page-turn edges follow the viewport and show inset keyboard focus in ${forcedColors} colors`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors, reducedMotion: "reduce" });
+    await openSurface(page);
+    await page.evaluate(async () => {
+      const root = document.querySelector<HTMLElement>("#root")!;
+      root.classList.add("reader-page");
+      root.dataset.readerTheme = "sepia";
+      Object.assign(root.style, { width: "560px", height: "420px" });
+      document.documentElement.style.fontSize = "150%";
+      await window.readerInteractions.open("nested-prose", "paged");
+    });
+    await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
+    const stage = page.locator(".epub-viewer__stage");
+    const previous = page.getByRole("button", { name: "Previous page" });
+    const next = page.getByRole("button", { name: "Next page" });
+    const viewport = await stage.boundingBox();
+    expect(viewport).toMatchObject({ width: 560, height: 420 });
+    if (!viewport) throw new Error("Reader stage is unavailable");
+    const systemColors = await page.evaluate(() => {
+      const sample = document.body.appendChild(document.createElement("span"));
+      sample.style.color = "Highlight";
+      const highlight = getComputedStyle(sample).color;
+      sample.style.color = "ButtonText";
+      const buttonText = getComputedStyle(sample).color;
+      sample.remove();
+      return { highlight, buttonText };
+    });
+    const readerColors = await stage.evaluate((element) => {
+      const sample = element.appendChild(document.createElement("span"));
+      sample.style.color = "var(--reader-focus)";
+      const focus = getComputedStyle(sample).color;
+      sample.style.color = "var(--reader-bg)";
+      const background = getComputedStyle(sample).color;
+      sample.remove();
+      return { focus, background };
+    });
+
+    for (const [zone, x, shadowOffset] of [
+      [previous, viewport.x, "7px"],
+      [next, viewport.x + viewport.width - 48, "-7px"],
+    ] as const) {
+      await expect(zone).toHaveAttribute("tabindex", "-1");
+      await expect.poll(() => zone.boundingBox()).toEqual({ ...viewport, x, width: 48 });
+      const icon = zone.locator(':scope > [aria-hidden="true"]');
+      await expect(icon).toHaveCSS("opacity", "0");
+      await zone.hover();
+      await expect(icon).toHaveCSS("opacity", "0.65");
+      if (forcedColors === "active") {
+        await expect(icon).toHaveCSS("color", systemColors.buttonText);
+      }
+      await expect(zone).toHaveCSS("outline-style", "none");
+
+      await page.mouse.move(viewport.x + 80, viewport.y + 8);
+      await page.evaluate(() => {
+        document.documentElement.dataset.focusPresentation = "keyboard-navigation";
+      });
+      await zone.focus();
+      await expect(zone).toBeFocused();
+      await expect(zone).toHaveCSS(
+        "outline-color",
+        forcedColors === "active" ? systemColors.highlight : readerColors.focus,
+      );
+      await expect(zone).toHaveCSS("outline-style", "solid");
+      await expect(zone).toHaveCSS("outline-width", "2px");
+      await expect(zone).toHaveCSS("outline-offset", "-2px");
+      await expect(icon).toHaveCSS("opacity", "0.65");
+      if (forcedColors === "active") {
+        await expect(zone).toHaveCSS("box-shadow", "none");
+      } else {
+        await expect(zone).toHaveCSS(
+          "box-shadow",
+          `${readerColors.background} 0px 0px 0px 4px inset, ${readerColors.focus} ${shadowOffset} 0px 0px 0px inset`,
+        );
+      }
+      await expect.poll(() => zone.boundingBox()).toEqual({ ...viewport, x, width: 48 });
+      await zone.blur();
+    }
+
+    await page.evaluate(() => window.readerInteractions.open("nested-prose", "continuous"));
+    await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
+    await expect(previous).toHaveCount(0);
+    await expect(next).toHaveCount(0);
+    for (const host of [page.locator(".epub-viewer"), stage, stage.locator(".epub-container")]) {
+      await expect(host).toHaveCSS("overscroll-behavior-x", "none");
+      await expect(host).toHaveCSS("overscroll-behavior-y", "contain");
+    }
+  });
+}
+
 async function chapter(page: Page, title: string) {
   for (const frame of page.frames()) if ((await frame.title()) === title) return frame;
   throw new Error(`Synthetic chapter not mounted: ${title}`);

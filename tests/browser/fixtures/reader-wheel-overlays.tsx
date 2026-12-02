@@ -21,7 +21,7 @@ export function mountWheelOverlay(
 ) {
   const host = document.body.appendChild(document.createElement("div"));
   host.style.cssText =
-    "position:fixed;inset:0;z-index:20;pointer-events:none;--reader-header-clearance:0px;--reader-bg:white;--reader-text:black;--reader-line:gray;--type-body:16px;--font-ui:serif";
+    "position:fixed;inset:0;z-index:20;pointer-events:none;--reader-header-clearance:0px;--reader-bg:white;--reader-text:black;--reader-line:gray;--text-body:16px;--font-ui:serif";
   const root = createRoot(host);
   let closed = false;
   const close = () => {

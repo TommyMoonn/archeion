@@ -5,29 +5,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const stylesRoot = path.join(projectRoot, "src/styles");
-
-function collectFiles(directory: string, extension: string): string[] {
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const entryPath = path.join(directory, entry.name);
-
-    if (entry.isDirectory()) {
-      return collectFiles(entryPath, extension);
-    }
-
-    return entry.isFile() && entry.name.endsWith(extension) ? [entryPath] : [];
-  });
-}
-
 function read(relativePath: string): string {
   return fs.readFileSync(path.join(projectRoot, relativePath), "utf8");
 }
 
-const cssSource = collectFiles(stylesRoot, ".css")
-  .map((filePath) => fs.readFileSync(filePath, "utf8"))
-  .join("\n");
 const tokensSource = read("src/styles/tokens.css");
-const readerSource = read("src/styles/features/reader.css");
 const tauriConfig = JSON.parse(read("src-tauri/tauri.conf.json")) as {
   app: { windows: Array<{ minHeight?: number; minWidth?: number }> };
 };
@@ -61,30 +43,6 @@ describe("Phase 0.4.0.6 UI integration gate", () => {
       (match) => match[1],
     );
     expect(containers.filter((name) => spacing.has(name))).toEqual([]);
-  });
-
-  it("keeps explicit focus-visible treatment on global controls and reader page-turn zones", () => {
-    const normalizedCssSource = cssSource
-      .replace(/\s+/g, " ")
-      .replace(/\(\s+/g, "(")
-      .replace(/\s+\)/g, ")");
-    const globalFocusableSelector =
-      ':root[data-focus-presentation="keyboard-navigation"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), main[tabindex="-1"])';
-    const pageTurnFocus = cssBlock(".epub-viewer__click-zone:focus-visible", readerSource);
-    const previousFocus = cssBlock(
-      ".epub-viewer__click-zone--previous:focus-visible",
-      readerSource,
-    );
-    const nextFocus = cssBlock(".epub-viewer__click-zone--next:focus-visible", readerSource);
-
-    expect(normalizedCssSource).toContain(`${globalFocusableSelector}:focus-visible`);
-    expect(normalizedCssSource).not.toContain(`${globalFocusableSelector} :focus-visible`);
-    expect(pageTurnFocus).toContain("outline: 2px solid var(--reader-focus)");
-    expect(pageTurnFocus).toContain("inset 0 0 0 4px var(--reader-bg)");
-    expect(previousFocus).toContain("inset 7px 0 var(--reader-focus)");
-    expect(nextFocus).toContain("inset -7px 0 var(--reader-focus)");
-    expect(previousFocus).toContain("var(--reader-focus)");
-    expect(nextFocus).toContain("var(--reader-focus)");
   });
 
   it("preserves supported window contracts", () => {

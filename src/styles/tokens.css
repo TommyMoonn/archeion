@@ -215,9 +215,13 @@
   --tracking-reader-panel-eyebrow: 0.08em;
   --blur-reader-panel: 10px;
   --spacing-reader-panel-message: 24px;
+  --spacing-reader-page-turn: 48px;
+  --spacing-reader-page-turn-inset: calc(var(--spacing-reader-page-turn) / 4);
+  --spacing-reader-page-turn-focus-surround: 4px;
+  --spacing-reader-page-turn-focus-edge: 7px;
   --spacing-reader-panel-message-gap: 7px;
   --spacing-reader-panel-message-min: 220px;
-  --container-reader-panel-message: 240px;
+  --container-reader-panel-message-copy: 240px;
 
   /* Pixel geometry stays pixel-based; the standard spacing scale is rem-based. */
   --spacing-status-inset: 32px;
@@ -919,6 +923,7 @@
   --color-reader-next-volume-hover: color-mix(in srgb, var(--reader-muted) 68%, var(--reader-line));
   --color-reader-text: var(--reader-text);
   --color-reader-strong: var(--reader-strong);
+  --color-reader-page-turn-icon: color-mix(in srgb, var(--reader-strong) 58%, transparent);
   --color-reader-muted: var(--reader-muted);
   --color-reader-focus: var(--reader-focus);
   --color-reader-danger: var(--reader-danger);
@@ -1018,11 +1023,9 @@
 
 /* Keep shared animation definitions available to legacy CSS as well as utilities. */
 @theme static inline {
-  --animate-details-enter: details-drawer-enter var(--surface-duration) var(--motion-ease-standard);
-  --animate-details-exit: details-drawer-exit var(--surface-duration) var(--motion-ease-standard)
-    forwards;
-  --animate-archive-slide: archive-panel-slide var(--motion-duration-slow)
-    var(--motion-ease-standard);
+  --animate-details-enter: details-drawer-enter var(--surface-duration) var(--ease-standard);
+  --animate-details-exit: details-drawer-exit var(--surface-duration) var(--ease-standard) forwards;
+  --animate-archive-slide: archive-panel-slide var(--motion-duration-slow) var(--ease-standard);
 
   @keyframes archive-panel-slide {
     from {
@@ -1057,7 +1060,7 @@
     }
   }
   --animate-tooltip-enter: app-tooltip-bounce-in var(--motion-duration-emphasized)
-    var(--motion-ease-standard);
+    var(--ease-standard);
   @keyframes app-tooltip-bounce-in {
     0% {
       opacity: 0;
@@ -1072,13 +1075,11 @@
       transform: scale(1);
     }
   }
-  --animate-dialog-enter: dialog-presence-enter var(--surface-duration) var(--motion-ease-standard);
-  --animate-dialog-exit: dialog-exit var(--surface-exit-duration) var(--motion-ease-standard)
+  --animate-dialog-enter: dialog-presence-enter var(--surface-duration) var(--ease-standard);
+  --animate-dialog-exit: dialog-exit var(--surface-exit-duration) var(--ease-standard) forwards;
+  --animate-quick-actions-enter: quick-actions-enter var(--surface-duration) var(--ease-standard);
+  --animate-quick-actions-exit: quick-actions-exit var(--surface-duration) var(--ease-standard)
     forwards;
-  --animate-quick-actions-enter: quick-actions-enter var(--surface-duration)
-    var(--motion-ease-standard);
-  --animate-quick-actions-exit: quick-actions-exit var(--surface-duration)
-    var(--motion-ease-standard) forwards;
 
   @keyframes quick-actions-enter {
     from {
@@ -1151,7 +1152,28 @@
   }
 }
 
+/* Page turns keep the native hover state on touch-enabled Reader windows. */
+@custom-variant reader-page-turn-revealed (:where([data-reader-page-turn]):is(:hover, :focus-visible) > &);
+
 /* These utilities have no native Tailwind theme namespace. */
+@utility transition-reader-page-turn {
+  transition:
+    opacity var(--motion-duration-fast) var(--ease-standard),
+    translate var(--motion-duration-fast) var(--ease-standard);
+}
+
+@utility reader-page-turn-previous-shadow {
+  box-shadow:
+    inset 0 0 0 var(--spacing-reader-page-turn-focus-surround) var(--reader-bg),
+    inset var(--spacing-reader-page-turn-focus-edge) 0 var(--reader-focus);
+}
+
+@utility reader-page-turn-next-shadow {
+  box-shadow:
+    inset 0 0 0 var(--spacing-reader-page-turn-focus-surround) var(--reader-bg),
+    inset calc(-1 * var(--spacing-reader-page-turn-focus-edge)) 0 var(--reader-focus);
+}
+
 @utility reader-header-clearance {
   padding-block-start: var(--reader-header-clearance);
 }
@@ -1364,13 +1386,9 @@
 
 @utility pl-reader-chapter-indent {
   padding-left: calc(
-    var(--spacing-reader-panel-edge) + var(--reader-chapter-depth) *
+    var(--spacing-reader-panel-edge) + var(--reader-chapter-depth, 0) *
       var(--spacing-reader-float-inset)
   );
-}
-
-@utility max-w-reader-panel-message-copy {
-  max-width: var(--container-reader-panel-message);
 }
 
 @utility reader-panel-sheen {
@@ -1388,19 +1406,19 @@
 }
 
 @utility left-reader-seek-position {
-  left: var(--reader-progress-preview-position);
+  left: var(--reader-progress-preview-position, 0%);
 }
 
 @utility top-reader-seek-position {
-  top: var(--reader-progress-preview-position);
+  top: var(--reader-progress-preview-position, 0%);
 }
 
 @utility left-reader-progress-preview {
-  left: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position));
+  left: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position, 0%));
 }
 
 @utility top-reader-progress-preview {
-  top: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position));
+  top: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position, 0%));
 }
 
 @utility top-reader-progress-preview-offset {
@@ -1462,8 +1480,8 @@
 
 @utility transition-field-focus {
   transition:
-    border-color var(--motion-duration-standard) var(--motion-ease-standard),
-    box-shadow var(--motion-duration-standard) var(--motion-ease-standard);
+    border-color var(--motion-duration-standard) var(--ease-standard),
+    box-shadow var(--motion-duration-standard) var(--ease-standard);
 }
 
 @utility dialog-width-metadata {
@@ -1600,11 +1618,11 @@
 }
 
 @utility archive-slide-forward {
-  --archive-panel-slide-offset: var(--motion-distance-small);
+  --archive-panel-slide-offset: var(--spacing-motion-small);
 }
 
 @utility archive-slide-back {
-  --archive-panel-slide-offset: calc(-1 * var(--motion-distance-small));
+  --archive-panel-slide-offset: calc(-1 * var(--spacing-motion-small));
 }
 
 @utility grid-rows-archive-row {
@@ -1666,8 +1684,8 @@
 
 @utility transition-filename-suffix {
   transition:
-    border-inline-start-color var(--motion-duration-standard) var(--motion-ease-standard),
-    color var(--motion-duration-standard) var(--motion-ease-standard);
+    border-inline-start-color var(--motion-duration-standard) var(--ease-standard),
+    color var(--motion-duration-standard) var(--ease-standard);
 }
 
 @utility duration-fast {
@@ -1983,75 +2001,19 @@
   background: color-mix(in srgb, var(--text-strong) 1.8%, transparent);
 }
 
-/* Runtime properties and temporary aliases for unmigrated desktop CSS. */
+/* Runtime properties for desktop appearance and layout. */
 :root {
   color-scheme: dark;
   --font-ui: var(--font-ui-default);
   --font-display: var(--font-display-default);
 
-  --type-caption: var(--text-caption);
-  --type-caption-line-height: var(--text-caption--line-height);
-  --type-caption-weight: var(--text-caption--font-weight);
-  --type-meta: var(--text-meta);
-  --type-meta-line-height: var(--text-meta--line-height);
-  --type-body: var(--text-body);
-  --type-body-large: var(--text-body-large);
-  --type-body-large-line-height: var(--text-body-large--line-height);
-  --type-body-large-weight: var(--text-body-large--font-weight);
-  --type-title-small: var(--text-title-small);
-  --type-title-small-line-height: var(--text-title-small--line-height);
-  --type-title-small-weight: var(--text-title-small--font-weight);
-  --type-title: var(--text-title);
-  --type-title-line-height: var(--text-title--line-height);
-  --type-title-weight: var(--text-title--font-weight);
-  --type-heading: var(--text-heading);
-  --type-heading-line-height: var(--text-heading--line-height);
-  --type-heading-weight: var(--text-heading--font-weight);
-  --type-dialog-title: var(--text-dialog-title);
-  --type-dialog-title-line-height: var(--text-dialog-title--line-height);
-  --type-dialog-title-weight: var(--text-dialog-title--font-weight);
-  --type-dialog-title-letter-spacing: var(--text-dialog-title--letter-spacing);
-  --type-section-title: var(--text-section-title);
-  --type-section-title-line-height: var(--text-section-title--line-height);
-  --type-section-title-weight: var(--text-section-title--font-weight);
-  --type-section-title-letter-spacing: var(--text-section-title--letter-spacing);
-  --type-page-title: var(--text-page-title);
-  --type-page-title-line-height: var(--text-page-title--line-height);
-  --type-page-title-weight: var(--text-page-title--font-weight);
-  --type-page-title-letter-spacing: var(--text-page-title--letter-spacing);
-  --type-display-compact: var(--text-display-compact);
-  --type-display-medium: var(--text-display-medium);
-  --type-application-title: var(--text-application-title);
-  --type-application-title-line-height: var(--text-application-title--line-height);
-  --type-application-title-weight: var(--text-application-title--font-weight);
-  --type-application-title-letter-spacing: var(--text-application-title--letter-spacing);
-  --type-control-label: var(--text-control-label);
-  --type-control-label-line-height: var(--text-control-label--line-height);
-  --type-control-label-weight: var(--text-control-label--font-weight);
-  --type-body-supporting: var(--text-body-supporting);
-  --type-body-supporting-line-height: var(--text-body-supporting--line-height);
-  --type-body-supporting-weight: var(--text-body-supporting--font-weight);
-  --type-code: var(--text-code);
-  --type-code-line-height: var(--text-code--line-height);
-  --type-code-weight: var(--text-code--font-weight);
-  --type-display-line-height: var(--leading-display);
-  --type-display-weight: var(--font-weight-regular);
-  --type-display-letter-spacing: var(--tracking-display);
-
-  --icon-slot-standard: var(--spacing-icon-slot-standard);
-  --control-height-compact: var(--spacing-control-compact);
-  --control-height-standard: var(--spacing-control-standard);
-  --control-height-prominent: var(--spacing-control-prominent);
-
   font-family: var(--font-ui);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
-  --surface-border: var(--line);
   --backdrop: color-mix(in srgb, var(--darkening) 38%, transparent);
 
   --sidebar-width: var(--spacing-sidebar-expanded);
-  --sidebar-collapsed-width: var(--spacing-sidebar-collapsed);
   --collection-content-offset: var(--spacing-collection-comfortable);
 
   --motion-duration-fast: 0ms;
@@ -2060,8 +2022,6 @@
   --motion-duration-emphasized: 0ms;
   --motion-duration-view: 0ms;
   --motion-duration-loop: 0ms;
-  --motion-ease-standard: var(--ease-standard);
-  --motion-distance-small: var(--spacing-motion-small);
 }
 
 html[data-density="compact"] {
@@ -2157,7 +2117,7 @@ html[data-density="compact"] {
 }
 
 @utility transition-background {
-  transition: background var(--motion-duration-standard) var(--motion-ease-standard);
+  transition: background var(--motion-duration-standard) var(--ease-standard);
 }
 
 @custom-variant about-narrow {
@@ -2186,8 +2146,8 @@ html[data-density="compact"] {
 
 @utility details-cover-action-transition {
   transition:
-    opacity var(--motion-duration-fast) var(--motion-ease-standard),
-    transform var(--motion-duration-fast) var(--motion-ease-standard);
+    opacity var(--motion-duration-fast) var(--ease-standard),
+    transform var(--motion-duration-fast) var(--ease-standard);
 }
 
 @utility details-metadata-columns {
@@ -2283,7 +2243,7 @@ html[data-density="compact"] {
 }
 
 @utility menu-item-columns {
-  grid-template-columns: var(--icon-slot-standard) minmax(0, 1fr);
+  grid-template-columns: var(--spacing-icon-slot-standard) minmax(0, 1fr);
 }
 
 /* Shared shell and identity retain the original inclusive thresholds. */
@@ -2315,18 +2275,18 @@ html[data-density="compact"] {
 @utility sidebar-nav-padding {
   padding-inline: calc(
     (
-        var(--sidebar-collapsed-width) - 2 * var(--spacing-sidebar-collapsed-inset) -
-          var(--border-width) - var(--icon-slot-standard)
+        var(--spacing-sidebar-collapsed) - 2 * var(--spacing-sidebar-collapsed-inset) -
+          var(--border-width) - var(--spacing-icon-slot-standard)
       ) /
       2
   );
 }
 @utility sidebar-nav-columns {
-  grid-template-columns: var(--icon-slot-standard) minmax(0, 1fr);
+  grid-template-columns: var(--spacing-icon-slot-standard) minmax(0, 1fr);
 }
 @utility sidebar-nav-collapsed-columns {
   grid-template-columns: calc(
-    var(--sidebar-collapsed-width) - 2 * var(--spacing-sidebar-collapsed-inset) -
+    var(--spacing-sidebar-collapsed) - 2 * var(--spacing-sidebar-collapsed-inset) -
       var(--border-width)
   );
 }

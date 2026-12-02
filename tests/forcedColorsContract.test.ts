@@ -45,7 +45,6 @@ function normalizeSelectorWhitespace(source: string): string {
 const forcedColorsSource = read("src/styles/forced-colors.css");
 const forcedColorsBlock = cssBlock("@media (forced-colors: active)", forcedColorsSource);
 const formsSource = read("src/styles/components/forms.css");
-const readerSource = read("src/styles/features/reader.css");
 const auditedErrorSources = [
   ["application startup", "src/app/App.tsx", /data-tone="error" role="alert"/],
   [
@@ -159,26 +158,6 @@ describe("forced-colors and focus visibility contract", () => {
     );
   });
 
-  it("gives Reader page-turn focus two controlled colors without changing its geometry", () => {
-    const pageTurnFocus = cssBlock(".epub-viewer__click-zone:focus-visible", readerSource);
-    const previousFocus = cssBlock(
-      ".epub-viewer__click-zone--previous:focus-visible",
-      readerSource,
-    );
-    const nextFocus = cssBlock(".epub-viewer__click-zone--next:focus-visible", readerSource);
-
-    expect(pageTurnFocus).toContain("outline: 2px solid var(--reader-focus)");
-    expect(pageTurnFocus).toContain("inset 0 0 0 4px var(--reader-bg)");
-    expect(previousFocus).toContain("var(--reader-bg)");
-    expect(previousFocus).toContain("var(--reader-focus)");
-    expect(nextFocus).toContain("var(--reader-bg)");
-    expect(nextFocus).toContain("var(--reader-focus)");
-    for (const contract of [pageTurnFocus, previousFocus, nextFocus]) {
-      expect(contract).not.toMatch(/\b(?:width|height|padding)\s*:/);
-      expect(contract).not.toMatch(/\b(?:transition|animation)\s*:/);
-    }
-  });
-
   it("keeps wrapper focus singular while standalone native controls retain the global ring", () => {
     const normalizedForcedColors = normalizeSelectorWhitespace(forcedColorsSource);
     const wrapperSelectors = [
@@ -203,24 +182,16 @@ describe("forced-colors and focus visibility contract", () => {
     );
   });
 
-  it("keeps wrapper-owned and reader focus visible without shadow-only treatment", () => {
-    const normalizedReaderSource = normalizeSelectorWhitespace(readerSource);
+  it("keeps wrapper-owned focus visible without shadow-only treatment", () => {
     const focusContracts = [
       cssBlock(
         ':root[data-focus-presentation="keyboard-navigation"] .form-field input:focus-visible,\n:root[data-focus-presentation="keyboard-navigation"] .form-field select:focus-visible',
         formsSource,
       ),
     ];
-    const readerFocusContracts = [
-      cssBlock(".epub-viewer__click-zone:focus-visible", normalizedReaderSource),
-    ];
 
     for (const contract of focusContracts) {
       expect(contract).toContain("outline: 2px solid var(--focus)");
-      expect(contract).not.toMatch(/outline:\s*(?:0|none)/);
-    }
-    for (const contract of readerFocusContracts) {
-      expect(contract).toContain("outline: 2px solid var(--reader-focus)");
       expect(contract).not.toMatch(/outline:\s*(?:0|none)/);
     }
   });

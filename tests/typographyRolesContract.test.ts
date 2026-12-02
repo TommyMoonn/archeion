@@ -88,7 +88,7 @@ describe("typography role ownership", () => {
     expect(fontSizes.length).toBeGreaterThan(0);
     const unowned = fontSizes.filter((value) => {
       if (!value) return true;
-      if (value.startsWith("var(--type-") || value === "var(--icon-glyph-size)") return false;
+      if (value === "var(--icon-glyph-size)") return false;
       const role = value.match(/^var\((--text-[\w-]+)\)$/)?.[1];
       return (
         !role || !customProperty(tokens, role) || !customProperty(tokens, `${role}--line-height`)
@@ -102,12 +102,13 @@ describe("typography role ownership", () => {
     const weights = [...featureCss.matchAll(/^\s*font-weight:\s*([^;]+);/gm)].map((match) =>
       match[1]?.trim(),
     );
-    expect(weights.length).toBeGreaterThan(0);
-    expect(
-      weights.every(
-        (value) => value?.startsWith("var(--type-") || value?.startsWith("var(--font-weight-"),
-      ),
-    ).toBe(true);
+    const unowned = weights.filter((value) => {
+      const token = value?.match(
+        /^var\((--(?:font-weight-[\w-]+|text-[\w-]+--font-weight))\)$/,
+      )?.[1];
+      return !token || !customProperty(tokens, token);
+    });
+    expect(unowned).toEqual([]);
   });
 
   it("keeps Reader content typography outside application token ownership", () => {

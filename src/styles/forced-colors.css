@@ -331,6 +331,10 @@
     border-color: ButtonText;
   }
 
+  [data-reader-page-turn]:hover > .icon-slot {
+    color: ButtonText;
+  }
+
   :root[data-focus-presentation="keyboard-navigation"] [data-reader-inset-focus]:focus-visible {
     outline-offset: -2px;
   }
