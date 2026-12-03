@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { resolvedColor } from "./resolved-color";
 
 const pinned = [
   "Book serif (Default)",
@@ -156,16 +157,21 @@ test("Reader theme and font popups use the sepia palette inside a custom applica
   await page.evaluate(() =>
     window.readerFontFixture.updateApplication({ readerTheme: { kind: "builtin", id: "sepia" } }),
   );
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(34, 40, 78)");
+  const body = page.locator("body");
+  const applicationBackground = await resolvedColor(body, "var(--surface-main)");
+  await expect(body).toHaveCSS("background-color", applicationBackground);
   const panel = page.getByRole("complementary", { name: "Reader settings" });
   const theme = panel.getByRole("combobox", { name: "Reader theme", exact: true });
-  const readerBackground = await page
-    .locator("main")
-    .evaluate((element) => getComputedStyle(element).backgroundColor);
+  const reader = page.getByRole("main");
+  const readerBackground = await resolvedColor(reader, "var(--reader-bg)");
+  const readerSurface = await resolvedColor(reader, "var(--reader-surface)");
+  expect(readerBackground).not.toBe(applicationBackground);
+  expect(readerSurface).not.toBe(applicationBackground);
+  await expect(reader).toHaveCSS("background-color", readerBackground);
   await theme.click();
   const themeList = panel.getByRole("listbox");
   await expect(themeList).toHaveCSS("background-color", readerBackground);
-  await expect(theme).toHaveCSS("background-color", "rgb(228, 216, 192)");
+  await expect(theme).toHaveCSS("background-color", readerSurface);
   await expect(themeList.getByRole("option", { name: "Sepia", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -189,20 +195,12 @@ test("Reader theme and font popups use the sepia palette inside a custom applica
 test("Reader spacing and text-size controls retain their pointer states", async ({ page }) => {
   await openReader(page);
   const panel = page.getByRole("complementary", { name: "Reader settings" });
-  const theme = panel.getByRole("combobox", { name: "Reader theme", exact: true });
   const increase = panel.getByRole("button", { name: "Increase text size", exact: true });
   const normal = panel.getByRole("radio", { name: "Normal", exact: true });
   const airy = panel.getByRole("radio", { name: "Airy", exact: true });
-  const { surface, text, pressed } = await theme.evaluate((element) => {
-    const style = getComputedStyle(element);
-    const probe = document.createElement("span");
-    probe.style.backgroundColor =
-      "color-mix(in srgb, var(--reader-surface) 78%, var(--reader-text) 14%)";
-    element.appendChild(probe);
-    const pressed = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return { surface: style.backgroundColor, text: style.color, pressed };
-  });
+  const surface = await resolvedColor(panel, "var(--reader-surface)");
+  const text = await resolvedColor(panel, "var(--reader-text)");
+  const strong = await resolvedColor(panel, "var(--reader-strong)");
   await increase.hover();
   await expect(increase).toHaveCSS("color", text);
   await expect(increase).toHaveCSS("background-color", surface);
@@ -213,7 +211,8 @@ test("Reader spacing and text-size controls retain their pointer states", async 
   await expect(airy).toHaveCSS("background-color", surface);
   await page.mouse.down();
   try {
-    await expect(airy).toHaveCSS("background-color", pressed);
+    await expect(airy).not.toHaveCSS("background-color", surface);
+    await expect(airy).toHaveCSS("color", strong);
   } finally {
     await page.mouse.up();
   }

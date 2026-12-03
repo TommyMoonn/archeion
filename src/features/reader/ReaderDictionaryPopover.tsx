@@ -269,7 +269,10 @@ export function ReaderDictionaryPopover({
           </p>
         ) : null}
         {state.status === "error" ? (
-          <Alert className={`${dictionaryStatusClass} wrap-normal text-reader-lookup-error`}>
+          <Alert
+            className={`${dictionaryStatusClass} wrap-normal text-reader-lookup-error`}
+            data-tone="error"
+          >
             <p className="m-0">{state.error ?? "The definition could not be loaded."}</p>
             <Button onClick={onRetry} size="compact" variant="secondary">
               Try again

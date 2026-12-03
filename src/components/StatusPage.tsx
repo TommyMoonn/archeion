@@ -15,7 +15,7 @@ export function StatusPage({
           ? "bg-reader-bg text-reader-muted"
           : "bg-canvas-deep text-muted [&>h1]:text-text-strong [&>p:not([data-status-code])]:text-muted",
         Element === "section" ? "min-h-0" : "min-h-dvh",
-        className ?? "status-page",
+        className,
       )}
       {...props}
     />

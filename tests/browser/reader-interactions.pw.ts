@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { resolvedColor } from "./resolved-color";
 
 async function openSurface(page: Page) {
   await page.goto("/tests/browser/fixtures/reader-interactions.html");
@@ -436,6 +437,26 @@ test("selection palette accepts keyboard color navigation and launches the note 
   await page.keyboard.press("Enter");
   await expect.poll(() => page.evaluate(() => window.readerInteractions.note())).toBe("new-note");
   await expect(palette).toHaveCount(0);
+});
+
+test("definition lookup failure uses system error colors and retries in place", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" });
+  await openSurface(page);
+  await page.evaluate(() => window.readerInteractions.failNextDictionary());
+  await selectPassage(page, "section-01", "section-01-p1");
+  await page.getByRole("menuitem", { name: "Define", exact: true }).click();
+  const definition = page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("button", { name: "Close definition" }) });
+  const error = definition.getByRole("alert");
+  await expect(error).toBeVisible();
+  await expect(error).toHaveCSS("background-color", await resolvedColor(error, "Mark"));
+  await expect(error).toHaveCSS("color", await resolvedColor(error, "MarkText"));
+  await error.getByRole("button", { name: "Try again" }).click();
+  await expect(error).toHaveCount(0);
+  await expect(definition.getByText("Original synthetic definition")).toBeVisible();
 });
 
 test("annotation write failure feedback retains Reader system colors", async ({ page }) => {

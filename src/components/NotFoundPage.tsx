@@ -6,7 +6,7 @@ import { MAIN_CONTENT_ID } from "./SkipLink";
 
 export function NotFoundPage() {
   return (
-    <StatusPage className="status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>
+    <StatusPage id={MAIN_CONTENT_ID} tabIndex={-1}>
       <p className={statusCodeClass} data-status-code>
         404
       </p>

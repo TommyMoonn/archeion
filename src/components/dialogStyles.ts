@@ -6,7 +6,7 @@ export const dialogPanelClass =
   "dialog__panel @container/dialog-panel box-border flex max-h-dialog-panel-height flex-col overflow-hidden p-dialog-panel dialog-viewport-narrow:max-h-dialog-panel-height-narrow dialog-viewport-narrow:p-dialog-gap";
 
 export const dialogCopyClass =
-  "dialog__copy constrained-user-content grid min-w-0 flex-none gap-dialog-copy";
+  "dialog__copy grid min-w-0 flex-none gap-dialog-copy whitespace-normal wrap-anywhere";
 
 export const dialogTitleClass = "m-0 font-app-display text-dialog-title text-text-strong";
 

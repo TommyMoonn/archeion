@@ -83,8 +83,9 @@ export function ReaderFootnotePopover({
     <aside
       ref={popoverRef}
       aria-label="Footnote"
-      className={`reader-footnote ${readerLookupFrameClass} max-h-reader-footnote-height w-reader-footnote-width reader-footnote-narrow:max-h-reader-footnote-narrow-height reader-footnote-narrow:w-reader-footnote-narrow-width`}
+      className={`${readerLookupFrameClass} max-h-reader-footnote-height w-reader-footnote-width reader-footnote-narrow:max-h-reader-footnote-narrow-height reader-footnote-narrow:w-reader-footnote-narrow-width`}
       data-placement={placement.placement}
+      data-reader-footnote
       data-reader-lookup
       data-reader-ignore-shortcuts
       onClick={(event) => event.stopPropagation()}

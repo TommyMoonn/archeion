@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { resolvedColor } from "./resolved-color";
 
 async function libraryShellGeometry(page: import("@playwright/test").Page) {
   return page.evaluate(() => {
@@ -294,7 +295,7 @@ test("Reader continuation stays centered and its action fits a short, narrow win
   await prompt.screenshot({ path: testInfo.outputPath("next-volume-narrow.png") });
 
   await page.emulateMedia({ forcedColors: "active", colorScheme: "light" });
-  await expect(prompt).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
+  await expect(prompt).toHaveCSS("border-top-color", await resolvedColor(prompt, "CanvasText"));
   await expect(prompt).toHaveCSS("box-shadow", "none");
   await expect(open).toHaveCSS("outline-width", "2px");
 });
@@ -367,7 +368,10 @@ for (const placement of ["top", "side"] as const) {
     const vertical = placement === "side";
     await expect(slider).toHaveAttribute("aria-orientation", vertical ? "vertical" : "horizontal");
     await expect(track).toHaveCSS(vertical ? "width" : "height", vertical ? "3px" : "2px");
-    await expect(track).toHaveCSS("background-color", "rgb(228, 216, 192)");
+    await expect(track).toHaveCSS(
+      "background-color",
+      await resolvedColor(slider, "var(--reader-surface)"),
+    );
     await page.keyboard.press("Tab");
     await slider.focus();
     await expect(slider).toBeFocused();
@@ -376,15 +380,21 @@ for (const placement of ["top", "side"] as const) {
     await expect(slider).toHaveAttribute("aria-valuenow", "100");
     await expect(preview).toHaveText("100%Chapter One");
 
-    await expect(handle).toHaveCSS("width", /^(9\.59|9\.6)/);
-    await expect(handle).toHaveCSS("height", /^(9\.59|9\.6)/);
+    const handleSize = await slider.evaluate(
+      (node) => 0.6 * parseFloat(getComputedStyle(node.ownerDocument.documentElement).fontSize),
+    );
     await expect(handle).toHaveCSS("border-top-width", "2px");
-    await expect(handle).toHaveCSS("border-top-color", "rgb(238, 229, 210)");
+    await expect(handle).toHaveCSS(
+      "border-top-color",
+      await resolvedColor(slider, "var(--reader-bg)"),
+    );
     await expect(handle).toHaveCSS("box-shadow", "none");
     const axis = vertical ? "y" : "x";
     const size = vertical ? "height" : "width";
     const bounds = (await slider.boundingBox())!;
     const handleBounds = (await handle.boundingBox())!;
+    expect(handleBounds.width).toBeCloseTo(handleSize, 1);
+    expect(handleBounds.height).toBeCloseTo(handleSize, 1);
     const previewBounds = (await preview.boundingBox())!;
     const trackEnd = bounds[axis] + bounds[size];
     expect(handleBounds[axis] + handleBounds[size] / 2).toBeCloseTo(trackEnd, 1);
@@ -403,28 +413,17 @@ for (const placement of ["top", "side"] as const) {
         return { color: focus.outlineColor, style: focus.outlineStyle, width: focus.outlineWidth };
       });
     await expect.poll(outline).toEqual({
-      color: "rgb(118, 95, 67)",
+      color: await resolvedColor(slider, "var(--reader-focus)"),
       style: "solid",
       width: "2px",
     });
 
     await page.emulateMedia({ forcedColors: "active" });
-    const systemColors = await page.evaluate(() => {
-      const probe = document.createElement("span");
-      document.body.append(probe);
-      probe.style.forcedColorAdjust = "none";
-      function color(value: string) {
-        probe.style.color = value;
-        return getComputedStyle(probe).color;
-      }
-      const colors = {
-        canvas: color("Canvas"),
-        text: color("CanvasText"),
-        highlight: color("Highlight"),
-      };
-      probe.remove();
-      return colors;
-    });
+    const systemColors = {
+      canvas: await resolvedColor(slider, "Canvas"),
+      text: await resolvedColor(slider, "CanvasText"),
+      highlight: await resolvedColor(slider, "Highlight"),
+    };
     await expect(track).toHaveCSS("background-color", systemColors.canvas);
     await expect(fill).toHaveCSS("background-color", systemColors.highlight);
     await expect(handle).toHaveCSS("background-color", systemColors.highlight);

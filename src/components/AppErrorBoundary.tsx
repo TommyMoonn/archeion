@@ -36,7 +36,6 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
         <StatusPage
           aria-atomic="true"
           aria-live="assertive"
-          className="status-page"
           data-tone="error"
           id={mainContentId}
           tabIndex={-1}

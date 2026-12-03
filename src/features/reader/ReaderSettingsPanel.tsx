@@ -63,7 +63,7 @@ const readerModes = [
 const settingCopyClass = "m-0 text-caption-size leading-reader-panel-copy text-reader-muted";
 const capabilityNoteClass = `${settingCopyClass} border-0 border-b border-solid border-reader-line py-reader-settings-row`;
 const settingErrorClass =
-  "mx-auto mt-reader-float-inset mb-0 inline-flex w-fit max-w-full items-center justify-center gap-control-gap-compact rounded-pill border-standard border-solid border-reader-navigation-error-line bg-reader-settings-error px-reader-panel-leading py-menu-padding text-center text-caption-size leading-settings-status text-reader-danger wrap-anywhere";
+  "mx-auto mt-reader-float-inset mb-0 inline-flex w-fit max-w-full items-center justify-center gap-control-gap-compact rounded-pill border-standard border-solid border-reader-panel-error-line bg-reader-settings-error px-reader-panel-leading py-menu-padding text-center text-caption-size leading-settings-status text-reader-danger wrap-anywhere";
 
 const readerSegmentsClass = [
   "grid w-full border-reader-line bg-reader-segments",

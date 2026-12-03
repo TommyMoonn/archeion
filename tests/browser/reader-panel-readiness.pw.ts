@@ -165,7 +165,12 @@ test("module failure keeps a closeable frame and useful recovery", async ({ page
   await expect.poll(() => page.evaluate(() => window.readerInteractions?.ready())).toBe(true);
   await page.getByRole("button", { name: "Navigation", exact: true }).click();
   await expect(page.locator("[data-readiness]")).toHaveAttribute("data-readiness", "error");
-  await expect(page.getByRole("alert")).toContainText("Navigation could not be loaded");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Navigation could not be loaded");
+  await expect(alert.getByText("Reload the Reader to try again.", { exact: true })).toHaveCSS(
+    "max-width",
+    "240px",
+  );
   await expect(page.getByRole("button", { name: "Reload Reader", exact: true })).toBeEnabled();
   await page.unroute("**/src/features/reader/ReaderNavigationPanel.tsx");
   await page.getByRole("button", { name: "Reload Reader", exact: true }).click();

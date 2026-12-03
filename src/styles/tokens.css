@@ -936,8 +936,8 @@
   --color-reader-navigation-focus-line: color-mix(in srgb, var(--accent) 62%, var(--reader-line));
   --color-reader-navigation-hover: color-mix(in srgb, var(--reader-surface) 72%, transparent);
   --color-reader-current-chapter: color-mix(in srgb, var(--reader-strong) 6%, transparent);
-  --color-reader-navigation-error-line: color-mix(in srgb, var(--reader-danger) 38%, transparent);
-  --color-reader-navigation-error: color-mix(in srgb, var(--reader-danger) 9%, var(--reader-bg));
+  --color-reader-panel-error-line: color-mix(in srgb, var(--reader-danger) 38%, transparent);
+  --color-reader-panel-error: color-mix(in srgb, var(--reader-danger) 9%, var(--reader-bg));
   --color-reader-search-field-focus-line: color-mix(
     in srgb,
     var(--reader-focus) 62%,
@@ -982,8 +982,6 @@
     var(--reader-surface) 78%,
     var(--reader-text) 14%
   );
-  --color-reader-annotation-error-line: color-mix(in srgb, var(--reader-danger) 38%, transparent);
-  --color-reader-annotation-error: color-mix(in srgb, var(--reader-danger) 9%, var(--reader-bg));
   --color-reader-annotation-row-focus: color-mix(in srgb, var(--reader-focus) 10%, transparent);
   --color-reader-annotation-more-hover: color-mix(
     in srgb,

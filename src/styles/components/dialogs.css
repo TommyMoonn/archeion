@@ -61,9 +61,3 @@ html[data-motion="on"]
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
-
-.constrained-user-content {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}

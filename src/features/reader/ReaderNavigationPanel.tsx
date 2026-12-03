@@ -244,7 +244,7 @@ export function ReaderNavigationPanel({
 
       {navigationFailed ? (
         <p
-          className="m-0 flex-none border-0 border-t border-solid border-reader-navigation-error-line bg-reader-navigation-error px-reader-float-inset py-reader-compact-gap text-center text-caption-size text-reader-danger"
+          className="m-0 flex-none border-0 border-t border-solid border-reader-panel-error-line bg-reader-panel-error px-reader-float-inset py-reader-compact-gap text-center text-caption-size text-reader-danger"
           data-tone="error"
           role="alert"
         >

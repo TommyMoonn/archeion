@@ -402,7 +402,7 @@ export function ReaderAnnotationsPanel({
 
       {actions.actionError ? (
         <p
-          className="m-0 flex-none border-0 border-t border-solid border-reader-annotation-error-line bg-reader-annotation-error px-reader-float-inset py-reader-compact-gap text-center text-caption-size text-reader-danger"
+          className="m-0 flex-none border-0 border-t border-solid border-reader-panel-error-line bg-reader-panel-error px-reader-float-inset py-reader-compact-gap text-center text-caption-size text-reader-danger"
           data-tone="error"
           role="alert"
         >

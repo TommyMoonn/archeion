@@ -173,7 +173,7 @@ export function useEpubContentActionController({
   const dismissFootnote = useCallback(
     (shouldRestoreFocus = true) => {
       const current = footnoteRef.current;
-      const closingSurface = activeReaderContentSurface(".reader-footnote");
+      const closingSurface = activeReaderContentSurface("[data-reader-footnote]");
       cancelResolution();
       setFootnote(null);
       if (shouldRestoreFocus)

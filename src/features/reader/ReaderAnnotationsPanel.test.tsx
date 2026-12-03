@@ -11,6 +11,14 @@ import { ReaderAnnotationsPanel } from "./ReaderAnnotationsPanel";
 import { ReaderSideSurfaceLayer } from "./ReaderSideSurfaceLayer";
 import { useReaderSideSurfaceDismiss } from "./readerSideSurfaceDismissal";
 
+// The projection unit tests cover the production batch size with large collections.
+vi.mock("./readerAnnotationListModel", async () => ({
+  ...(await vi.importActual<typeof import("./readerAnnotationListModel")>(
+    "./readerAnnotationListModel",
+  )),
+  READER_ANNOTATION_RENDER_BATCH: 3,
+}));
+
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
@@ -1218,20 +1226,8 @@ describe("ReaderAnnotationsPanel", () => {
     expect(rendered.props.onNavigate).not.toHaveBeenCalledWith(locationlessBookmark);
   });
 
-  it("caps initial rendering for large annotation collections", () => {
-    const annotations = Array.from({ length: 205 }, (_, index): Annotation => ({
-      ...bookmark,
-      cfiRange: `epubcfi(/6/${index + 2})`,
-      id: `bookmark-${index}`,
-      label: `Bookmark ${index}`,
-    }));
-    const rendered = renderPanel({ annotations, currentCfi: undefined });
-    expect(rendered.container.querySelectorAll("[data-annotation-row]")).toHaveLength(200);
-    act(() => textButton(rendered.container, "Show more 5 remaining").click());
-    expect(rendered.container.querySelectorAll("[data-annotation-row]")).toHaveLength(205);
-  });
-  it("preserves query, scroll, and row focus across note-editor transitions", () => {
-    const annotations = Array.from({ length: 3 }, (_, index): Annotation => ({
+  it("keeps expanded results, query, scroll, and row focus when returning from the note editor", () => {
+    const annotations = Array.from({ length: 4 }, (_, index): Annotation => ({
       ...highlight,
       cfiRange: `epubcfi(/6/${index + 4},/1:0,/1:18)`,
       id: `highlight-${index}`,
@@ -1254,7 +1250,7 @@ describe("ReaderAnnotationsPanel", () => {
               active,
               annotations,
               currentCfi: undefined,
-              restoreFocusAnnotationId: "highlight-2",
+              restoreFocusAnnotationId: "highlight-3",
             })}
           />
         </>
@@ -1264,6 +1260,11 @@ describe("ReaderAnnotationsPanel", () => {
     const target = mount(<NoteTransitionHarness />);
     const search = target.querySelector<HTMLInputElement>('input[type="search"]')!;
     setInputValue(search, "passage");
+    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(3);
+    expect(target.textContent).not.toContain("Passage 3");
+    act(() => textButton(target, "Show more 1 remaining").click());
+    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(4);
+    expect(target.textContent).not.toContain("Show more");
     const body = target.querySelector<HTMLElement>("[data-reader-annotations-scroll]")!;
     act(() => {
       body.scrollTop = 146;
@@ -1275,52 +1276,13 @@ describe("ReaderAnnotationsPanel", () => {
 
     expect(search.value).toBe("passage");
     expect(body.scrollTop).toBe(146);
+    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(4);
+    expect(target.textContent).not.toContain("Show more");
     const restoredRow = Array.from(
       target.querySelectorAll<HTMLElement>("[data-annotation-row]"),
-    ).find((row) => row.textContent?.includes("Passage 2"));
+    ).find((row) => row.textContent?.includes("Passage 3"));
     expect(document.activeElement).toBe(
       restoredRow?.querySelector<HTMLButtonElement>("[data-annotation-menu-trigger]"),
     );
-  });
-
-  it("preserves the expanded render limit across note-editor transitions", () => {
-    const annotations = Array.from({ length: 201 }, (_, index): Annotation => ({
-      ...bookmark,
-      cfiRange: `epubcfi(/6/${index + 2})`,
-      id: `bookmark-${index}`,
-      label: `Bookmark ${index}`,
-    }));
-
-    function NoteTransitionHarness() {
-      const [active, setActive] = useState(true);
-      return (
-        <>
-          <button aria-label="Open note editor" onClick={() => setActive(false)} type="button">
-            Open note editor
-          </button>
-          <button aria-label="Return to annotations" onClick={() => setActive(true)} type="button">
-            Return to annotations
-          </button>
-          <ReaderAnnotationsPanel
-            {...defaultProps({ active, annotations, currentCfi: undefined })}
-          />
-        </>
-      );
-    }
-
-    const target = mount(<NoteTransitionHarness />);
-    act(() => textButton(target, "Show more 1 remaining").click());
-    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(201);
-
-    pointerClick(button(target, "Open note editor"));
-    expect(target.querySelector("aside")?.hidden).toBe(true);
-    pointerClick(button(target, "Return to annotations"));
-
-    expect(target.querySelectorAll("[data-annotation-row]")).toHaveLength(201);
-    expect(
-      Array.from(target.querySelectorAll<HTMLButtonElement>("button")).some((candidate) =>
-        candidate.textContent?.includes("Show more"),
-      ),
-    ).toBe(false);
   });
 });

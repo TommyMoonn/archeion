@@ -71,7 +71,6 @@ export function ReaderPanelFrame({
   return (
     <ReaderSidePanel
       accessibleLabel={panel.label}
-      className={`reader-${kind}`}
       closeLabel={active ? panel.close : undefined}
       eyebrow={panel.eyebrow}
       headerActions={
@@ -109,7 +108,7 @@ export function ReaderPanelFrame({
               <p className="m-0 mt-reader-panel-gap font-app-display text-title text-reader-strong">
                 {panel.title} could not be loaded.
               </p>
-              <span className="max-w-reader-panel-message text-caption-size leading-normal">
+              <span className="max-w-reader-panel-message-copy text-caption-size leading-normal">
                 Reload the Reader to try again.
               </span>
               <Button onClick={onModuleReload} size="standard" variant="secondary">

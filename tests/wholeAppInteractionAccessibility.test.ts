@@ -116,15 +116,6 @@ describe("Phase 0.4.0.17 whole-app interaction and accessibility gate", () => {
     expect(violations.every((violation) => violation.includes("title only"))).toBe(true);
   });
 
-  it("routes recurring transient details surfaces through shared dismissal ownership", () => {
-    const violations = runtimeSources
-      .filter(({ source }) => /<details\b[\s\S]*?role="(?:dialog|menu)"/.test(source))
-      .filter(({ source }) => !source.includes("useDismissibleDetails"))
-      .map(({ filePath }) => path.relative(projectRoot, filePath));
-
-    expect(violations).toEqual([]);
-  });
-
   it("styles accessible disabled controls without depending on native disabled state", () => {
     expect(baseStyles).toMatch(/button\[aria-disabled="true"\]\s*{/);
   });

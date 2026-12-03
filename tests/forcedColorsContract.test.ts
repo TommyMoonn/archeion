@@ -48,11 +48,6 @@ const formsSource = read("src/styles/components/forms.css");
 const auditedErrorSources = [
   ["application startup", "src/app/App.tsx", /data-tone="error" role="alert"/],
   [
-    "application error boundary",
-    "src/components/AppErrorBoundary.tsx",
-    /aria-live="assertive"[\s\S]*className="status-page"[\s\S]*data-tone="error"/,
-  ],
-  [
     "Reader external links",
     "src/features/reader/ReaderExternalLinkDialog.tsx",
     /<Alert\b[^>]*data-tone="error"/,
