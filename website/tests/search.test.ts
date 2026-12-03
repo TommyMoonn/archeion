@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import mdxParser from "../plugins/mdxParser.cjs";
 import { boundedExcerpt, extractSections } from "../plugins/searchContent";
 import {
   resultAnnouncement,
@@ -11,6 +12,9 @@ import {
 } from "../src/search/match";
 import { SearchHighlight } from "../src/components/docs/SearchHighlight";
 import type { SearchEntry, SearchPage } from "../src/search/types";
+
+// Load the parser's ESM dependencies before timing the search behavior cases.
+await mdxParser();
 
 const page: SearchPage = {
   id: "guide",
@@ -33,7 +37,6 @@ const entry = (fields: Partial<SearchEntry>): SearchEntry => ({
 });
 
 describe("MDX local search", () => {
-  // Cold MDX/GFM ESM startup can exceed Vitest's 5s default on Windows.
   it("parses exclusive introduction and h2/h3 bodies, tables, code, notes and aliases without executing MDX", async () => {
     const entries = await extractSections(
       `---
@@ -91,7 +94,7 @@ Final body`,
     );
     expect(JSON.stringify(entries)).not.toMatch(/poison|never-execute|Final body.*first/);
     expect(entries[1].excerpt).toContain("Body words");
-  }, 15_000);
+  });
 
   it("rejects ambiguous section IDs and invalid aliases; bounds excerpts", async () => {
     const code = await extractSections(

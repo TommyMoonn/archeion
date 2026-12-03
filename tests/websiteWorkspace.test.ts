@@ -20,19 +20,11 @@ describe("website workspace boundaries", () => {
   });
 
   it.each([
-    ["ci.yml", 6],
-    ["desktop-build.yml", 1],
-    ["coverage.yml", 1],
-    ["release.yml", 1],
-  ])("keeps explicit package-filtered installs in %s", (workflow, count) => {
+    ["ci.yml", "pnpm install --filter @archeion/website... --filter archeion... --frozen-lockfile"],
+    ["desktop-build.yml", "pnpm install --filter archeion... --frozen-lockfile"],
+    ["release.yml", "pnpm install --filter archeion... --frozen-lockfile"],
+  ])("keeps explicit package-filtered installs in %s", (workflow, command) => {
     const installs = read(`.github/workflows/${workflow}`).match(/run: pnpm install[^\r\n]*/g);
-    const expected = Array(count).fill("run: pnpm install --filter archeion... --frozen-lockfile");
-    if (workflow === "ci.yml") {
-      expected.push(
-        "run: pnpm install --filter @archeion/website... --frozen-lockfile",
-        "run: pnpm install --filter @archeion/website... --frozen-lockfile",
-      );
-    }
-    expect(installs?.sort()).toEqual(expected.sort());
+    expect(installs).toEqual([`run: ${command}`]);
   });
 });

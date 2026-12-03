@@ -63,7 +63,7 @@ describe("tracked release documentation and toolchain sources", () => {
     }
   });
 
-  it("keeps the normal Rust pin distinct from the checked MSRV", () => {
+  it("documents the legacy Rust pin and its local MSRV check", () => {
     const toolchain = /channel = "([^"]+)"/.exec(read("src-tauri/rust-toolchain.toml"))?.[1];
     const msrv = /rust-version = "([^"]+)"/.exec(read("src-tauri/Cargo.toml"))?.[1];
     expect(toolchain).toBe("1.97.1");
@@ -79,12 +79,9 @@ describe("tracked release documentation and toolchain sources", () => {
     ]);
     const versions = rustSteps.map(([, version]) => version);
     expect(versions).toContain(toolchain);
-    for (const version of versions) {
-      expect([toolchain, `${msrv}.0`]).toContain(version);
-    }
-    expect(versions.filter((version) => version === `${msrv}.0`)).toHaveLength(1);
-    expect(read(".github/workflows/ci.yml")).toContain(
-      `run: cargo +${msrv}.0 check --locked --all-targets --manifest-path src-tauri/Cargo.toml`,
+    expect(versions.every((version) => version === toolchain)).toBe(true);
+    expect(read("docs/TESTING.md")).toContain(
+      `cargo +${msrv}.0 check --locked --all-targets --manifest-path src-tauri/Cargo.toml`,
     );
   });
 

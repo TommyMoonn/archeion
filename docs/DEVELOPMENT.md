@@ -44,23 +44,37 @@ to populate Cargo's registry and Git caches under `%USERPROFILE%\.cargo`
 own Cargo workspaces, lockfiles, toolchain files, and build output directories.
 Use the commands below for GPUI work.
 
-| Command                 | Purpose                                                                    |
-| ----------------------- | -------------------------------------------------------------------------- |
-| `just` or `just --list` | List recipes.                                                              |
-| `just run`              | Build and launch the native application in development mode.               |
-| `just build`            | Build the native workspace.                                                |
-| `just build-release`    | Build the optimized Windows x64 executable.                                |
-| `just fmt`              | Format the native workspace.                                               |
-| `just fmt-check`        | Check formatting without writing changes.                                  |
-| `just check`            | Check compilation of all native targets.                                   |
-| `just lint`             | Run Clippy for all native targets and fail on warnings.                    |
-| `just test`             | Run the native workspace tests.                                            |
-| `just verify`           | Run the native workspace graph, formatting, and compile checks used by CI. |
+| Command                 | Purpose                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| `just` or `just --list` | List recipes.                                                                 |
+| `just run`              | Build and launch the native application in development mode.                  |
+| `just build`            | Build the native workspace.                                                   |
+| `just build-release`    | Build the optimized Windows x64 executable.                                   |
+| `just fmt`              | Format the native workspace.                                                  |
+| `just fmt-check`        | Check formatting without writing changes.                                     |
+| `just check`            | Check compilation of all native targets.                                      |
+| `just lint`             | Run Clippy for all native targets and fail on warnings.                       |
+| `just test`             | Run the native workspace tests.                                               |
+| `just verify`           | Run the complete native gate used by CI, including the Windows startup smoke. |
 
-The direct verification command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
-For focused work, invoke Cargo directly, for example `cargo check --locked -p domain`.
-Run interactive Windows, performance, packaging, and signing checks separately
-when they apply. The tools above are sufficient for the native recipes.
+The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
+Both use the root toolchain and the Windows x64 target with the same Cargo
+features and locked dependency resolution. Use a Windows desktop session for
+the startup smoke. It builds the release executable, opens its Archeion window,
+closes it through the window handle, and checks the exit status. The smoke runs
+once and records the executable checksum.
+
+For focused runs, append one of the CI scopes to the direct command.
+
+| Scope          | Verification                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, and Clippy with warnings denied. |
+| `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                  |
+| `WindowsSmoke` | Locked release build and real Windows startup and close.                                                  |
+
+The scaffold has a required startup smoke. Native Rust behavioral suites become
+required as their owning phases introduce them. Run interactive keyboard, IME,
+accessibility, performance, packaging, and signing checks separately when they apply.
 
 ## Tauri reference and website requirements
 
@@ -69,9 +83,9 @@ Archeion development currently targets Windows and requires:
 - Node.js 22.13 or newer. `.node-version` selects the major version for
   development and CI. `package.json` records the minimum supported version.
 - pnpm 10.33.0, pinned by `packageManager` in `package.json`.
-- Rust and Cargo. `src-tauri/rust-toolchain.toml` pins the Tauri development and
-  normal CI toolchain to Rust 1.97.1. `src-tauri/Cargo.toml` declares Rust 1.90 as the
-  minimum supported Rust version (MSRV). CI checks the MSRV separately.
+- Rust and Cargo. `src-tauri/rust-toolchain.toml` pins the legacy build
+  toolchain to Rust 1.97.1. `src-tauri/Cargo.toml` declares Rust 1.90 as the
+  minimum supported Rust version (MSRV). The testing guide has the local MSRV check.
 - PowerShell 7.
 - The Windows prerequisites required by Tauri 2.
 
@@ -103,7 +117,7 @@ and Tauri toolchain.
 For a package-specific clean install, use:
 
 ```powershell
-# Desktop application, including CI, coverage, installers, and release builds
+# Tauri reference, local coverage, installers, and release builds
 pnpm install --filter archeion... --frozen-lockfile
 
 # Website build and deployment jobs
@@ -222,40 +236,24 @@ and product metadata, the uninstaller and registration, then checks that
 uninstall removes the installed state. The MSI is staged and checksum-verified,
 but this bounded install and uninstall smoke does not exercise it.
 
-## CI platforms and coverage diagnostics
+## Migration CI
 
-The shared CI workflow runs frontend static checks and the Vite asset build on
-Ubuntu. These jobs use Node tooling without building the Tauri application.
-Browser contracts and the Linux font catalog check also run on Ubuntu. The full
-Vitest suite stays on Windows because it includes PowerShell-dependent tests;
-Rust checks, MSRV, and native runtime and updater smoke also stay on Windows.
+Every pull request and push to `main` runs four required jobs. Three Windows
+jobs invoke the shared native script for the scopes above. The Ubuntu website
+job runs documentation source checks, website tooling tests and typechecking,
+the production build and artifact validation, and the production website
+browser contracts. Checkout logs identify the candidate revision. The native
+script logs its toolchain and Cargo commands.
 
-One shared `CI` workflow validates pull requests and pushes to `main`. Main pushes
-always run every validation job. Pull requests also run full validation unless
-the exact event base and head revisions contain only added or modified Markdown
-under maintained `docs/` paths or explicit `website/` source owners. Shared
-tooling and unknown paths remain in full validation, as do mixed changes,
-renames, deletions, empty diffs, unknown paths, and classification uncertainty.
-
-Documentation-only PRs retain static checks (including `docs:check`), the full
-Windows Vitest suite, both browser shards and built async-surface contracts, and
-the frontend asset build. Only Rust checks, Linux font catalog, Windows runtime,
-Windows updater, and MSRV may be skipped. The classifier publishes the mode and
-expected job IDs. The stable `CI Gate` requires successful classification, a
-valid complete job set, and successful expected jobs; it accepts only the five
-explicit documentation-only skips and rejects failures or cancellations even
-from jobs outside the expected set. Classification errors default to full
-validation; a failed classifier or malformed output fails the gate. Dependency
-Review remains an independent PR check, and Release still follows successful
+`CI Gate` requires every expected job to succeed and Windows startup to report
+a completed smoke. The website test and browser steps require a positive
+passing count. Playwright also fails the job when a test passes only after
+retry. The gate rejects missing, failed, cancelled, and skipped jobs.
+Dependency Review remains an independent PR check. Release follows successful
 main-push CI for the exact validated commit.
 
-Coverage is diagnostic and has no threshold gate. The separate Coverage
-diagnostics workflow runs weekly on Monday at 07:00 UTC, on manual dispatch,
-and for pull requests changing its workflow, `package.json` (coverage commands
-and provider dependency), `vitest.config.ts`, or `scripts/coverage-rust.ps1`.
-Lockfile-only updates do not trigger it. Frontend and Rust reports are uploaded
-as artifacts for seven days, including available reports after a failed command.
-Coverage command failures still fail their jobs; coverage is outside `CI Gate`.
+Use the local Tauri reference commands in [Testing and validation](TESTING.md)
+for desktop compatibility comparisons and coverage diagnostics through Branch W.
 
 ## Use repository utilities
 
