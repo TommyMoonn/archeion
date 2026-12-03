@@ -26,6 +26,9 @@ for (const forcedColors of ["none", "active"] as const) {
     const viewport = await stage.boundingBox();
     expect(viewport).toMatchObject({ width: 560, height: 420 });
     if (!viewport) throw new Error("Reader stage is unavailable");
+    const movePointerOffEdges = () =>
+      page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+    await movePointerOffEdges();
     const systemColors = await page.evaluate(() => {
       const sample = document.body.appendChild(document.createElement("span"));
       sample.style.color = "Highlight";
@@ -60,7 +63,7 @@ for (const forcedColors of ["none", "active"] as const) {
       }
       await expect(zone).toHaveCSS("outline-style", "none");
 
-      await page.mouse.move(viewport.x + 80, viewport.y + 8);
+      await movePointerOffEdges();
       await page.evaluate(() => {
         document.documentElement.dataset.focusPresentation = "keyboard-navigation";
       });
