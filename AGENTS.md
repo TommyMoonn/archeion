@@ -36,7 +36,7 @@ Use the Node version selected by `.node-version` and the Rust toolchain in `rust
 
 The root Cargo workspace is the GPUI migration. Follow the six-package boundaries under `crates/` and the approved migration specifications. `archeion` owns the host, `views` composes features, `ui` owns shared controls, `domain` owns durable behavior, `epub` owns publication inputs, and `renderer` owns publication layout. Keep `domain` and `epub` independent of GPUI.
 
-Run `pwsh -NoProfile -File scripts/verify-native.ps1` from the repository root for the native checks. Use locked Cargo commands for focused checks. Keep the Tauri reference under `src-tauri/` and the supplied Reader spike under `.project/` outside the native workspace. Use the toolchain in `src-tauri/rust-toolchain.toml` from that directory or select `+1.97.1` for legacy Cargo commands from the root.
+Run `just verify` or `pwsh -NoProfile -File scripts/verify-native.ps1` from the repository root for the native checks. See the [native development guide](docs/DEVELOPMENT.md#native-gpui-workspace) for setup and recipes. Use locked Cargo commands for focused checks. Keep the Tauri reference under `src-tauri/` and the supplied Reader spike under `.project/` outside the native workspace. Use the toolchain in `src-tauri/rust-toolchain.toml` from that directory or select `+1.97.1` for legacy Cargo commands from the root.
 
 ## Where code lives
 

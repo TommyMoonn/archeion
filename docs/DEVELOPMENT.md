@@ -3,11 +3,66 @@
 > [!IMPORTANT]
 > All of the documentation here are written by LLMs.
 
-Use this guide to set up a local checkout, run Archeion, and build local
-installers. The root [README](../README.md) describes the product. The
+Use this guide to run the native GPUI workspace or build local installers
+for the Tauri reference. The root [README](../README.md) describes the product. The
 [maintainer documentation index](README.md) links to the other engineering guides.
 
-## Requirements
+## Native GPUI workspace
+
+Build the native workspace on Windows x64 with the `x86_64-pc-windows-msvc`
+Rust host and target. The root `rust-toolchain.toml` selects Rust 1.98.1
+with Cargo, rustfmt, and Clippy. Install Rust through rustup and prepare the
+selected toolchain from the repository root.
+
+```powershell
+rustup toolchain install 1.98.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+```
+
+Install the **Desktop development with C++** workload with the MSVC x64
+compiler and linker and a Windows SDK, including its resource compiler
+(`rc.exe`) and HLSL compiler (`fxc.exe`). The pinned GPUI Windows build uses
+`fxc.exe` to compile shaders for release. If SDK discovery fails, set
+`GPUI_FXC_PATH` to the full path to the x64 `fxc.exe`. The workspace was
+verified with Visual Studio 2022 Build Tools, MSVC 14.44.35207, and Windows
+SDK 10.0.26100.0. [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+
+Install PowerShell 7 and make `pwsh.exe` available on `PATH`. The recipes
+were verified with PowerShell 7.7.0.
+[PowerShell 7 installation](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows)
+
+Use **just 1.59.0**. Download the `x86_64-pc-windows-msvc` ZIP from the
+release, compare its SHA-256 with the release's checksum, then extract
+`just.exe` to a tools folder and put that folder on `PATH`. Confirm the
+installation with `just --version`. Keep the archive and its checksum in
+your local tool cache if you need to reinstall without a download.
+[just 1.59.0 Windows release](https://github.com/casey/just/releases/tag/1.59.0)
+
+From the repository root, run `cargo fetch --locked --target x86_64-pc-windows-msvc`
+to populate Cargo's registry and Git caches under `%USERPROFILE%\.cargo`
+(or `CARGO_HOME` if set). Native build outputs default to the root
+`target/`. The legacy Tauri reference and supplied Reader spike have their
+own Cargo workspaces, lockfiles, toolchain files, and build output directories.
+Use the commands below for GPUI work.
+
+| Command                 | Purpose                                                                    |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `just` or `just --list` | List recipes.                                                              |
+| `just run`              | Build and launch the native application in development mode.               |
+| `just build`            | Build the native workspace.                                                |
+| `just build-release`    | Build the optimized Windows x64 executable.                                |
+| `just fmt`              | Format the native workspace.                                               |
+| `just fmt-check`        | Check formatting without writing changes.                                  |
+| `just check`            | Check compilation of all native targets.                                   |
+| `just lint`             | Run Clippy for all native targets and fail on warnings.                    |
+| `just test`             | Run the native workspace tests.                                            |
+| `just verify`           | Run the native workspace graph, formatting, and compile checks used by CI. |
+
+The direct verification command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
+For focused work, invoke Cargo directly, for example `cargo check --locked -p domain`.
+Run interactive Windows, performance, packaging, and signing checks separately
+when they apply. The tools above are sufficient for the native recipes.
+
+## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:
 
