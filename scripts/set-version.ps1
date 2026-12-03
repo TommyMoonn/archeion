@@ -132,13 +132,15 @@ try {
     [System.IO.File]::WriteAllText($paths.TauriConfig, $updatedTauriConfig, $utf8WithoutBom)
 
     Write-CliStep -Current 4 -Total 4 -Message "Validating release metadata"
-    & cargo metadata `
-        --locked `
-        --manifest-path $paths.CargoToml `
-        --format-version 1 `
-        --no-deps | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "Cargo rejected the updated manifest and lockfile."
+    Push-Location (Split-Path -Parent $paths.CargoToml)
+    try {
+        & cargo metadata --locked --format-version 1 --no-deps | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cargo rejected the updated manifest and lockfile."
+        }
+    }
+    finally {
+        Pop-Location
     }
 
     & (Join-Path $PSScriptRoot "check-release.ps1") '--project' $ProjectRoot

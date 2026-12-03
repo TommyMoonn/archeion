@@ -3,9 +3,11 @@
 > [!IMPORTANT]
 > All of the documentation here are written by LLMs.
 
-Use `pnpm run verify` before preparing a pull request or release. It runs the
-repository's local frontend and Rust checks, builds the frontend, and verifies
-bundled Inter assets.
+Use `just verify` for native changes. It runs the same native scopes as CI,
+including the Windows startup smoke. Use `pnpm run verify` for the legacy
+desktop reference and its existing release preparation. It runs the local
+frontend and Tauri Rust checks, builds the frontend, and verifies bundled Inter
+assets.
 
 ## Run the full local verification
 
@@ -23,8 +25,23 @@ The command runs these checks:
 
 `pnpm run verify` does not run the separate Chromium browser suite, Windows
 runtime smoke, Windows updater smoke, Linux font catalog portability check, or
-Rust MSRV check. CI runs those as separate `CI Gate` dependencies. The
-release-tooling tests run once as part of the full Windows Vitest suite.
+Rust MSRV check. Run those reference checks separately when the affected
+behavior calls for them. The release-tooling tests are included in the local
+Windows Vitest suite.
+
+Run the legacy minimum Rust version check from the repository root:
+
+```powershell
+cargo +1.90.0 check --locked --all-targets --manifest-path src-tauri/Cargo.toml
+```
+
+To reproduce the standalone font catalog portability check on Linux:
+
+```bash
+mkdir -p .scratch
+rustc +1.97.1 --edition=2021 --test src-tauri/src/commands/font_catalog.rs -o .scratch/font-catalog-tests
+.scratch/font-catalog-tests
+```
 
 ## Run focused checks
 
@@ -111,12 +128,10 @@ local artifact behavior; production ownership is documented in the
 Use
 `ARCHEION_WEBSITE_MODE=dev` for development checks; run dev/build and browser
 modes sequentially because generated output is shared. The default desktop
-config excludes website specs. CI runs this complete production suite once on
-browser shard 1 after an explicit website install and Docusaurus build. Eligible
-isolated website additions/modifications use the existing docs-only PR policy;
-shared dependencies, manifests, workflows, unknown paths and deletions/renames
-still require full validation. Current website suites cover the React landing,
-MDX documentation and compatibility redirects; the legacy static suites are retired.
+config excludes website specs. The independent CI website job runs this
+production suite after the Docusaurus build and artifact checks. The job runs
+on every migration CI candidate. Current website suites cover the React
+landing, MDX documentation and compatibility redirects.
 
 For release preparation, run docs:sync after final prose, then docs:check,
 `pnpm run release:check --tag vX.Y.Z`, and `pnpm run verify`. The broad root verify
@@ -136,27 +151,21 @@ pnpm run test:browser:install
 pnpm run test:browser
 ```
 
-To apply the CI failure policy locally, run `pnpm run test:browser
---fail-on-flaky-tests`. CI retains one diagnostic retry, but a test that passes
-only on retry fails the job. The source, built async-surface and production website suites
-use this policy.
+`pnpm run test:browser` runs the browser-test TypeScript check and the legacy
+desktop browser suite locally. Add `--fail-on-flaky-tests` to reject a recovery
+after a diagnostic retry when retries are enabled. Run the built async-surface
+contracts separately:
 
-`pnpm run test:browser` runs the browser-test TypeScript check before Playwright.
-CI runs browser TypeScript validation once in `frontend-static`, then invokes
-Playwright directly in two shards with two workers and test-level parallelism.
-Both shards remain required `CI Gate` dependencies. Each test owns its browser
-context and uses `testInfo.outputPath` for artifacts. The first
-shard also builds and runs the separate async-surface and website browser contracts.
+```powershell
+pnpm exec vite build --config tests/browser/async-surfaces-build.config.ts
+pnpm exec playwright test --config tests/browser/async-surfaces.config.ts
+```
 
-Browser failure artifacts are named `browser-contract-failure-1` and
-`browser-contract-failure-2`. They contain the HTML report, screenshots, and
-first-attempt and retry traces where available, including a successful retry.
-The first shard also uploads
-`async-surface-contract-failure` when those checks fail. Website failures upload
-`website-browser-contract-failure` with the dedicated HTML report, screenshots
-and traces from `playwright-report/website/` and `test-results/website-foundation/`.
-Browser outputs are
-ignored by Git.
+The production website job retains one diagnostic retry and rejects retry
+recovery. On browser failures it uploads `website-browser-contract-failure`
+with the HTML report, screenshots, and traces from
+`playwright-report/website/` and `test-results/website-foundation/`.
+Browser outputs are ignored by Git.
 
 ### Optional browser diagnostics
 
@@ -177,8 +186,8 @@ pnpm run test:browser:visual-diagnostics
 Both commands build the existing production fixture bundle before opening cold
 browser contexts, so development-module transforms do not distort observations.
 The first command measures the UI stability workloads. The second records the
-cold/warm UX-15 Add EPUB first-paint observations. The remaining visual-refinement
-and all first-paint acceptance tests still run in required CI. For the built-fixture
+cold/warm UX-15 Add EPUB first-paint observations. The visual-refinement and
+first-paint acceptance tests remain available as local reference checks. For the built-fixture
 visual review, build with `pnpm exec vite build --config
 tests/browser/visual-refinement-build.config.ts`, then run `pnpm exec playwright
 test --config tests/browser/visual-refinement.config.ts`.
@@ -215,8 +224,7 @@ version. The runner removes its temporary archive, roaming settings, and local
 WebView2 test identity state on success or failure.
 
 If a step fails, inspect `test-results/runtime-smoke/failure.txt`, the driver
-log, and any captured page or screenshot. CI uploads those files as the
-`windows-runtime-smoke-failure` artifact.
+log, and any captured page or screenshot.
 
 ## Verify standalone Reader installers
 
@@ -271,8 +279,6 @@ cargo install tauri-driver --version 2.0.6 --locked --root .scratch/runtime-smok
 pnpm run test:updater:windows
 ```
 
-CI runs the updater smoke as a required `CI Gate` dependency.
-
 ## Understand release-tooling tests
 
 Release-tooling integration tests invoke PowerShell, pnpm, and Cargo against
@@ -283,8 +289,7 @@ with:
 pnpm run test tests/releaseTooling.test.ts tests/releaseCandidate.test.ts tests/releasePublication.test.ts
 ```
 
-CI runs these tests once through the full Windows Vitest suite. There is no
-separate release-tooling job.
+The local Windows Vitest suite includes these tests.
 
 ## Generate diagnostic coverage reports
 
@@ -305,17 +310,15 @@ toolchain and the coverage utility:
 
 ```powershell
 rustup component add llvm-tools-preview
-cargo install cargo-llvm-cov --version 0.9.0 --locked
+cargo +1.97.1 install cargo-llvm-cov --version 0.9.0 --locked
 pnpm run test:coverage:rust
 ```
 
 The Rust command runs Cargo tests with instrumentation. It writes
 `coverage/rust/html/index.html` and `coverage/rust/lcov.info`.
 
-Both report directories are ignored by Git. The separate Coverage diagnostics
-workflow runs weekly, on manual request, and when coverage tooling changes in a
-pull request. It uploads the reports as short-lived Actions artifacts. Coverage
-reports do not include the Chromium browser or Windows runtime smoke lanes.
+Both report directories are ignored by Git. Coverage reports measure the local
+Vitest and Tauri Rust test runs.
 
 ## Review CodeQL results
 

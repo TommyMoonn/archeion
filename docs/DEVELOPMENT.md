@@ -3,22 +3,152 @@
 > [!IMPORTANT]
 > All of the documentation here are written by LLMs.
 
-Use this guide to set up a local checkout, run Archeion, and build local
-installers. The root [README](../README.md) describes the product. The
+Use this guide to run the native GPUI workspace or build local installers
+for the Tauri reference. The root [README](../README.md) describes the product. The
 [maintainer documentation index](README.md) links to the other engineering guides.
 
-## Requirements
+## Native GPUI workspace
+
+Build the native workspace on Windows x64 with the `x86_64-pc-windows-msvc`
+Rust host and target. The root `rust-toolchain.toml` selects Rust 1.98.1
+with Cargo, rustfmt, and Clippy. Install Rust through rustup and prepare the
+selected toolchain from the repository root.
+
+```powershell
+rustup toolchain install 1.98.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+```
+
+Install the **Desktop development with C++** workload with the MSVC x64
+compiler and linker and a Windows SDK, including its resource compiler
+(`rc.exe`) and HLSL compiler (`fxc.exe`). The pinned GPUI Windows build uses
+`fxc.exe` to compile shaders for release. If SDK discovery fails, set
+`GPUI_FXC_PATH` to the full path to the x64 `fxc.exe`. The workspace was
+verified with Visual Studio 2022 Build Tools, MSVC 14.44.35207, and Windows
+SDK 10.0.26100.0. [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+
+Install PowerShell 7 and make `pwsh.exe` available on `PATH`. The recipes
+were verified with PowerShell 7.7.0.
+[PowerShell 7 installation](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows)
+
+Use **just 1.59.0**. Download the `x86_64-pc-windows-msvc` ZIP from the
+release, compare its SHA-256 with the release's checksum, then extract
+`just.exe` to a tools folder and put that folder on `PATH`. Confirm the
+installation with `just --version`. Keep the archive and its checksum in
+your local tool cache if you need to reinstall without a download.
+[just 1.59.0 Windows release](https://github.com/casey/just/releases/tag/1.59.0)
+
+Native build outputs default to the root `target/`. The legacy Tauri reference
+and supplied Reader spike have their own Cargo workspaces, lockfiles, toolchain
+files, and build output directories. Use the commands below for GPUI work.
+
+| Command                 | Purpose                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| `just` or `just --list` | List recipes.                                                                 |
+| `just run`              | Build and launch the native application in development mode.                  |
+| `just build`            | Build the native workspace.                                                   |
+| `just build-release`    | Build the optimized Windows x64 executable.                                   |
+| `just fmt`              | Format the native workspace.                                                  |
+| `just fmt-check`        | Check formatting without writing changes.                                     |
+| `just check`            | Check compilation of all native targets.                                      |
+| `just lint`             | Run Clippy for all native targets and fail on warnings.                       |
+| `just test`             | Run the native workspace tests.                                               |
+| `just verify`           | Run the complete native gate used by CI, including the Windows startup smoke. |
+| `just verify-offline`   | Run the same gate offline with prepared tools and frozen Cargo resolution.    |
+
+The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
+Both use the root toolchain and the Windows x64 target with the same Cargo
+features and locked dependency resolution. Use a Windows desktop session for
+the startup smoke. It builds the release executable, opens its Archeion window,
+closes it through the window handle, and checks the exit status. The smoke runs
+once and records the executable checksum.
+
+For focused runs, append one of the CI scopes to the direct command.
+
+| Scope          | Verification                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, and Clippy with warnings denied. |
+| `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                  |
+| `WindowsSmoke` | Locked release build and real Windows startup and close.                                                  |
+
+The scaffold has a required startup smoke. Native Rust behavioral suites become
+required as their owning phases introduce them. Run interactive keyboard, IME,
+accessibility, performance, packaging, and signing checks separately when they apply.
+
+### Prepare and verify offline
+
+While connected, check out the exact revision you intend to build. Install the
+toolchain and components from `rust-toolchain.toml` and the MSVC x64 tools,
+Windows SDK with `rc.exe` and `fxc.exe`, PowerShell 7, and `just` described above.
+Use rustup 1.29.3, which supports disabling automatic toolchain installation.
+Keep the verified tool installers or archives with their publisher signatures or
+checksums if you need to provision another machine offline. Confirm `pwsh` and
+`just` are on `PATH` and, from the repository root, run:
+
+```powershell
+rustup show active-toolchain
+rustup component list --installed
+rustup target list --installed
+pwsh --version
+just --version
+cargo fetch --locked --target x86_64-pc-windows-msvc
+```
+
+Verify the installed Rust version, `rustfmt` and `clippy` components, and Windows
+x64 MSVC target against `rust-toolchain.toml`. Keep the populated registry index,
+crate archives and Git caches together in the same `%USERPROFILE%\.cargo` (or
+`CARGO_HOME`) used for verification. `Cargo.lock` identifies the exact registry
+packages and Git commits. Repeat the fetch after a lockfile change. A clean
+build needs the prepared sources and can start with an empty `CARGO_TARGET_DIR`.
+
+The current native gate needs no separately acquired test fixtures or bundled
+assets. The locked GPUI source supplies the Windows resources and HLSL shader
+inputs, and the installed SDK compiles them locally. When a native check adds
+external fixtures or assets, prepare its documented pinned copies with their
+checksums and license notices before disconnecting. Use the corresponding
+local generation instructions for generated inputs.
+
+Disconnect or use a Windows desktop environment with network egress blocked.
+Run `just verify-offline` or `pwsh -NoProfile -File scripts/verify-native.ps1 -Offline`.
+The script uses Cargo `--frozen` for graph and build commands and disables rustup
+automatic installation. Run a clean release build by pointing `CARGO_TARGET_DIR`
+at a fresh directory. The locked and prepared frozen release commands are:
+
+```powershell
+# Connected, with a fresh target directory
+just build-release
+
+# Disconnected, with a different fresh target directory
+$env:RUSTUP_AUTO_INSTALL = '0'
+cargo build --frozen --release -p archeion --target x86_64-pc-windows-msvc
+```
+
+If Cargo reports a missing package or Git checkout, reconnect and repeat the
+locked fetch for this revision and target using the same `CARGO_HOME`. If Rust,
+PowerShell, `just`, or an SDK tool is missing, repeat the relevant installation
+step above and then rerun offline. If the lockfile needs an update, reconcile
+it with the manifests as an intentional dependency change before preparing a
+new offline build. Record the source revision, lockfile and executable SHA-256,
+and installed tool and SDK versions for release-build verification. Signing and
+publication use the separate release workflow.
+
+## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:
 
 - Node.js 22.13 or newer. `.node-version` selects the major version for
   development and CI. `package.json` records the minimum supported version.
 - pnpm 10.33.0, pinned by `packageManager` in `package.json`.
-- Rust and Cargo. `rust-toolchain.toml` pins the development and normal CI
+- Rust and Cargo. `src-tauri/rust-toolchain.toml` pins the legacy build
   toolchain to Rust 1.97.1. `src-tauri/Cargo.toml` declares Rust 1.90 as the
-  minimum supported Rust version (MSRV). CI checks the MSRV separately.
+  minimum supported Rust version (MSRV). The testing guide has the local MSRV check.
 - PowerShell 7.
 - The Windows prerequisites required by Tauri 2.
+
+Install the legacy toolchain before running the Tauri commands from the repository root:
+
+```powershell
+rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
+```
 
 ## Set up the repository
 
@@ -42,7 +172,7 @@ and Tauri toolchain.
 For a package-specific clean install, use:
 
 ```powershell
-# Desktop application, including CI, coverage, installers, and release builds
+# Tauri reference, local coverage, installers, and release builds
 pnpm install --filter archeion... --frozen-lockfile
 
 # Website build and deployment jobs
@@ -161,40 +291,24 @@ and product metadata, the uninstaller and registration, then checks that
 uninstall removes the installed state. The MSI is staged and checksum-verified,
 but this bounded install and uninstall smoke does not exercise it.
 
-## CI platforms and coverage diagnostics
+## Migration CI
 
-The shared CI workflow runs frontend static checks and the Vite asset build on
-Ubuntu. These jobs use Node tooling without building the Tauri application.
-Browser contracts and the Linux font catalog check also run on Ubuntu. The full
-Vitest suite stays on Windows because it includes PowerShell-dependent tests;
-Rust checks, MSRV, and native runtime and updater smoke also stay on Windows.
+Every pull request and push to `main` runs four required jobs. Three Windows
+jobs invoke the shared native script for the scopes above. The Ubuntu website
+job runs documentation source checks, website tooling tests and typechecking,
+the production build and artifact validation, and the production website
+browser contracts. Checkout logs identify the candidate revision. The native
+script logs its toolchain and Cargo commands.
 
-One shared `CI` workflow validates pull requests and pushes to `main`. Main pushes
-always run every validation job. Pull requests also run full validation unless
-the exact event base and head revisions contain only added or modified Markdown
-under maintained `docs/` paths or explicit `website/` source owners. Shared
-tooling and unknown paths remain in full validation, as do mixed changes,
-renames, deletions, empty diffs, unknown paths, and classification uncertainty.
-
-Documentation-only PRs retain static checks (including `docs:check`), the full
-Windows Vitest suite, both browser shards and built async-surface contracts, and
-the frontend asset build. Only Rust checks, Linux font catalog, Windows runtime,
-Windows updater, and MSRV may be skipped. The classifier publishes the mode and
-expected job IDs. The stable `CI Gate` requires successful classification, a
-valid complete job set, and successful expected jobs; it accepts only the five
-explicit documentation-only skips and rejects failures or cancellations even
-from jobs outside the expected set. Classification errors default to full
-validation; a failed classifier or malformed output fails the gate. Dependency
-Review remains an independent PR check, and Release still follows successful
+`CI Gate` requires every expected job to succeed and Windows startup to report
+a completed smoke. The website test and browser steps require a positive
+passing count. Playwright also fails the job when a test passes only after
+retry. The gate rejects missing, failed, cancelled, and skipped jobs.
+Dependency Review remains an independent PR check. Release follows successful
 main-push CI for the exact validated commit.
 
-Coverage is diagnostic and has no threshold gate. The separate Coverage
-diagnostics workflow runs weekly on Monday at 07:00 UTC, on manual dispatch,
-and for pull requests changing its workflow, `package.json` (coverage commands
-and provider dependency), `vitest.config.ts`, or `scripts/coverage-rust.ps1`.
-Lockfile-only updates do not trigger it. Frontend and Rust reports are uploaded
-as artifacts for seven days, including available reports after a failed command.
-Coverage command failures still fail their jobs; coverage is outside `CI Gate`.
+Use the local Tauri reference commands in [Testing and validation](TESTING.md)
+for desktop compatibility comparisons and coverage diagnostics through Branch W.
 
 ## Use repository utilities
 

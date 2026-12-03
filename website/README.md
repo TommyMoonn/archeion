@@ -28,11 +28,10 @@ The development server watches TSX, Tailwind class strings, and MDX. Open
 Production output goes to `website/build/`;
 `serve` previews that static output under the same project base path.
 
-The dedicated CI website job installs only `@archeion/website...`, then runs
-website tooling tests, strict typechecking, and the production build (including
-MDX and broken-link validation). The existing application jobs keep their application-only installs.
-Eligible isolated website changes select the existing frontend/docs validation
-set described in B2.9 below. The B2.10 production workflow is prepared for main;
+The dedicated website CI job runs on every candidate. It installs website
+dependencies and the root workspace's shared Playwright tooling. It checks
+documentation sources, runs website tooling tests and typechecking, builds and
+validates the Pages artifact, and runs the production website browser contracts.
 Pages publishes the validated `website/build/` artifact from `main`.
 
 The root `package.json` scopes a tinypool 2.1.2 override to Docusaurus. Docusaurus
@@ -758,6 +757,9 @@ part of B2.8. B2.9 owns CI/browser-lane integration; B2.10 owns deployment,
 legacy removal and final artifact validation. B3 alone replaces the static landing.
 
 ## Optimized CI and production browser validation (B2.9)
+
+This section records the B2.9 setup before the GPUI migration. See
+[Migration CI](../docs/DEVELOPMENT.md#migration-ci) for the current workflow.
 
 The existing `docs-only` PR mode now includes additions/modifications to known
 website source, plugins, tests, MDX, static resource formats and named framework
