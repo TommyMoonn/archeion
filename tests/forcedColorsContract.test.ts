@@ -45,39 +45,29 @@ function normalizeSelectorWhitespace(source: string): string {
 const forcedColorsSource = read("src/styles/forced-colors.css");
 const forcedColorsBlock = cssBlock("@media (forced-colors: active)", forcedColorsSource);
 const formsSource = read("src/styles/components/forms.css");
-const readerSource = read("src/styles/features/reader.css");
 const auditedErrorSources = [
   ["application startup", "src/app/App.tsx", /data-tone="error" role="alert"/],
   [
-    "application error boundary",
-    "src/components/AppErrorBoundary.tsx",
-    /aria-live="assertive"[\s\S]*className="status-page"[\s\S]*data-tone="error"/,
-  ],
-  [
     "Reader external links",
     "src/features/reader/ReaderExternalLinkDialog.tsx",
-    /className="reader-external-link-dialog__error" data-tone="error" role="alert"/,
+    /<Alert\b[^>]*data-tone="error"/,
   ],
   [
     "Reader content actions",
     "src/features/reader/EpubViewer.tsx",
-    /className="reader-content-action-feedback" data-tone="error" role="status"/,
+    /<Alert[^>]*data-reader-link-feedback=""\s+data-tone="error"\s+role="status"/,
   ],
   [
     "Reader illustration loading",
     "src/features/reader/ReaderIllustrationViewer.tsx",
-    /<p data-tone="error" role="alert">/,
+    /<Alert[^>]*data-reader-illustration-error=""\s+data-tone="error"/,
   ],
   [
     "Reader illustration saving",
     "src/features/reader/ReaderIllustrationViewer.tsx",
     /data-tone=\{saveState\.status === "error" \? "error" : undefined\}/,
   ],
-  [
-    "Reader status recovery",
-    "src/features/reader/ReaderPage.tsx",
-    /className="reader-status-page__error" data-tone="error" role="alert"/,
-  ],
+  ["Reader status recovery", "src/features/reader/ReaderPage.tsx", /<Alert[^>]*data-tone="error"/],
   [
     "Reader annotation persistence",
     "src/features/reader/ReaderPage.tsx",
@@ -86,12 +76,12 @@ const auditedErrorSources = [
   [
     "Reader annotation loading",
     "src/features/reader/ReaderAnnotationList.tsx",
-    /className="reader-annotations__load-error" data-tone="error" role="alert"/,
+    /<div\s+className="[^"]+"\s+data-tone="error"\s+role="alert"/,
   ],
   [
     "Reader annotation actions",
     "src/features/reader/ReaderAnnotationsPanel.tsx",
-    /className="reader-panel-error" data-tone="error" role="alert"/,
+    /<p\s+className="[^"]+"\s+data-tone="error"\s+role="alert"/,
   ],
   [
     "Reader highlight persistence",
@@ -101,7 +91,7 @@ const auditedErrorSources = [
   [
     "Reader book navigation",
     "src/features/reader/ReaderNavigationPanel.tsx",
-    /className="reader-panel-error reader-navigation__error" data-tone="error" role="alert"/,
+    /<p\s+className="[^"]+"\s+data-tone="error"\s+role="alert"/,
   ],
 ] as const;
 
@@ -148,7 +138,7 @@ describe("forced-colors and focus visibility contract", () => {
 
   it("uses system colors and visible geometry without styling every live region as an error", () => {
     const errorContract = cssBlock(
-      ':where(\n    [data-tone="error"],\n    [data-status="error"],\n    [data-status="failed"],\n    [data-error],\n    [data-invalid="true"],\n    .form-error,\n    .reader-error\n  )',
+      ':where(\n    [data-tone="error"],\n    [data-status="error"],\n    [data-status="failed"],\n    [data-error],\n    [data-invalid="true"],\n    .form-error\n  )',
       forcedColorsSource,
     );
 
@@ -163,57 +153,15 @@ describe("forced-colors and focus visibility contract", () => {
     );
   });
 
-  it("keeps the seekable Reader progress control legible in forced colors", () => {
-    const progressTrack = cssBlock(".reader-progress__track", forcedColorsBlock);
-    const progressFill = cssBlock(".reader-progress__fill", forcedColorsBlock);
-    const progressHandle = cssBlock(".reader-progress__handle", forcedColorsBlock);
-    const progressPreview = cssBlock(".reader-progress__preview", forcedColorsBlock);
-    const progressFocus = cssBlock(
-      ':root[data-focus-presentation="keyboard-navigation"]\n    .reader-progress[data-seekable]:focus-visible::before',
-      forcedColorsBlock,
-    );
-
-    expect(progressTrack).toContain("background: Canvas");
-    expect(progressFill).toContain("background: Highlight");
-    expect(progressHandle).toContain("border-color: Canvas");
-    expect(progressHandle).toContain("background: Highlight");
-    expect(progressHandle).toContain("box-shadow: none");
-    expect(progressPreview).toContain("border-color: CanvasText");
-    expect(progressPreview).toContain("color: CanvasText");
-    expect(progressPreview).toContain("background: Canvas");
-    expect(progressPreview).toContain("box-shadow: none");
-    expect(progressFocus).toContain("outline-color: Highlight");
-  });
-
-  it("gives Reader page-turn focus two controlled colors without changing its geometry", () => {
-    const pageTurnFocus = cssBlock(".epub-viewer__click-zone:focus-visible", readerSource);
-    const previousFocus = cssBlock(
-      ".epub-viewer__click-zone--previous:focus-visible",
-      readerSource,
-    );
-    const nextFocus = cssBlock(".epub-viewer__click-zone--next:focus-visible", readerSource);
-
-    expect(pageTurnFocus).toContain("outline: 2px solid var(--reader-focus)");
-    expect(pageTurnFocus).toContain("inset 0 0 0 4px var(--reader-bg)");
-    expect(previousFocus).toContain("var(--reader-bg)");
-    expect(previousFocus).toContain("var(--reader-focus)");
-    expect(nextFocus).toContain("var(--reader-bg)");
-    expect(nextFocus).toContain("var(--reader-focus)");
-    for (const contract of [pageTurnFocus, previousFocus, nextFocus]) {
-      expect(contract).not.toMatch(/\b(?:width|height|padding)\s*:/);
-      expect(contract).not.toMatch(/\b(?:transition|animation)\s*:/);
-    }
-  });
-
   it("keeps wrapper focus singular while standalone native controls retain the global ring", () => {
     const normalizedForcedColors = normalizeSelectorWhitespace(forcedColorsSource);
     const wrapperSelectors = [
       ':root[data-focus-presentation="keyboard-navigation"] .input-shell:has(input:focus-visible)',
-      ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field:has(textarea:focus-visible)',
+      ':root[data-focus-presentation="keyboard-navigation"] [data-reader-note-field]:has(textarea:focus-visible)',
     ].join(", ");
     const wrappedChildSelectors = [
       ':root[data-focus-presentation="keyboard-navigation"] .input-shell input:focus-visible',
-      ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field textarea:focus-visible',
+      ':root[data-focus-presentation="keyboard-navigation"] [data-reader-note-field] textarea:focus-visible',
     ].join(", ");
     const wrapperFocus = cssBlock(wrapperSelectors, normalizedForcedColors);
     const wrappedChildFocus = cssBlock(wrappedChildSelectors, normalizedForcedColors);
@@ -229,29 +177,16 @@ describe("forced-colors and focus visibility contract", () => {
     );
   });
 
-  it("keeps wrapper-owned and reader focus visible without shadow-only treatment", () => {
-    const normalizedReaderSource = normalizeSelectorWhitespace(readerSource);
+  it("keeps wrapper-owned focus visible without shadow-only treatment", () => {
     const focusContracts = [
       cssBlock(
         ':root[data-focus-presentation="keyboard-navigation"] .form-field input:focus-visible,\n:root[data-focus-presentation="keyboard-navigation"] .form-field select:focus-visible',
         formsSource,
       ),
     ];
-    const readerFocusContracts = [
-      cssBlock(".epub-viewer__click-zone:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-navigation__item:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-annotations__target:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-annotations__rename input:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-annotations__show-more:focus-visible", normalizedReaderSource),
-      cssBlock(".reader-note-editor__field:has(textarea:focus-visible)", normalizedReaderSource),
-    ];
 
     for (const contract of focusContracts) {
       expect(contract).toContain("outline: 2px solid var(--focus)");
-      expect(contract).not.toMatch(/outline:\s*(?:0|none)/);
-    }
-    for (const contract of readerFocusContracts) {
-      expect(contract).toContain("outline: 2px solid var(--reader-focus)");
       expect(contract).not.toMatch(/outline:\s*(?:0|none)/);
     }
   });

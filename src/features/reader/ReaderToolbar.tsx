@@ -14,9 +14,17 @@ import {
 } from "lucide-react";
 import type { MouseEventHandler, Ref } from "react";
 
+import { Button } from "../../components/Button";
 import { IconButton } from "../../components/IconButton";
 
 export const READER_TOOLBAR_ID = "reader-toolbar";
+
+const readerChromeHoverClass =
+  "text-reader-muted control-hover:bg-reader-surface control-hover:text-reader-strong";
+const toolbarIconClass = `${readerChromeHoverClass} control-active:bg-reader-chrome-active control-active:text-reader-strong`;
+const toolbarSelectionClass = `${toolbarIconClass} aria-expanded:bg-reader-chrome-selected aria-expanded:text-reader-strong aria-pressed:bg-reader-chrome-selected aria-pressed:text-reader-strong`;
+const toolbarDividerClass =
+  "mx-reader-copy my-reader-toolbar-divider-block h-reader-toolbar-divider w-reader-toolbar-action-gap bg-reader-line";
 
 export type StandaloneCloseStatus = "closing" | "save-failed" | "close-failed";
 
@@ -138,21 +146,25 @@ export function ReaderToolbar({
                 : positionLabel;
 
   return (
-    <header className="reader-toolbar" id={READER_TOOLBAR_ID} ref={toolbarRef}>
-      <button
+    <header
+      className="grid min-h-reader-toolbar-min grid-cols-reader-toolbar items-center gap-control-gap border-be-standard border-reader-toolbar-border bg-reader-bg ps-reader-toolbar-edge pe-with-reader-toggle-reader-toolbar-edge reader-toolbar-narrow:grid-cols-reader-toolbar-narrow reader-toolbar-narrow:gap-reader-toolbar-chapter-gap reader-toolbar-narrow:ps-reader-toolbar-tight-edge reader-toolbar-narrow:pe-with-reader-toggle-reader-toolbar-tight-edge reader-toolbar-tight:grid-cols-reader-toolbar-tight reader-toolbar-tight:ps-reader-compact-gap reader-toolbar-tight:pe-with-reader-toggle-reader-compact-gap"
+      id={READER_TOOLBAR_ID}
+      ref={toolbarRef}
+    >
+      <Button
         aria-label={backLabel}
-        className="reader-toolbar__back"
+        className={`${toolbarIconClass} cursor-pointer justify-start justify-self-start gap-reader-toolbar-back-gap border-0 px-reader-compact-gap text-body-only font-semibold leading-inherit transition-icon-action border-current control-hover:border-current control-active:border-current focus-visible:bg-reader-surface focus-visible:text-reader-strong reader-toolbar-narrow:w-control-standard reader-toolbar-narrow:px-0 reader-toolbar-narrow:*:data-[slot=button-label]:hidden`}
+        icon={<ArrowLeft />}
         onClick={onBack}
-        type="button"
+        size="standard"
+        variant="ghost"
       >
-        <span aria-hidden="true" className="icon-slot">
-          <ArrowLeft />
-        </span>
-        <span>{standalone || temporary ? "Close" : "Back"}</span>
-      </button>
-      <div className="reader-toolbar__chapter-navigation">
+        {standalone || temporary ? "Close" : "Back"}
+      </Button>
+      <div className="grid w-full grid-cols-reader-chapter-navigation items-center gap-reader-toolbar-chapter-gap">
         {hasChapterNavigation ? (
           <IconButton
+            className={toolbarIconClass}
             disabled={previousChapterDisabled}
             disabledReason="You are at the first chapter"
             label="Previous chapter"
@@ -164,13 +176,18 @@ export function ReaderToolbar({
             <ChevronsLeft aria-hidden="true" />
           </IconButton>
         ) : (
-          <span aria-hidden="true" className="reader-toolbar__chapter-spacer" />
+          <span aria-hidden="true" className="size-control-compact" />
         )}
-        <div className="reader-toolbar__identity">
-          <p aria-live="polite" title={chapterTitle ?? title}>
+        <div className="min-w-0 text-center">
+          <p
+            aria-live="polite"
+            className="m-0 max-w-full truncate text-body-only font-semibold text-reader-text"
+            title={chapterTitle ?? title}
+          >
             {chapterTitle ?? title}
           </p>
           <span
+            className="mt-reader-copy block truncate text-caption-size text-reader-muted tabular-nums data-error:text-reader-danger"
             data-error={progressSaveFailed || closeFailed || undefined}
             role={closeFailed ? "alert" : undefined}
             title={statusLabel}
@@ -180,6 +197,7 @@ export function ReaderToolbar({
         </div>
         {hasChapterNavigation ? (
           <IconButton
+            className={toolbarIconClass}
             disabled={nextChapterDisabled}
             disabledReason="You are at the final chapter"
             label="Next chapter"
@@ -191,11 +209,12 @@ export function ReaderToolbar({
             <ChevronsRight aria-hidden="true" />
           </IconButton>
         ) : (
-          <span aria-hidden="true" className="reader-toolbar__chapter-spacer" />
+          <span aria-hidden="true" className="size-control-compact" />
         )}
       </div>
-      <div className="reader-toolbar__navigation">
+      <div className="flex justify-self-end gap-reader-toolbar-action-gap reader-toolbar-tight:min-w-0 reader-toolbar-tight:max-w-full reader-toolbar-tight:overflow-x-auto reader-toolbar-tight:overscroll-inline-contain reader-toolbar-tight:scrollbar-thin">
         <IconButton
+          className={toolbarIconClass}
           aria-keyshortcuts={historyBackAriaKeyShortcuts}
           disabled={historyBackDisabled}
           disabledReason="No earlier Reader location"
@@ -208,6 +227,7 @@ export function ReaderToolbar({
           <Undo2 aria-hidden="true" />
         </IconButton>
         <IconButton
+          className={toolbarIconClass}
           aria-keyshortcuts={historyForwardAriaKeyShortcuts}
           disabled={historyForwardDisabled}
           disabledReason="No later Reader location"
@@ -221,8 +241,9 @@ export function ReaderToolbar({
         >
           <Redo2 aria-hidden="true" />
         </IconButton>
-        <span className="reader-toolbar__divider" />
+        <span className={toolbarDividerClass} />
         <IconButton
+          className={toolbarSelectionClass}
           aria-controls="reader-find-in-book"
           aria-keyshortcuts={searchAriaKeyShortcuts}
           aria-expanded={searchOpen}
@@ -236,6 +257,7 @@ export function ReaderToolbar({
           <Search aria-hidden="true" />
         </IconButton>
         <IconButton
+          className={toolbarSelectionClass}
           aria-controls="reader-publication-navigation"
           aria-keyshortcuts={navigationAriaKeyShortcuts}
           aria-expanded={navigationOpen}
@@ -251,6 +273,7 @@ export function ReaderToolbar({
         {!temporary ? (
           <>
             <IconButton
+              className={toolbarSelectionClass}
               aria-controls="reader-annotations"
               aria-keyshortcuts={annotationsAriaKeyShortcuts}
               aria-expanded={annotationsOpen}
@@ -264,6 +287,7 @@ export function ReaderToolbar({
               <BookMarked aria-hidden="true" />
             </IconButton>
             <IconButton
+              className={toolbarSelectionClass}
               aria-keyshortcuts={bookmarkAriaKeyShortcuts}
               aria-pressed={bookmarkActive}
               aria-busy={bookmarkBusy || undefined}
@@ -282,8 +306,9 @@ export function ReaderToolbar({
             </IconButton>
           </>
         ) : null}
-        <span className="reader-toolbar__divider" />
+        <span className={toolbarDividerClass} />
         <IconButton
+          className={toolbarSelectionClass}
           aria-keyshortcuts={settingsAriaKeyShortcuts}
           aria-controls="reader-settings"
           aria-expanded={settingsOpen}
@@ -318,7 +343,7 @@ export function ReaderToolbarVisibilityToggle({
     <IconButton
       aria-controls={READER_TOOLBAR_ID}
       aria-expanded={expanded}
-      className="reader-toolbar-toggle"
+      className={`${readerChromeHoverClass} absolute end-reader-toolbar-tight-edge top-reader-toolbar-toggle z-6 focus-visible:bg-reader-surface focus-visible:text-reader-strong control-active:control-hover:bg-reader-surface control-active:control-hover:text-reader-strong control-active:focus-visible:bg-reader-surface control-active:focus-visible:text-reader-strong`}
       disabled={disabled}
       label={label}
       onClick={onToggle}

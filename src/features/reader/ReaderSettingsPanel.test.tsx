@@ -83,8 +83,10 @@ async function renderPanel(persistenceFailed = false) {
 }
 
 function settingLabels(host: HTMLElement): string[] {
-  return [...host.querySelectorAll<HTMLElement>(".reader-setting__label")].map(
-    (label) => label.textContent?.trim() ?? "",
+  return [...host.querySelectorAll<HTMLElement>('[role="group"][aria-labelledby]')].map(
+    (group) =>
+      document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() ??
+      "",
   );
 }
 
@@ -445,8 +447,8 @@ describe("ReaderSettingsPanel", () => {
       'button[aria-label="Close reader settings"]',
     );
 
-    expect(rendered.container.querySelector(".reader-side-panel.reader-settings")).not.toBeNull();
-    expect(rendered.container.querySelector(".reader-side-panel__header")?.textContent).toContain(
+    expect(rendered.container.querySelector('aside[aria-label="Reader settings"]')).not.toBeNull();
+    expect(rendered.container.querySelector("[data-reader-panel-header]")?.textContent).toContain(
       "Appearance",
     );
     expect(document.activeElement).toBe(close);
@@ -456,7 +458,7 @@ describe("ReaderSettingsPanel", () => {
     const rendered = await renderPanel();
 
     expect(rendered.container.textContent).not.toContain("Saved automatically");
-    expect(rendered.container.querySelector(".reader-settings__status")).toBeNull();
+    expect(rendered.container.querySelector('[role="alert"]')).toBeNull();
     expect(rendered.container.querySelector('[role="status"]')).toBeNull();
   });
 
@@ -484,7 +486,6 @@ describe("ReaderSettingsPanel", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       "Themes could not be refreshed",
     );
-    expect(host.querySelector(".reader-settings__status")?.hasAttribute("data-error")).toBe(true);
   });
 
   it("keeps appearance-save feedback authoritative over background theme refresh feedback", async () => {
@@ -585,7 +586,9 @@ describe("ReaderSettingsPanel", () => {
 
   it("associates each visible setting label with its control group", async () => {
     const rendered = await renderPanel();
-    const groups = [...rendered.container.querySelectorAll<HTMLElement>(".reader-setting")];
+    const groups = [
+      ...rendered.container.querySelectorAll<HTMLElement>('[role="group"][aria-labelledby]'),
+    ];
 
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) {
@@ -602,7 +605,7 @@ describe("ReaderSettingsPanel", () => {
       'aside[aria-label="Reader settings"]',
     )!;
 
-    const layer = rendered.container.querySelector<HTMLElement>(".reader-side-surface-layer")!;
+    const layer = rendered.container.querySelector<HTMLElement>("[data-reader-side-layer]")!;
     expect(panel.dataset.applicationTransient).toBeUndefined();
     expect(layer.dataset.applicationTransient).toBe("reader-panel");
     expect(activeTransientSurfaceKind()).toBe("reader-panel");

@@ -10,12 +10,11 @@
 }
 
 :root[data-library-sidebar-width-ready="true"] .window-app {
-  transition: --library-sidebar-current-width var(--motion-duration-standard)
-    var(--motion-ease-standard);
+  transition: --library-sidebar-current-width var(--motion-duration-standard) var(--ease-standard);
 }
 
 .window-app:has(.app-shell[data-sidebar-collapsed="true"]) {
-  --library-sidebar-current-width: var(--sidebar-collapsed-width);
+  --library-sidebar-current-width: var(--spacing-sidebar-collapsed);
   /* Let labels fade before the moving edge could intersect their text. */
   transition-delay: calc(var(--motion-duration-standard) / 5);
 }

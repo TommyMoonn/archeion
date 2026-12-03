@@ -94,9 +94,9 @@ export function installReaderPerformanceProbe(options: PerformanceProbeOptions) 
     const target = event.target as Element | null;
     const surface = inner
       ? "iframe"
-      : target?.closest?.(".reader-side-panel")
+      : target?.closest?.("[data-reader-panel]")
         ? "panel"
-        : target?.closest?.(".reader-side-surface-layer")
+        : target?.closest?.("[data-reader-side-layer]")
           ? "backdrop"
           : stageNow()?.contains(target)
             ? "stage"
@@ -201,7 +201,8 @@ export function installReaderPerformanceProbe(options: PerformanceProbeOptions) 
   const mutation = new MutationObserver((records) => {
     result.progressPublications += records.filter(
       (record) =>
-        record.type === "attributes" && (record.target as Element).matches(".reader-progress"),
+        record.type === "attributes" &&
+        (record.target as Element).matches("[data-reader-progress]"),
     ).length;
     reconcile();
   });

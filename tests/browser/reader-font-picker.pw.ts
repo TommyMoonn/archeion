@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { resolvedColor } from "./resolved-color";
 
 const pinned = [
   "Book serif (Default)",
@@ -14,8 +15,10 @@ const trigger = (page: Page) => page.getByRole("button", { name: /^Reader typefa
 const search = (page: Page) =>
   page.getByRole("combobox", { name: "Search fonts for Reader typeface", exact: true });
 
-async function openReader(page: Page, complete = true) {
-  await page.goto("/tests/browser/fixtures/reader-fonts.html?panel");
+const fontPopup = (page: Page) => page.locator('[data-slot="combobox-content"]');
+
+async function openReader(page: Page, { complete = true, customTheme = false } = {}) {
+  await page.goto(`/tests/browser/fixtures/reader-fonts.html?panel${customTheme ? "&custom" : ""}`);
   await expect.poll(() => page.evaluate(() => window.readerFontFixture?.ready)).toBe(true);
   await expect(page.locator("#reader-chrome")).toHaveAttribute("data-panel-ready", "true");
   if (complete) await page.evaluate(() => window.readerFontFixture.completeCatalog());
@@ -70,11 +73,7 @@ test("Reader picker searches presets and installed families, updates the same pu
     longFamily,
     'Odd, "Name" \\ ; } body { color: red',
   ]);
-  await expect(
-    page.locator(
-      ".font-picker__popover h3, .font-picker__popover hr, .font-picker__popover [role=group]",
-    ),
-  ).toHaveCount(0);
+  await expect(fontPopup(page).locator("h3, hr, [role=group]")).toHaveCount(0);
   await search(page).fill("lItErAtA");
   await page.keyboard.press("Enter");
   await expect(trigger(page)).toBeFocused();
@@ -118,7 +117,7 @@ test("Reader picker searches presets and installed families, updates the same pu
 test("a missing saved Reader family is neutral while loading and preserved when unavailable", async ({
   page,
 }, testInfo) => {
-  await openReader(page, false);
+  await openReader(page, { complete: false });
   await page.evaluate(() =>
     window.readerFontFixture.select({ kind: "system", family: "Missing Reader Family" }),
   );
@@ -127,9 +126,7 @@ test("a missing saved Reader family is neutral while loading and preserved when 
   await trigger(page).click();
   await search(page).fill("Missing");
   await expect(
-    page
-      .locator(".font-picker__popover")
-      .getByRole("status", { name: "Loading fonts", exact: true }),
+    fontPopup(page).getByRole("status", { name: "Loading fonts", exact: true }),
   ).toBeVisible();
   await page.evaluate(() => window.readerFontFixture.completeCatalog());
   const missing = page.getByRole("option", { name: "Missing Reader Family (Unavailable)" });
@@ -147,12 +144,89 @@ test("a missing saved Reader family is neutral while loading and preserved when 
   });
   await trigger(page).click();
   await search(page).fill("no matching font");
-  await expect(page.locator(".font-picker__popover").getByRole("status")).toHaveText(
-    "No fonts found.",
-  );
+  await expect(fontPopup(page).getByRole("status")).toHaveText("No fonts found.");
   await search(page).fill("Book serif");
   await page.keyboard.press("Enter");
   await expect(trigger(page)).toHaveText("Book serif (Default)");
+});
+
+test("Reader theme and font popups use the sepia palette inside a custom application theme", async ({
+  page,
+}) => {
+  await openReader(page, { customTheme: true });
+  await page.evaluate(() =>
+    window.readerFontFixture.updateApplication({ readerTheme: { kind: "builtin", id: "sepia" } }),
+  );
+  const body = page.locator("body");
+  const applicationBackground = await resolvedColor(body, "var(--surface-main)");
+  await expect(body).toHaveCSS("background-color", applicationBackground);
+  const panel = page.getByRole("complementary", { name: "Reader settings" });
+  const theme = panel.getByRole("combobox", { name: "Reader theme", exact: true });
+  const reader = page.getByRole("main");
+  const readerBackground = await resolvedColor(reader, "var(--reader-bg)");
+  const readerSurface = await resolvedColor(reader, "var(--reader-surface)");
+  expect(readerBackground).not.toBe(applicationBackground);
+  expect(readerSurface).not.toBe(applicationBackground);
+  await expect(reader).toHaveCSS("background-color", readerBackground);
+  await theme.click();
+  const themeList = panel.getByRole("listbox");
+  await expect(themeList).toHaveCSS("background-color", readerBackground);
+  await expect(theme).toHaveCSS("background-color", readerSurface);
+  await expect(themeList.getByRole("option", { name: "Sepia", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await trigger(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(fontPopup(page)).toHaveCSS("background-color", readerBackground);
+  await expect(search(page)).toBeFocused();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-focus-presentation",
+    "keyboard-navigation",
+  );
+  await expect(search(page)).toHaveCSS("color-scheme", "light");
+  await expect(search(page)).toHaveCSS("outline-style", "none");
+  await expect(search(page)).toHaveCSS("box-shadow", "none");
+  await page.keyboard.press("Escape");
+  await expect(trigger(page)).toBeFocused();
+});
+
+test("Reader spacing and text-size controls retain their pointer states", async ({ page }) => {
+  await openReader(page);
+  const panel = page.getByRole("complementary", { name: "Reader settings" });
+  const increase = panel.getByRole("button", { name: "Increase text size", exact: true });
+  const normal = panel.getByRole("radio", { name: "Normal", exact: true });
+  const airy = panel.getByRole("radio", { name: "Airy", exact: true });
+  const surface = await resolvedColor(panel, "var(--reader-surface)");
+  const text = await resolvedColor(panel, "var(--reader-text)");
+  const strong = await resolvedColor(panel, "var(--reader-strong)");
+  await increase.hover();
+  await expect(increase).toHaveCSS("color", text);
+  await expect(increase).toHaveCSS("background-color", surface);
+  await expect(normal).toHaveAttribute("aria-checked", "true");
+  await normal.hover();
+  await expect(normal).toHaveCSS("background-color", surface);
+  await airy.hover();
+  await expect(airy).toHaveCSS("background-color", surface);
+  await page.mouse.down();
+  try {
+    await expect(airy).not.toHaveCSS("background-color", surface);
+    await expect(airy).toHaveCSS("color", strong);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(airy).toHaveAttribute("aria-checked", "true");
+
+  const decrease = panel.getByRole("button", { name: "Decrease text size", exact: true });
+  for (const size of [17, 16, 15, 14]) {
+    await decrease.click();
+    await expect(panel.getByText(`${size}px`, { exact: true })).toBeVisible();
+  }
+  await expect(decrease).toBeDisabled();
+  await decrease.hover();
+  await expect(decrease).toHaveCSS("color", text);
+  await expect(decrease).toHaveCSS("background-color", surface);
 });
 
 for (const scenario of [
@@ -234,14 +308,14 @@ for (const scenario of [
     await search(page).fill("Long family");
     await page.keyboard.press("ArrowDown");
     const row = page.locator('[data-keyboard-navigation] [role="option"][data-highlighted]');
-    const box = (await page.locator(".font-picker__popover").boundingBox())!;
+    const box = (await fontPopup(page).boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(224);
     expect(box.x).toBeGreaterThanOrEqual(7);
     expect(box.x + box.width).toBeLessThanOrEqual(scenario.width - 7);
     expect(box.y).toBeGreaterThanOrEqual(7);
     expect(box.y + box.height).toBeLessThanOrEqual(scenario.height - 7);
     const geometry = await row.evaluate((element) => {
-      const menu = element.closest<HTMLElement>(".font-picker__popover")!;
+      const menu = element.closest<HTMLElement>('[data-slot="combobox-content"]')!;
       const rectangle = menu.getBoundingClientRect();
       const ancestors = [];
       for (let parent = menu.parentElement; parent; parent = parent.parentElement) {
@@ -285,7 +359,7 @@ for (const scenario of [
     await expect(row).toHaveAccessibleName(/^Long family name with multilingual/);
     const colors = await row.evaluate((element) => {
       const menuBackground = getComputedStyle(
-        element.closest(".font-picker__popover")!,
+        element.closest('[data-slot="combobox-content"]')!,
       ).backgroundColor;
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 1;

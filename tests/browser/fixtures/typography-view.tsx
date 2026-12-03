@@ -8,6 +8,7 @@ import { AppSelect } from "../../../src/components/AppSelect";
 import { Button } from "../../../src/components/Button";
 import { Dialog } from "../../../src/components/Dialog";
 import { ActionListButton } from "../../../src/components/MenuItem";
+import { menuSurfaceClassName } from "../../../src/components/ui/dropdown-menu";
 import { TooltipProvider } from "../../../src/components/Tooltip";
 import { LibraryToolbar } from "../../../src/features/library/LibraryToolbar";
 import { AboutSurface } from "../../../src/features/about/AboutSurface";
@@ -98,7 +99,7 @@ export function TypographyFixture() {
                 onChange={(event) => setName(event.currentTarget.value)}
               />
             </Field>
-            <div className="menu-popover">
+            <div className={`${menuSurfaceClassName} p-menu-padding`}>
               <ActionListButton icon={<Copy aria-hidden="true" />} onClick={ignore}>
                 Copy archive path
               </ActionListButton>

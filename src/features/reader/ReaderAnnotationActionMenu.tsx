@@ -8,9 +8,12 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import { MenuItem } from "../../components/MenuItem";
+import { Button } from "../../components/ui/button";
+import { menuSurfaceClassName } from "../../components/ui/dropdown-menu";
+import { cn } from "../../utils/cn";
 import { useTransientSurfaceOwnership } from "../../utils/transientSurfaceOwnership";
 import type { Annotation, BookmarkAnnotation, HighlightAnnotation } from "../../types/annotation";
 import {
@@ -27,6 +30,9 @@ const HIGHLIGHT_COLOR_LABELS: Record<ReaderHighlightColor, string> = {
   blue: "Blue",
   rose: "Rose",
 };
+
+const readerMenuItemClass =
+  "text-reader-text control-hover:text-reader-strong control-hover:bg-reader-surface focus-visible:text-reader-strong focus-visible:bg-reader-surface control-active:text-reader-text control-active:control-hover:bg-reader-surface control-active:control-hover:text-reader-strong control-active:focus-visible:bg-reader-surface control-active:focus-visible:text-reader-strong";
 
 type ReaderAnnotationActionMenuProps = {
   busyAnnotationId?: string;
@@ -91,29 +97,30 @@ export function ReaderAnnotationActionMenu({
 
   return (
     <div
-      className="menu-popover reader-annotations__menu-popover"
+      className={cn(
+        menuSurfaceClassName,
+        "absolute z-12 border-reader-line bg-reader-overlay p-menu-padding text-reader-text data-[placement=above]:-translate-y-full",
+      )}
+      data-reader-annotation-menu=""
       data-placement={menu.placement}
       onKeyDown={(event) => {
         moveMenuItemFocus(event);
       }}
       ref={menuRef}
       role="menu"
-      style={
-        {
-          "--annotation-menu-right": `${menu.right}px`,
-          "--annotation-menu-top": `${menu.top}px`,
-        } as CSSProperties
-      }
+      style={{ right: menu.right, top: menu.top }}
     >
       {menu.mode === "colors" && menu.annotation.type === "highlight" ? (
         <div aria-label="Highlight color" role="group">
           {READER_HIGHLIGHT_COLORS.map((color) => {
             const selected = normalizeReaderHighlightColor(menu.annotation.color) === color;
             return (
-              <button
+              <Button
                 aria-checked={selected}
-                className="menu-item reader-annotations__color-option"
-                data-color={color}
+                className={cn(
+                  "menu-item grid w-full min-h-control-compact min-w-0 grid-cols-reader-annotation-color items-center gap-control-gap rounded-small border-0 border-none border-current bg-transparent px-input-gap py-menu-item-block text-start text-meta font-medium wrap-anywhere cursor-pointer focus-visible:-outline-offset-2 control-active:bg-action-neutral-active",
+                  readerMenuItemClass,
+                )}
                 disabled={busyAnnotationId === menu.annotation.id}
                 key={color}
                 onClick={() => {
@@ -123,26 +130,31 @@ export function ReaderAnnotationActionMenu({
                   });
                 }}
                 role="menuitemradio"
+                size={null}
                 type="button"
+                variant={null}
               >
                 <span
                   aria-hidden="true"
-                  className="reader-annotations__color reader-annotations__color-choice"
+                  className="size-reader-panel-edge flex-none rounded-full border-standard border-solid border-reader-annotation-swatch bg-reader-annotation-yellow data-[color=green]:bg-reader-annotation-green data-[color=blue]:bg-reader-annotation-blue data-[color=rose]:bg-reader-annotation-rose"
                   data-color={color}
                 />
-                <span className="menu-item__label">{HIGHLIGHT_COLOR_LABELS[color]}</span>
+                <span className="min-w-0 wrap-anywhere whitespace-normal">
+                  {HIGHLIGHT_COLOR_LABELS[color]}
+                </span>
                 {selected ? (
                   <span aria-hidden="true" className="icon-slot icon-slot--compact">
                     <Check />
                   </span>
                 ) : null}
-              </button>
+              </Button>
             );
           })}
         </div>
       ) : (
         <>
           <MenuItem
+            className={readerMenuItemClass}
             disabled={
               menu.annotation.anchorStatus === "detached" || !menu.annotation.cfiRange?.trim()
             }
@@ -153,20 +165,34 @@ export function ReaderAnnotationActionMenu({
           </MenuItem>
           {menu.annotation.anchorStatus === "detached" ? (
             <>
-              <MenuItem icon={<Search />} onClick={() => runFromTrigger(onRecover)}>
+              <MenuItem
+                className={readerMenuItemClass}
+                icon={<Search />}
+                onClick={() => runFromTrigger(onRecover)}
+              >
                 Attempt to locate
               </MenuItem>
-              <MenuItem icon={<Copy />} onClick={() => runFromTrigger(onCopyDetached)}>
+              <MenuItem
+                className={readerMenuItemClass}
+                icon={<Copy />}
+                onClick={() => runFromTrigger(onCopyDetached)}
+              >
                 Copy annotation
               </MenuItem>
             </>
           ) : null}
           {menu.annotation.type === "highlight" ? (
             <>
-              <MenuItem data-recolor-highlight icon={<Highlighter />} onClick={onOpenColors}>
+              <MenuItem
+                className={readerMenuItemClass}
+                data-recolor-highlight
+                icon={<Highlighter />}
+                onClick={onOpenColors}
+              >
                 Recolor highlight
               </MenuItem>
               <MenuItem
+                className={readerMenuItemClass}
                 icon={<NotebookPen />}
                 onClick={() =>
                   runFromTrigger((annotation) => {
@@ -180,6 +206,7 @@ export function ReaderAnnotationActionMenu({
           ) : null}
           {menu.annotation.type === "bookmark" ? (
             <MenuItem
+              className={readerMenuItemClass}
               icon={<Pencil />}
               onClick={() =>
                 beginInlineAction((annotation) => {
@@ -190,7 +217,15 @@ export function ReaderAnnotationActionMenu({
               Rename bookmark
             </MenuItem>
           ) : null}
-          <MenuItem danger icon={<Trash2 />} onClick={() => beginInlineAction(onBeginRemoval)}>
+          <MenuItem
+            className={cn(
+              readerMenuItemClass,
+              "text-reader-danger control-hover:text-reader-danger focus-visible:text-reader-danger control-active:text-reader-danger control-active:control-hover:text-reader-danger control-active:focus-visible:text-reader-danger",
+            )}
+            danger
+            icon={<Trash2 />}
+            onClick={() => beginInlineAction(onBeginRemoval)}
+          >
             {readerAnnotationRemoveLabel(menu.annotation)}
           </MenuItem>
         </>

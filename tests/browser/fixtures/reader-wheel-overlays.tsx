@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ReaderSidePanel } from "../../../src/features/reader/ReaderSidePanel";
 import { ReaderSideSurfaceLayer } from "../../../src/features/reader/ReaderSideSurfaceLayer";
+import { ReaderDictionaryPopover } from "../../../src/features/reader/ReaderDictionaryPopover";
 import { ReaderFootnotePopover } from "../../../src/features/reader/ReaderFootnotePopover";
 import { ReaderIllustrationViewer } from "../../../src/features/reader/ReaderIllustrationViewer";
 import "../../../src/styles/index.css";
@@ -13,13 +14,14 @@ export function mountWheelOverlay(
     | "annotations"
     | "navigation"
     | "settings"
+    | "dictionary"
     | "footnote"
     | "illustration"
     | "illustration-loading",
 ) {
   const host = document.body.appendChild(document.createElement("div"));
   host.style.cssText =
-    "position:fixed;inset:0;z-index:20;pointer-events:none;--reader-header-clearance:0px;--reader-bg:white;--reader-text:black;--reader-line:gray;--type-body:16px;--font-ui:serif";
+    "position:fixed;inset:0;z-index:20;pointer-events:none;--reader-header-clearance:0px;--reader-bg:white;--reader-text:black;--reader-line:gray;--text-body:16px;--font-ui:serif";
   const root = createRoot(host);
   let closed = false;
   const close = () => {
@@ -29,6 +31,7 @@ export function mountWheelOverlay(
     host.remove();
   };
   const paragraphs = Array.from({ length: 80 }, (_, i) => <p key={i}>Original surface row {i}.</p>);
+  const anchorRect = { left: 300, right: 400, top: 150, bottom: 170, width: 100, height: 20 };
   const canvas = document.createElement("canvas");
   canvas.width = 400;
   canvas.height = 600;
@@ -56,9 +59,34 @@ export function mountWheelOverlay(
             resource={kind === "illustration" ? resource : undefined}
             onClose={close}
           />
+        ) : kind === "dictionary" ? (
+          <ReaderDictionaryPopover
+            anchor={{ document, resolveRect: () => anchorRect }}
+            initialAnchorRect={anchorRect}
+            onDismiss={close}
+            onRetry={() => undefined}
+            state={{
+              status: "ready",
+              error: null,
+              requestRevision: 1,
+              results: [
+                {
+                  dictionaryId: "fixture",
+                  dictionaryName: "Fixture dictionary",
+                  displayHeadword: "Example",
+                  definitionTextBlocks: Array.from({ length: 80 }, (_, i) => `Definition ${i}.`),
+                  sourceAttribution: "Synthetic data",
+                },
+              ],
+              selectedTerm: "example",
+              selectionOwner: null,
+              truncated: false,
+            }}
+            viewerRef={{ current: host }}
+          />
         ) : kind === "footnote" ? (
           <ReaderFootnotePopover
-            anchorRect={{ left: 300, right: 400, top: 150, bottom: 170, width: 100, height: 20 }}
+            anchorRect={anchorRect}
             viewportRect={{
               left: 0,
               right: innerWidth,
@@ -88,7 +116,12 @@ export function mountWheelOverlay(
               closeLabel="Close test panel"
               onClose={close}
             >
-              <div className="reader-panel-scroll">{paragraphs}</div>
+              <div
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-control-inset pt-reader-compact-gap pb-reader-float-inset scrollbar-gutter-stable"
+                data-reader-annotations-scroll=""
+              >
+                {paragraphs}
+              </div>
             </ReaderSidePanel>
           </ReaderSideSurfaceLayer>
         )}

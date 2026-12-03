@@ -107,9 +107,7 @@ function mountPopover(
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.classList.contains("reader-dictionary-popover")
-        ? new DOMRect(0, 0, width, height)
-        : new DOMRect();
+      return this.matches('[role="dialog"]') ? new DOMRect(0, 0, width, height) : new DOMRect();
     });
   }
   const render = (nextState: ReaderDictionaryLookupState) => {
@@ -196,8 +194,10 @@ describe("ReaderDictionaryPopover", () => {
       viewport,
     });
 
-    const popover = container!.querySelector<HTMLElement>(".reader-dictionary-popover")!;
-    const content = container!.querySelector<HTMLElement>(".reader-dictionary-popover__content")!;
+    const popover = container!.querySelector<HTMLElement>('[role="dialog"]')!;
+    const content = container!.querySelector<HTMLElement>(
+      '[role="region"][aria-label="Dictionary definitions"]',
+    )!;
     const left = Number.parseFloat(popover.style.left);
     const top = Number.parseFloat(popover.style.top);
     const width = Number.parseFloat(popover.style.width);
@@ -215,7 +215,6 @@ describe("ReaderDictionaryPopover", () => {
     expect(left + width).toBeLessThanOrEqual(viewport.right - 12);
     expect(top).toBeGreaterThanOrEqual(viewport.top + 12);
     expect(top + 180).toBeLessThanOrEqual(viewport.bottom - 12);
-    expect(content.parentElement).toBe(popover);
     expect(content.tabIndex).toBe(0);
     expect(content.getAttribute("role")).toBe("region");
   });
@@ -253,9 +252,7 @@ describe("ReaderDictionaryPopover", () => {
       }),
     );
 
-    const groups = Array.from(
-      container?.querySelectorAll<HTMLElement>(".reader-dictionary-popover__group") ?? [],
-    );
+    const groups = Array.from(container?.querySelectorAll<HTMLElement>("section") ?? []);
     expect(groups).toHaveLength(2);
     expect(groups[0]?.querySelector("h3")?.textContent).toBe("Second configured dictionary");
     expect(groups[1]?.querySelector("h3")?.textContent).toBe("Later configured dictionary");
@@ -280,9 +277,7 @@ describe("ReaderDictionaryPopover", () => {
       }),
     );
 
-    const groups = Array.from(
-      container?.querySelectorAll<HTMLElement>(".reader-dictionary-popover__group") ?? [],
-    );
+    const groups = Array.from(container?.querySelectorAll<HTMLElement>("section") ?? []);
     expect(groups).toHaveLength(2);
     expect(
       Array.from(groups[0]?.querySelectorAll("h4") ?? [], (heading) => heading.textContent),
@@ -320,12 +315,8 @@ describe("ReaderDictionaryPopover", () => {
       }),
     );
 
-    expect(container?.querySelector(".reader-dictionary-popover__header h2")?.textContent).toBe(
-      "school",
-    );
-    const groups = Array.from(
-      container?.querySelectorAll<HTMLElement>(".reader-dictionary-popover__group") ?? [],
-    );
+    expect(container?.querySelector('[role="dialog"] h2')?.textContent).toBe("school");
+    const groups = Array.from(container?.querySelectorAll<HTMLElement>("section") ?? []);
     expect(groups).toHaveLength(3);
     expect(groups.map((group) => group.querySelector("h3")?.textContent)).toEqual([
       "GCIDE",
@@ -339,7 +330,7 @@ describe("ReaderDictionaryPopover", () => {
     ]);
 
     groups.forEach((group, index) => {
-      const provenance = group.querySelector<HTMLElement>(".reader-dictionary-popover__source");
+      const provenance = group.querySelector<HTMLElement>('p[title^="Source "]');
       expect(provenance?.textContent).toBe(`Source ${sources[index]}`);
       expect(provenance?.title).toBe(`Source ${sources[index]}`);
       expect(group.lastElementChild).toBe(provenance);
@@ -377,7 +368,7 @@ describe("ReaderDictionaryPopover", () => {
 
     root = createRoot(container);
     act(() => root?.render(<Harness />));
-    const popover = container.querySelector<HTMLElement>(".reader-dictionary-popover")!;
+    const popover = container.querySelector<HTMLElement>('[role="dialog"]')!;
     const close = container.querySelector<HTMLButtonElement>('[aria-label="Close definition"]')!;
     const content = container.querySelector<HTMLElement>('[aria-label="Dictionary definitions"]')!;
     expect(document.activeElement).toBe(close);
@@ -396,7 +387,7 @@ describe("ReaderDictionaryPopover", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" }),
       ),
     );
-    expect(container.querySelector(".reader-dictionary-popover")).toBeNull();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(focusTarget);
   });
 

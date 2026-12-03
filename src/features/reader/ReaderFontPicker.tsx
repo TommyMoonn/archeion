@@ -11,6 +11,7 @@ const pinnedOptions = readerFontDefinitions.map(({ id, label }) => ({
 export function ReaderFontPicker({
   ariaLabel,
   catalogLoading,
+  className,
   id,
   installedFamilies,
   onChange,
@@ -18,6 +19,7 @@ export function ReaderFontPicker({
 }: {
   ariaLabel: string;
   catalogLoading: boolean;
+  className?: string;
   id?: string;
   installedFamilies: readonly string[];
   onChange: (selection: ReaderFontSelection) => void;
@@ -27,6 +29,7 @@ export function ReaderFontPicker({
     <FontPicker<ReaderBuiltinFontId>
       ariaLabel={ariaLabel}
       catalogLoading={catalogLoading}
+      className={className}
       id={id}
       installedFamilies={installedFamilies}
       onChange={(value) =>

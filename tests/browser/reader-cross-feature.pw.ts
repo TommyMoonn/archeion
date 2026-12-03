@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function settled(page: Page) {
   await expect.poll(() => page.evaluate(() => window.readerInteractions.ready())).toBe(true);
-  await expect(page.locator(".reader-loading")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
   let previous = "";
   let stable = 0;
   await expect
@@ -51,21 +51,34 @@ for (const mode of ["continuous", "paged"] as const) {
     await settled(page);
     const firstCfi = await page.evaluate(() => window.readerInteractions.location()!);
     const oldFrame = await page.locator("iframe").first().elementHandle();
-    expect(await page.evaluate(() => window.readerInteractions.navigate("section-42"))).toBe(true);
+    const destination = mode === "continuous" ? "section-40" : "section-42";
+    expect(
+      await page.evaluate((section) => window.readerInteractions.navigate(section), destination),
+    ).toBe(true);
     await settled(page);
     expect(await oldFrame!.evaluate((frame) => frame.isConnected)).toBe(false);
+    if (mode === "continuous") {
+      // Record a reading position inside the chapter. A chapter-boundary
+      // relocation can report a position in the preceding iframe.
+      await page.locator(".epub-container").evaluate((scroller) => {
+        scroller.scrollTop += 180;
+      });
+      await settled(page);
+    }
     const lastCfi = await page.evaluate(() => window.readerInteractions.location()!);
+    const passageIsVisible = (cfi: string) =>
+      page.evaluate((target) => window.readerInteractions.passageAt(target)?.visible, cfi);
+    await expect.poll(() => passageIsVisible(lastCfi)).toBe(true);
     await page.evaluate(() => {
       window.readerInteractions.palette("sepia");
       window.readerInteractions.presentation("publisher");
       window.readerInteractions.settings({ fontSize: 24, readingWidth: "narrow" });
     });
     await settled(page);
+    await expect.poll(() => passageIsVisible(lastCfi)).toBe(true);
     expect(await page.evaluate(() => window.readerInteractions.back())).toBe(true);
     await settled(page);
-    expect(
-      await page.evaluate((cfi) => window.readerInteractions.passageAt(cfi)?.visible, firstCfi),
-    ).toBe(true);
+    await expect.poll(() => passageIsVisible(firstCfi)).toBe(true);
     await expect(page.locator(".archeion-highlight")).toHaveCount(1);
     await expect(page.locator(".archeion-search-match-emphasis")).toHaveCount(1);
     expect(await page.evaluate(() => window.readerInteractions.cfi("section-01-p1"))).toBe(
@@ -73,9 +86,7 @@ for (const mode of ["continuous", "paged"] as const) {
     );
     expect(await page.evaluate(() => window.readerInteractions.forward())).toBe(true);
     await settled(page);
-    expect(
-      await page.evaluate((cfi) => window.readerInteractions.passageAt(cfi)?.visible, lastCfi),
-    ).toBe(true);
+    await expect.poll(() => passageIsVisible(lastCfi)).toBe(true);
     expect(await page.evaluate(() => window.readerInteractions.nextSearch())).toBe(true);
     await settled(page);
     expect(

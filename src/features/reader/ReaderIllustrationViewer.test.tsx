@@ -50,17 +50,17 @@ describe("ReaderIllustrationViewer", () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.classList.contains("reader-illustration-viewer__viewport") ? viewportWidth : 0;
+      return this.hasAttribute("data-reader-illustration-viewport") ? viewportWidth : 0;
     });
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.classList.contains("reader-illustration-viewer__viewport") ? viewportHeight : 0;
+      return this.hasAttribute("data-reader-illustration-viewport") ? viewportHeight : 0;
     });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.classList.contains("reader-illustration-viewer__viewport")
+      return this.hasAttribute("data-reader-illustration-viewport")
         ? ({
             bottom: 650,
             height: viewportHeight,
@@ -115,7 +115,7 @@ describe("ReaderIllustrationViewer", () => {
   }
 
   function viewport() {
-    return container.querySelector<HTMLDivElement>(".reader-illustration-viewer__viewport")!;
+    return container.querySelector<HTMLDivElement>("[data-reader-illustration-viewport]")!;
   }
 
   function installScrollState(target = viewport()) {

@@ -61,12 +61,13 @@ export function ReaderSideSurfaceLayer({
   function containTab(event: ReactKeyboardEvent<HTMLDivElement>) {
     const layer = layerRef.current;
     if (!active || !layer) return;
-    const topSurface = activeTransientSurfaceElement();
-    const ownsTab =
-      topSurface === layer ||
-      (topSurface?.dataset.applicationTransient === "details-disclosure" &&
-        layer.contains(topSurface));
-    if (event.key !== "Tab" || event.defaultPrevented || !ownsTab) return;
+    if (
+      event.key !== "Tab" ||
+      event.defaultPrevented ||
+      activeTransientSurfaceElement() !== layer
+    ) {
+      return;
+    }
     const targets = [
       ...layer.querySelectorAll<HTMLElement>(
         "button, a[href], input, select, textarea, summary, [tabindex]",
@@ -83,7 +84,7 @@ export function ReaderSideSurfaceLayer({
       event.preventDefault();
       focusElementIfUsable(
         (event.shiftKey ? last : first) ??
-          layer.querySelector<HTMLElement>(".reader-side-panel:not([hidden])"),
+          layer.querySelector<HTMLElement>("[data-reader-panel]:not([hidden])"),
       );
     }
   }
@@ -115,7 +116,8 @@ export function ReaderSideSurfaceLayer({
   return (
     <ReaderSideSurfaceDismissContext.Provider value={controller}>
       <div
-        className="reader-side-surface-layer"
+        className="pointer-events-auto absolute start-0 end-0 top-reader-header bottom-0 z-8 data-closing:pointer-events-none"
+        data-reader-side-layer=""
         data-closing={!active || undefined}
         inert={!active}
         onClick={(event) => event.stopPropagation()}

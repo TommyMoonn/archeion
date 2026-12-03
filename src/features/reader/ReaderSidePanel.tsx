@@ -22,6 +22,7 @@ type ReaderSidePanelProps = {
   tabIndex?: number;
   title: string;
   titleId?: string;
+  wide?: boolean;
 };
 
 export const ReaderSidePanel = forwardRef<HTMLElement, ReaderSidePanelProps>(
@@ -43,6 +44,7 @@ export const ReaderSidePanel = forwardRef<HTMLElement, ReaderSidePanelProps>(
       tabIndex,
       title,
       titleId,
+      wide = false,
     },
     ref,
   ) {
@@ -58,7 +60,15 @@ export const ReaderSidePanel = forwardRef<HTMLElement, ReaderSidePanelProps>(
       <aside
         aria-busy={ariaBusy || undefined}
         aria-label={accessibleLabel}
-        className={`reader-side-panel ${className}`.trim()}
+        className={[
+          "absolute top-0 end-0 bottom-0 z-7 flex min-w-0 flex-col overflow-hidden overscroll-contain border-0 border-s border-solid border-reader-line bg-reader-panel text-reader-text shadow-app-drawer backdrop-blur-reader-panel reader-side-narrow:w-reader-side-narrow",
+          "reader-panel-icon:text-reader-muted reader-panel-icon:control-hover:bg-reader-surface reader-panel-icon:control-hover:text-reader-strong",
+          wide ? "w-reader-side-wide" : "w-reader-side-standard",
+          className,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        data-reader-panel=""
         data-reader-ignore-shortcuts={ignoreReaderShortcuts || undefined}
         hidden={hidden}
         id={id}
@@ -67,16 +77,28 @@ export const ReaderSidePanel = forwardRef<HTMLElement, ReaderSidePanelProps>(
         ref={ref}
         tabIndex={tabIndex}
       >
-        <header className="reader-side-panel__header">
+        <header
+          className="flex min-h-reader-panel-header flex-none items-center justify-between border-0 border-b border-solid border-reader-line p-reader-panel-inset"
+          data-reader-panel-header=""
+        >
           {headerLeading ? (
-            <div className="reader-side-panel__header-leading">{headerLeading}</div>
+            <div className="me-reader-panel-leading flex flex-none items-center">
+              {headerLeading}
+            </div>
           ) : null}
-          <div className="reader-side-panel__header-copy">
-            <p>{eyebrow}</p>
-            <h2 id={titleId}>{title}</h2>
+          <div className="min-w-0 flex-1">
+            <p className="m-0 text-caption-size font-semibold tracking-reader-panel-eyebrow text-reader-muted uppercase">
+              {eyebrow}
+            </p>
+            <h2
+              className="m-0 mt-reader-panel-title font-app-display text-heading text-reader-strong"
+              id={titleId}
+            >
+              {title}
+            </h2>
           </div>
           {headerActions || onClose ? (
-            <div className="reader-side-panel__header-actions">
+            <div className="flex flex-none items-center gap-reader-panel-gap">
               {headerActions}
               {onClose && closeLabel ? (
                 <IconButton

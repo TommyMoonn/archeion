@@ -5,6 +5,7 @@ import { decodeReaderTheme, readerThemeOptions, readerThemeValue } from "./theme
 
 type ReaderThemeSelectProps = Readonly<{
   ariaLabel?: string;
+  className?: string;
   entries: readonly ThemeCatalogEntry[];
   onChange: (selection: ReaderThemeSelection) => void;
   onOpen?: () => void;
@@ -13,6 +14,7 @@ type ReaderThemeSelectProps = Readonly<{
 
 export function ReaderThemeSelect({
   ariaLabel = "Reader theme",
+  className,
   entries,
   onChange,
   onOpen,
@@ -21,6 +23,7 @@ export function ReaderThemeSelect({
   return (
     <AppSelect
       ariaLabel={ariaLabel}
+      className={className}
       onChange={(value) => onChange(decodeReaderTheme(value))}
       onOpen={onOpen}
       options={readerThemeOptions(entries, selection)}

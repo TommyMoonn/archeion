@@ -8,8 +8,8 @@ export const DropdownMenu = MenuPrimitive.Root;
 export const DropdownMenuItem = MenuPrimitive.Item;
 export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 
-const menuSurfaceClassName =
-  "menu-popover grid w-max border-standard border-solid border-line rounded-menu bg-surface-raised p-menu-padding shadow-app-popover";
+export const menuSurfaceClassName =
+  "menu-popover grid w-max min-w-menu-viewport-min max-w-menu-viewport border-standard border-solid border-line rounded-menu bg-surface-raised shadow-app-popover";
 
 export function DropdownMenuContent({
   anchor,
@@ -43,8 +43,7 @@ export function DropdownMenuContent({
           finalFocus={false}
           className={cn(
             menuSurfaceClassName,
-            "min-w-menu-viewport-min max-w-menu-viewport",
-            "context-menu max-h-menu-viewport-height overflow-y-auto overscroll-contain",
+            "context-menu max-h-menu-viewport-height overflow-y-auto overscroll-contain p-menu-padding",
             className,
           )}
           {...props}

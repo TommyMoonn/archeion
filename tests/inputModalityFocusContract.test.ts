@@ -72,7 +72,7 @@ describe("focus presentation contract", () => {
       );
     });
 
-    expect(strongFocusRules.length).toBeGreaterThan(8);
+    expect(strongFocusRules).not.toHaveLength(0);
     for (const [, selector] of strongFocusRules) {
       expect(selector, `Ungated strong focus selector: ${selector?.trim()}`).toContain(
         '[data-focus-presentation="keyboard-navigation"]',
@@ -88,36 +88,18 @@ describe("focus presentation contract", () => {
     const gatedCompoundSelector = `:root[data-focus-presentation="keyboard-navigation"] ${focusableControls}:focus-visible`;
     const malformedDescendantSelector = `${focusableControls} :focus-visible`;
 
-    expect(base).toContain(gatedCompoundSelector);
+    expect(base).toContain(
+      gatedCompoundSelector.replace(
+        ":focus-visible",
+        ":not(:where([data-reader-inset-focus], [data-reader-annotation-focus], [data-reader-footnote-link])):focus-visible",
+      ),
+    );
     expect(base).not.toContain(malformedDescendantSelector);
     expect(forcedColors).toContain(gatedCompoundSelector);
     expect(forcedColors).not.toContain(malformedDescendantSelector);
     expect(base).toContain(
       `:root:not([data-focus-presentation="keyboard-navigation"]) ${focusableControls}:focus`,
     );
-  });
-
-  it("gives each composite wrapper singular keyboard focus geometry", () => {
-    const globalSelector =
-      ':root[data-focus-presentation="keyboard-navigation"] :where(button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), main[tabindex="-1"]):focus-visible';
-    const globalSpecificity = classLikeSpecificityUnits(globalSelector);
-    const contracts = [
-      {
-        innerSelector:
-          ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field textarea:focus-visible',
-        source: normalizeSelectorWhitespace(read("src/styles/features/reader.css")),
-        wrapperSelector:
-          ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field:has(textarea:focus-visible)',
-      },
-    ];
-
-    expect(globalSelector).toContain("input");
-    expect(globalSelector).toContain("textarea");
-    for (const contract of contracts) {
-      expect(cssBlock(contract.wrapperSelector, contract.source)).toContain("outline: 2px solid");
-      expect(cssBlock(contract.innerSelector, contract.source)).toMatch(/outline:\s*0;/);
-      expect(classLikeSpecificityUnits(contract.innerSelector)).toBeGreaterThan(globalSpecificity);
-    }
   });
 
   it("gives forced-colors composite suppression effective cascade ownership", () => {
@@ -133,16 +115,13 @@ describe("focus presentation contract", () => {
       },
       {
         forcedSelector:
-          ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field:has(textarea:focus-visible)',
-        normalSource: normalizeSelectorWhitespace(read("src/styles/features/reader.css")),
-        normalSelector:
-          ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field:has(textarea:focus-visible)',
+          ':root[data-focus-presentation="keyboard-navigation"] [data-reader-note-field]:has(textarea:focus-visible)',
       },
     ];
     const wrapperSelectors = wrapperContracts.map(({ forcedSelector }) => forcedSelector);
     const innerSelectors = [
       ':root[data-focus-presentation="keyboard-navigation"] .input-shell input:focus-visible',
-      ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field textarea:focus-visible',
+      ':root[data-focus-presentation="keyboard-navigation"] [data-reader-note-field] textarea:focus-visible',
     ];
     const innerRule = cssBlock(innerSelectors.join(", "), forcedColors);
     const globalSpecificity = classLikeSpecificityUnits(globalSelector);
@@ -156,26 +135,15 @@ describe("focus presentation contract", () => {
     expect(wrapperSelectors.join(", ")).not.toContain(":where(");
     for (const contract of wrapperContracts) {
       const forcedSpecificity = classLikeSpecificityUnits(contract.forcedSelector);
-      if (contract.normalSelector && contract.normalSource) {
-        expect(cssBlock(contract.normalSelector, contract.normalSource)).toContain(
-          "outline: 2px solid",
-        );
-        expect(forcedSpecificity).toBeGreaterThanOrEqual(
-          classLikeSpecificityUnits(contract.normalSelector),
-        );
-      }
       expect(forcedSpecificity).toBe(4);
       expect(contract.forcedSelector).toContain(
         ':root[data-focus-presentation="keyboard-navigation"]',
       );
     }
     const forcedColorsImport = styleIndex.indexOf('@import "./forced-colors.css";');
-    for (const normalImport of [
-      '@import "./components/forms.css";',
-      '@import "./features/reader.css";',
-    ]) {
-      expect(forcedColorsImport).toBeGreaterThan(styleIndex.indexOf(normalImport));
-    }
+    const formsImport = styleIndex.indexOf('@import "./components/forms.css";');
+    expect(formsImport).toBeGreaterThanOrEqual(0);
+    expect(forcedColorsImport).toBeGreaterThan(formsImport);
     expect(innerRule).toContain("outline: 0 !important");
     for (const selector of innerSelectors) {
       expect(classLikeSpecificityUnits(selector)).toBeGreaterThan(globalSpecificity);
@@ -186,19 +154,12 @@ describe("focus presentation contract", () => {
     );
   });
 
-  it("retains calm pointer field state while reserving the full ring for keyboard focus", () => {
-    const reader = read("src/styles/features/reader.css");
-
-    expect(cssBlock(".reader-note-editor__field:focus-within", reader)).toContain("background:");
-    expect(cssBlock(".reader-note-editor__field:focus-within", reader)).not.toContain("outline:");
-  });
-
   it("keeps forced-colors focus keyboard-owned and wrapper geometry singular", () => {
     const forcedColors = read("src/styles/forced-colors.css");
     const normalizedForcedColors = normalizeSelectorWhitespace(forcedColors);
     const innerSelectors = [
       ':root[data-focus-presentation="keyboard-navigation"] .input-shell input:focus-visible',
-      ':root[data-focus-presentation="keyboard-navigation"] .reader-note-editor__field textarea:focus-visible',
+      ':root[data-focus-presentation="keyboard-navigation"] [data-reader-note-field] textarea:focus-visible',
     ].join(", ");
 
     expect(forcedColors).toMatch(

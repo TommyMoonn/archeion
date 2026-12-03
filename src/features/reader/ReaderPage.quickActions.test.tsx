@@ -223,18 +223,8 @@ vi.mock("./EpubViewer", async () => {
           <div className="epub-viewer__stage">
             <iframe data-testid="epub-viewer" title="EPUB rendition" />
           </div>
-          <button
-            aria-hidden="true"
-            className="epub-viewer__click-zone epub-viewer__click-zone--previous"
-            tabIndex={-1}
-            type="button"
-          />
-          <button
-            aria-hidden="true"
-            className="epub-viewer__click-zone epub-viewer__click-zone--next"
-            tabIndex={-1}
-            type="button"
-          />
+          <button aria-hidden="true" data-reader-page-turn="previous" tabIndex={-1} type="button" />
+          <button aria-hidden="true" data-reader-page-turn="next" tabIndex={-1} type="button" />
         </div>
       );
     }),
@@ -701,9 +691,9 @@ describe("ReaderPage Quick Actions", () => {
   it("keeps missing-file recovery inside the Reader destination without acquiring a source", async () => {
     const storage = createStorage();
     const rendered = await renderReader(storage, "/", { ...book, isFileMissing: true });
-    expect(rendered.container.querySelector(".reader-page .reader-toolbar")).not.toBeNull();
+    expect(rendered.container.querySelector(".reader-page #reader-toolbar")).not.toBeNull();
     expect(
-      rendered.container.querySelector(".reader-content-stage [role='alert']")?.textContent,
+      rendered.container.querySelector("[data-reader-stage] [role='alert']")?.textContent,
     ).toContain("Book file missing");
     expect(rendered.container.querySelector(".reader-status-page")).toBeNull();
     expect(storage.loadBookFile).not.toHaveBeenCalled();
@@ -711,16 +701,18 @@ describe("ReaderPage Quick Actions", () => {
   it("waits for the first reading position after the book opens before showing progress", async () => {
     viewerMock.deferInitialLocation = true;
     const { container } = await renderReader(createStorage());
-    const toolbar = container.querySelector(".reader-toolbar");
+    const toolbar = container.querySelector("#reader-toolbar");
 
-    expect(container.querySelector(".reader-loading")).toBeNull();
+    expect(container.querySelector('[role="status"][aria-label="Opening book"]')).toBeNull();
     expect(toolbar?.textContent).not.toContain("Book 0.0%");
-    expect(container.querySelector(".reader-progress")).toBeNull();
+    expect(container.querySelector("[data-reader-progress]")).toBeNull();
 
     await act(async () => viewerMock.publishInitialLocation?.());
 
     expect(toolbar?.textContent).toContain("Book 20.0%");
-    expect(container.querySelector(".reader-progress")?.getAttribute("aria-valuenow")).toBe("20");
+    expect(container.querySelector("[data-reader-progress]")?.getAttribute("aria-valuenow")).toBe(
+      "20",
+    );
   });
 
   it("keeps one themed destination and stage through slow source acquisition and retry", async () => {
@@ -732,16 +724,16 @@ describe("ReaderPage Quick Actions", () => {
     vi.mocked(storage.loadBookFile).mockReturnValueOnce(firstSource);
     const rendered = await renderReader(storage);
     const shell = rendered.container.querySelector(".reader-page");
-    const stage = rendered.container.querySelector(".reader-content-stage");
+    const stage = rendered.container.querySelector("[data-reader-stage]");
     expect(stage?.querySelector('[role="status"][aria-label="Opening book"]')).not.toBeNull();
     expect(rendered.container.querySelector(".reader-status-page")).toBeNull();
-    expect(rendered.container.querySelector(".reader-toolbar")).not.toBeNull();
+    expect(rendered.container.querySelector("#reader-toolbar")).not.toBeNull();
     await act(async () => {
       reject(new Error("missing file"));
       await firstSource.catch(() => undefined);
     });
     expect(rendered.container.querySelector(".reader-page")).toBe(shell);
-    expect(rendered.container.querySelector(".reader-content-stage")).toBe(stage);
+    expect(rendered.container.querySelector("[data-reader-stage]")).toBe(stage);
     expect(stage?.querySelector('[role="alert"]')?.textContent).toContain(
       "EPUB could not be opened",
     );
@@ -749,7 +741,7 @@ describe("ReaderPage Quick Actions", () => {
       (button) => button.textContent === "Try again",
     )!;
     await act(async () => retry.click());
-    expect(rendered.container.querySelector(".reader-content-stage")).toBe(stage);
+    expect(rendered.container.querySelector("[data-reader-stage]")).toBe(stage);
     expect(stage?.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -828,7 +820,7 @@ describe("ReaderPage Quick Actions", () => {
       expect(container.querySelector(".library-titlebar-composition")).toBeNull();
       expect(container.querySelector('[data-window-titlebar-presentation="split"]')).toBeNull();
       expect(container.querySelector(".window-titlebar__app-actions")?.childElementCount).toBe(0);
-      const readerControl = container.querySelector<HTMLButtonElement>(".reader-toolbar button")!;
+      const readerControl = container.querySelector<HTMLButtonElement>("#reader-toolbar button")!;
       act(() => readerControl.focus());
       await act(async () => {
         await router.navigate("/");
@@ -874,7 +866,7 @@ describe("ReaderPage Quick Actions", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
       this: HTMLElement,
     ) {
-      if (this.classList.contains("reader-toolbar")) {
+      if (this.id === "reader-toolbar") {
         return new DOMRect(0, 0, 1200, toolbarHeight);
       }
       return new DOMRect();
@@ -884,7 +876,7 @@ describe("ReaderPage Quick Actions", () => {
     try {
       const rendered = await renderReader();
       const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
-      const toolbar = rendered.container.querySelector<HTMLElement>(".reader-toolbar")!;
+      const toolbar = rendered.container.querySelector<HTMLElement>("#reader-toolbar")!;
 
       expect(reader.style.getPropertyValue("--reader-toolbar-height")).toBe("68px");
       expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
@@ -915,12 +907,12 @@ describe("ReaderPage Quick Actions", () => {
         const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
         const viewer = rendered.container.querySelector<HTMLElement>(".epub-viewer")!;
         const stage = rendered.container.querySelector<HTMLElement>(".epub-viewer__stage")!;
-        const toolbar = rendered.container.querySelector<HTMLElement>(".reader-toolbar")!;
+        const toolbar = rendered.container.querySelector<HTMLElement>("#reader-toolbar")!;
         const previousZone = rendered.container.querySelector<HTMLElement>(
-          ".epub-viewer__click-zone--previous",
+          '[data-reader-page-turn="previous"]',
         )!;
         const nextZone = rendered.container.querySelector<HTMLElement>(
-          ".epub-viewer__click-zone--next",
+          '[data-reader-page-turn="next"]',
         )!;
         const tocButton = rendered.container.querySelector<HTMLButtonElement>(
           'button[aria-label="Book navigation"]',
@@ -945,7 +937,7 @@ describe("ReaderPage Quick Actions", () => {
 
         await act(async () => tocButton.click());
         await vi.waitFor(() =>
-          expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(
+          expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
             HTMLElement,
           ),
         );
@@ -953,11 +945,11 @@ describe("ReaderPage Quick Actions", () => {
         expect(rendered.container.querySelector(".reader-page")).toBe(reader);
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
         expect(rendered.container.querySelector(".epub-viewer__stage")).toBe(stage);
-        expect(rendered.container.querySelector(".reader-toolbar")).toBe(toolbar);
-        expect(rendered.container.querySelector(".epub-viewer__click-zone--previous")).toBe(
+        expect(rendered.container.querySelector("#reader-toolbar")).toBe(toolbar);
+        expect(rendered.container.querySelector('[data-reader-page-turn="previous"]')).toBe(
           previousZone,
         );
-        expect(rendered.container.querySelector(".epub-viewer__click-zone--next")).toBe(nextZone);
+        expect(rendered.container.querySelector('[data-reader-page-turn="next"]')).toBe(nextZone);
         expect(Array.from(geometry.keys(), (element) => element.getBoundingClientRect())).toEqual(
           before,
         );
@@ -1126,13 +1118,13 @@ describe("ReaderPage Quick Actions", () => {
 
   it("switches progress semantics with seek readiness and owns slider Arrow keys", async () => {
     const rendered = await renderReader();
-    let progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+    let progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
 
     expect(progress.getAttribute("role")).toBe("progressbar");
     expect(progress.hasAttribute("tabindex")).toBe(false);
 
     publishSeekMap({ status: "unavailable" });
-    progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+    progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
     expect(progress.getAttribute("role")).toBe("progressbar");
 
     publishSeekMap({
@@ -1141,7 +1133,7 @@ describe("ReaderPage Quick Actions", () => {
       resolvePercentage: vi.fn(() => 0.21),
       status: "ready",
     });
-    progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+    progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
 
     expect(progress.getAttribute("role")).toBe("slider");
     expect(progress.getAttribute("tabindex")).toBe("0");
@@ -1184,12 +1176,16 @@ describe("ReaderPage Quick Actions", () => {
         ?.click();
     });
     expect(viewerMock.teardown).toHaveBeenCalledOnce();
-    expect(rendered.container.querySelector(".reader-toolbar")).toBeNull();
-    expect(rendered.container.querySelector(".reader-loading")).toBeNull();
-    expect(rendered.container.querySelector(".reader-exit [role=alert]")?.textContent).toContain(
-      "The destination could not be opened",
+    expect(rendered.container.querySelector("#reader-toolbar")).toBeNull();
+    expect(
+      rendered.container.querySelector('[role="status"][aria-label="Opening book"]'),
+    ).toBeNull();
+    expect(
+      rendered.container.querySelector("[data-reader-exit] [role=alert]")?.textContent,
+    ).toContain("The destination could not be opened");
+    const recovery = rendered.container.querySelector<HTMLButtonElement>(
+      "[data-reader-exit] button",
     );
-    const recovery = rendered.container.querySelector<HTMLButtonElement>(".reader-exit button");
     expect(document.activeElement).toBe(recovery);
     expect(recovery?.disabled).toBe(false);
     await act(async () => {
@@ -1252,7 +1248,7 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      if (rendered.container.querySelector(".reader-navigation")) {
+      if (rendered.container.querySelector("#reader-publication-navigation")) {
         break;
       }
       await act(async () => {
@@ -1260,7 +1256,9 @@ describe("ReaderPage Quick Actions", () => {
       });
     }
 
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(rendered.router.state.location.pathname).toBe("/reader/book");
     expect(rendered.router.state.location.state).toEqual({
       readerReturnContext: rendered.returnContext,
@@ -1277,13 +1275,15 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      if (rendered.container.querySelector(".reader-annotations")) break;
+      if (rendered.container.querySelector('aside[aria-label="Annotations"]')) break;
       await act(async () => {
         await new Promise((resolve) => window.setTimeout(resolve, 0));
       });
     }
 
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(rendered.router.state.location.pathname).toBe("/reader/book");
     expect(rendered.router.state.location.state).toEqual({
       readerReturnContext: rendered.returnContext,
@@ -1369,7 +1369,7 @@ describe("ReaderPage Quick Actions", () => {
     expect(shortcutEvent.defaultPrevented).toBe(true);
 
     const input = rendered.container.querySelector<HTMLInputElement>(
-      '.reader-search input[type="search"]',
+      '#reader-find-in-book input[type="search"]',
     );
     expect(input).toBeInstanceOf(HTMLInputElement);
     expect(document.activeElement).toBe(input);
@@ -1419,9 +1419,9 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     expect(shortcutEvent.defaultPrevented).toBe(true);
-    expect(rendered.container.querySelector(".reader-annotations")).toBeNull();
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeNull();
     const bookSearch = rendered.container.querySelector<HTMLInputElement>(
-      '.reader-search input[type="search"]',
+      '#reader-find-in-book input[type="search"]',
     );
     expect(bookSearch).toBeInstanceOf(HTMLInputElement);
     expect(document.activeElement).toBe(bookSearch);
@@ -1435,7 +1435,7 @@ describe("ReaderPage Quick Actions", () => {
 
     await act(async () => searchButton.click());
     const input = rendered.container.querySelector<HTMLInputElement>(
-      '.reader-search input[type="search"]',
+      '#reader-find-in-book input[type="search"]',
     );
     expect(input).toBeInstanceOf(HTMLInputElement);
     expect(document.activeElement).toBe(input);
@@ -1444,7 +1444,9 @@ describe("ReaderPage Quick Actions", () => {
       'button[aria-label="Close Find in Book"]',
     )!;
     await act(async () => close.click());
-    await vi.waitFor(() => expect(rendered.container.querySelector(".reader-search")).toBeNull());
+    await vi.waitFor(() =>
+      expect(rendered.container.querySelector("#reader-find-in-book")).toBeNull(),
+    );
     await vi.waitFor(() => expect(document.activeElement).toBe(searchButton));
     expect(viewerMock.closePublicationSearch).toHaveBeenCalledTimes(1);
   });
@@ -1462,9 +1464,9 @@ describe("ReaderPage Quick Actions", () => {
     await act(async () => appearance.click());
     expect(viewerMock.closePublicationSearch).not.toHaveBeenCalled();
     await act(async () => search.click());
-    expect(rendered.container.querySelector<HTMLInputElement>(".reader-search input")?.value).toBe(
-      "Retained query",
-    );
+    expect(
+      rendered.container.querySelector<HTMLInputElement>("#reader-find-in-book input")?.value,
+    ).toBe("Retained query");
     await act(async () => appearance.click());
     await act(async () =>
       rendered.container
@@ -1476,7 +1478,7 @@ describe("ReaderPage Quick Actions", () => {
 
   it("keeps Reader controls visible after Find in Book closes and idle time passes", async () => {
     const rendered = await renderReader();
-    const controls = rendered.container.querySelector<HTMLElement>(".reader-controls")!;
+    const controls = rendered.container.querySelector<HTMLElement>("[data-reader-controls]")!;
     const searchButton = rendered.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Find in book"]',
     )!;
@@ -1484,7 +1486,7 @@ describe("ReaderPage Quick Actions", () => {
     vi.useFakeTimers();
     try {
       await act(async () => searchButton.click());
-      expect(rendered.container.querySelector(".reader-search")).toBeInstanceOf(HTMLElement);
+      expect(rendered.container.querySelector("#reader-find-in-book")).toBeInstanceOf(HTMLElement);
       expect(controls.getAttribute("data-visible")).toBe("true");
 
       await act(async () => vi.advanceTimersByTimeAsync(4_000));
@@ -1497,7 +1499,7 @@ describe("ReaderPage Quick Actions", () => {
         close.click();
         vi.advanceTimersToNextFrame();
       });
-      expect(rendered.container.querySelector(".reader-search")).toBeNull();
+      expect(rendered.container.querySelector("#reader-find-in-book")).toBeNull();
       expect(document.activeElement).toBe(searchButton);
       expect(controls.getAttribute("data-visible")).toBe("true");
 
@@ -1529,7 +1531,7 @@ describe("ReaderPage Quick Actions", () => {
 
         const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
         const viewer = rendered.container.querySelector<HTMLElement>(".epub-viewer")!;
-        const progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+        const progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
         const initialLocationPublications = viewerMock.locationPublications.mock.calls.length;
 
         expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
@@ -1540,7 +1542,7 @@ describe("ReaderPage Quick Actions", () => {
 
         expect(reader.getAttribute("data-toolbar-expanded")).toBeNull();
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
         expect(viewerMock.locationPublications).toHaveBeenCalledTimes(initialLocationPublications);
         expect(viewerMock.navigateToLocation).not.toHaveBeenCalled();
         expect(viewerMock.navigateToSeekPercentage).not.toHaveBeenCalled();
@@ -1559,7 +1561,7 @@ describe("ReaderPage Quick Actions", () => {
 
         expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
         expect(viewerMock.locationPublications).toHaveBeenCalledTimes(initialLocationPublications);
         expect(viewerMock.navigateToLocation).not.toHaveBeenCalled();
         expect(viewerMock.navigateToSeekPercentage).not.toHaveBeenCalled();
@@ -1569,7 +1571,7 @@ describe("ReaderPage Quick Actions", () => {
 
         hideToolbar(rendered);
         expect(reader.getAttribute("data-toolbar-expanded")).toBeNull();
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
 
         await act(async () => {
           progress.focus();
@@ -1586,7 +1588,7 @@ describe("ReaderPage Quick Actions", () => {
         expect(viewerMock.navigateToSeekPercentage).toHaveBeenCalledTimes(1);
         expect(viewerMock.navigateToSeekPercentage).toHaveBeenCalledWith(21);
         expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-        expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+        expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
       } finally {
         vi.useRealTimers();
         await act(async () => {
@@ -1602,7 +1604,7 @@ describe("ReaderPage Quick Actions", () => {
       hideToolbar(rendered);
       const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
       const viewer = rendered.container.querySelector<HTMLElement>(".epub-viewer")!;
-      const progress = rendered.container.querySelector<HTMLElement>(".reader-progress")!;
+      const progress = rendered.container.querySelector<HTMLElement>("[data-reader-progress]")!;
       const initialLocationPublications = viewerMock.locationPublications.mock.calls.length;
 
       expect(reader.getAttribute("data-toolbar-expanded")).toBeNull();
@@ -1617,10 +1619,10 @@ describe("ReaderPage Quick Actions", () => {
         );
       });
 
-      expect(rendered.container.querySelector(".reader-settings")).toBeInstanceOf(HTMLElement);
+      expect(rendered.container.querySelector("#reader-settings")).toBeInstanceOf(HTMLElement);
       expect(reader.getAttribute("data-toolbar-expanded")).toBe("true");
       expect(rendered.container.querySelector(".epub-viewer")).toBe(viewer);
-      expect(rendered.container.querySelector(".reader-progress")).toBe(progress);
+      expect(rendered.container.querySelector("[data-reader-progress]")).toBe(progress);
       expect(viewerMock.locationPublications).toHaveBeenCalledTimes(initialLocationPublications);
       expect(viewerMock.navigateToLocation).not.toHaveBeenCalled();
       expect(viewerMock.navigateToSeekPercentage).not.toHaveBeenCalled();
@@ -1637,10 +1639,10 @@ describe("ReaderPage Quick Actions", () => {
     vi.useFakeTimers();
     try {
       hideToolbar(rendered);
-      const controls = rendered.container.querySelector<HTMLElement>(".reader-controls")!;
+      const controls = rendered.container.querySelector<HTMLElement>("[data-reader-controls]")!;
       const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
       const previousZone = rendered.container.querySelector<HTMLElement>(
-        ".epub-viewer__click-zone--previous",
+        '[data-reader-page-turn="previous"]',
       )!;
       const frame = getRenditionFrame();
 
@@ -1670,28 +1672,28 @@ describe("ReaderPage Quick Actions", () => {
     [
       "Find in Book",
       { ctrlKey: true, key: "f" },
-      ".reader-search",
+      "#reader-find-in-book",
       'button[aria-label="Close Find in Book"]',
       'button[aria-label="Find in book"]',
     ],
     [
       "Book navigation",
       { key: "t" },
-      ".reader-navigation",
+      "#reader-publication-navigation",
       'button[aria-label="Close book navigation"]',
       'button[aria-label="Book navigation"]',
     ],
     [
       "Annotations",
       { key: "a" },
-      ".reader-annotations",
+      'aside[aria-label="Annotations"]',
       'button[aria-label="Close annotations"]',
       'button[aria-label="Annotations"]',
     ],
     [
       "Reader settings",
       { key: "s" },
-      ".reader-settings",
+      "#reader-settings",
       'button[aria-label="Close reader settings"]',
       'button[aria-label="Reader settings"]',
     ],
@@ -1702,7 +1704,7 @@ describe("ReaderPage Quick Actions", () => {
       vi.useFakeTimers();
       try {
         hideToolbar(rendered);
-        const controls = rendered.container.querySelector<HTMLElement>(".reader-controls")!;
+        const controls = rendered.container.querySelector<HTMLElement>("[data-reader-controls]")!;
         const reader = rendered.container.querySelector<HTMLElement>(".reader-page")!;
 
         await act(async () => {
@@ -1767,7 +1769,7 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     const resultButton = rendered.container.querySelector<HTMLButtonElement>(
-      ".reader-search__result > button",
+      "[data-reader-search-result] > button",
     );
     expect(resultButton?.textContent).toContain("A searchable phrase in context");
 
@@ -1784,15 +1786,17 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "t" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
 
     await act(async () => {
       target.dispatchEvent(
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "s" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-settings")).toBeInstanceOf(HTMLElement);
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-settings")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
   });
 
   it("executes configurable reader commands from ordinary EPUB content", async () => {
@@ -1805,7 +1809,9 @@ describe("ReaderPage Quick Actions", () => {
     });
 
     expect(event.defaultPrevented).toBe(true);
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
   });
 
   it("updates the bookmark control quietly for direct add and remove shortcuts", async () => {
@@ -1845,7 +1851,7 @@ describe("ReaderPage Quick Actions", () => {
       'button[aria-label="Bookmark"]',
     );
     expect(removeBookmark?.getAttribute("aria-pressed")).toBe("true");
-    expect(rendered.container.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(rendered.container.querySelector("[data-reader-annotation-feedback]")).toBeNull();
 
     await act(async () => {
       target.dispatchEvent(
@@ -1860,7 +1866,7 @@ describe("ReaderPage Quick Actions", () => {
     );
     expect(addBookmark).toBe(removeBookmark);
     expect(addBookmark?.getAttribute("aria-pressed")).toBe("false");
-    expect(rendered.container.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(rendered.container.querySelector("[data-reader-annotation-feedback]")).toBeNull();
     expect(
       Array.from(rendered.container.querySelectorAll("button")).some(
         (candidate) => candidate.textContent === "Undo",
@@ -1885,7 +1891,9 @@ describe("ReaderPage Quick Actions", () => {
       'button[aria-label="Bookmark"]',
     );
     expect(addBookmark?.getAttribute("aria-pressed")).toBe("false");
-    const feedback = rendered.container.querySelector<HTMLElement>(".reader-annotation-feedback");
+    const feedback = rendered.container.querySelector<HTMLElement>(
+      "[data-reader-annotation-feedback]",
+    );
     expect(feedback?.getAttribute("role")).toBe("alert");
     expect(feedback?.textContent).toContain("Bookmark could not be added.");
 
@@ -1894,7 +1902,7 @@ describe("ReaderPage Quick Actions", () => {
         .querySelector<HTMLButtonElement>('button[aria-label="Dismiss annotation message"]')
         ?.click();
     });
-    expect(rendered.container.querySelector(".reader-annotation-feedback")).toBeNull();
+    expect(rendered.container.querySelector("[data-reader-annotation-feedback]")).toBeNull();
   });
 
   it("applies reader remapping, clearing, reset, and active shortcut attributes immediately", async () => {
@@ -1918,13 +1926,15 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "t" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
     await act(async () => {
       target.dispatchEvent(
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "q" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
 
     await act(async () => {
       target.dispatchEvent(
@@ -1940,7 +1950,7 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "q" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
 
     await act(async () => {
       await appPreferencesStore.update({ keyboard: { shortcuts: {} } });
@@ -1951,7 +1961,9 @@ describe("ReaderPage Quick Actions", () => {
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "t" }),
       );
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
   });
 
   it("blocks EPUB reader commands while the parent Quick Actions dialog is open", async () => {
@@ -1966,7 +1978,7 @@ describe("ReaderPage Quick Actions", () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(document.querySelector(".quick-actions")).not.toBeNull();
-    expect(rendered.container.querySelector(".reader-annotations")).toBeNull();
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeNull();
   });
 
   it("closes the palette on Escape before the reader handles its own Back action", async () => {
@@ -2019,17 +2031,21 @@ describe("ReaderPage Quick Actions", () => {
       '[aria-label="Go to Highlight"]',
     )!;
     await act(async () => firstTarget.click());
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(firstTarget.getAttribute("aria-current")).toBeNull();
 
     act(() => firstTarget.click());
     expect(firstTarget.getAttribute("aria-current")).toBeNull();
-    expect(rendered.container.querySelector(".reader-annotations")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeInstanceOf(
+      HTMLElement,
+    );
     await act(async () => {
       settleNavigation(true);
       await pendingNavigation;
     });
-    expect(rendered.container.querySelector(".reader-annotations")).toBeNull();
+    expect(rendered.container.querySelector('aside[aria-label="Annotations"]')).toBeNull();
     const navigationTarget = viewerMock.navigateToLocation.mock.calls[1]?.[0] as string;
     expect(navigationTarget).not.toBe(highlight.cfiRange);
     expect(navigationTarget).toContain(":10");

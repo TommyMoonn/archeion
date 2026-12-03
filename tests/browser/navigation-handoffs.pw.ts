@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
+import { resolveBuiltInReaderTheme } from "../../src/themes/resolveTheme";
 import { themeColorContrastRatio } from "../../src/themes/themeColor";
+import { installAnimationWaits } from "./animation-waits";
+import { waitForLibraryFixture } from "./ui-stability-readiness";
 
 const fixture = "/tests/browser/fixtures/ui-stability.html";
 test.setTimeout(60000);
@@ -14,6 +17,7 @@ test.beforeEach(({ page }) => {
 test.afterEach(({ page }) => expect(pageErrors.get(page)).toEqual([]));
 
 async function library(page: Page) {
+  await waitForLibraryFixture(page);
   const main = page.getByRole("main");
   await main.getByRole("heading", { name: "Library", exact: true }).waitFor();
   await main
@@ -23,8 +27,16 @@ async function library(page: Page) {
 }
 
 async function openBook(page: Page) {
-  await page.locator(".book-card__select").first().click();
-  await page.getByRole("button", { name: "Read book", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^View details for/ })
+    .first()
+    .click();
+  const drawer = page.getByRole("dialog");
+  const read = drawer.getByRole("button", { name: "Read book", exact: true });
+  await expect(read).toBeVisible();
+  await page.evaluate(installAnimationWaits);
+  await drawer.evaluate((element) => window.animationWaits.finish([element]));
+  await read.click();
 }
 
 async function observeFrames(page: Page) {
@@ -52,7 +64,7 @@ async function observeFrames(page: Page) {
     }> = [];
     const sample = () => {
       const shell = document.querySelector<HTMLElement>(".reader-page");
-      const stage = shell?.querySelector<HTMLElement>(".reader-content-stage");
+      const stage = shell?.querySelector<HTMLElement>("[data-reader-stage]");
       const committedRoute = readState().route;
       if (shell && stage) {
         const rect = stage.getBoundingClientRect();
@@ -60,11 +72,11 @@ async function observeFrames(page: Page) {
         const iframe = stage.querySelector("iframe");
         const rendition = Boolean(iframe && iframe.getBoundingClientRect().height > 0);
         const retired = shell.hasAttribute("data-reader-retiring");
-        const content = shell.querySelector(".reader-exit")
+        const content = shell.querySelector("[data-reader-exit]")
           ? "exit"
           : rendition
             ? "rendition"
-            : stage.querySelector(".reader-loading")
+            : stage.querySelector('[role="status"][aria-label="Opening book"]')
               ? "opening"
               : stage.querySelector('[role="alert"]')
                 ? "error"
@@ -80,14 +92,15 @@ async function observeFrames(page: Page) {
           rendition,
           iframeCount: stage.querySelectorAll("iframe").length,
           closedHeading: shell.querySelector("h1")?.textContent === "Reader closed",
-          errorClaim: Boolean(shell.querySelector(".reader-exit [role=alert]")),
-          genericHeader:
-            shell.querySelector(".reader-exit__header")?.textContent?.trim() === "Reader",
-          recoveryButtons: shell.querySelectorAll(".reader-exit button").length,
+          errorClaim: Boolean(shell.querySelector("[data-reader-exit] [role=alert]")),
+          genericHeader: Array.from(
+            shell.querySelectorAll("[data-reader-exit] :is(header, h1, h2)"),
+          ).some((heading) => heading.textContent?.trim() === "Reader"),
+          recoveryButtons: shell.querySelectorAll("[data-reader-exit] button").length,
           titlebar: titlebar ? [titlebar.x, titlebar.y, titlebar.width, titlebar.height] : [],
-          toolbar: shell.querySelector(".reader-toolbar")
+          toolbar: shell.querySelector("#reader-toolbar")
             ? "book"
-            : shell.querySelector(".reader-exit__header")
+            : shell.querySelector("[data-reader-exit] header")
               ? "exit"
               : "none",
           content,
@@ -132,7 +145,7 @@ test("quiet successful acknowledged exit has no interim recovery page", async ({
     .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().saveStarted))
     .toBe(true);
   await page.evaluate(() => window.uiStabilityFixture.releaseExitSave());
-  await expect(page.locator(".reader-exit")).toBeVisible();
+  await expect(page.locator("[data-reader-exit]")).toBeVisible();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await page.screenshot({ path: info.outputPath("acknowledged-exit.png") });
   await writeFile(
@@ -142,11 +155,11 @@ test("quiet successful acknowledged exit has no interim recovery page", async ({
     ),
   );
   await expect(
-    page.locator(".reader-exit [role=alert]"),
+    page.locator("[data-reader-exit]").getByRole("alert"),
     "A successful acknowledgement is not a failed destination",
   ).toHaveCount(0);
-  await expect(page.locator(".reader-exit h1, .reader-exit button")).toHaveCount(0);
-  await expect(page.locator(".reader-exit__header")).toHaveCount(0);
+  await expect(page.locator("[data-reader-exit] h1, [data-reader-exit] button")).toHaveCount(0);
+  await expect(page.locator("[data-reader-exit] header")).toHaveCount(0);
   await page.evaluate(() => window.uiStabilityFixture.commitAcknowledgedExit());
   await expect
     .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().destinationStarted))
@@ -163,8 +176,8 @@ test("explicitly rejected exit has one actionable recovery", async ({ page }, in
   await page.evaluate(() => window.uiStabilityFixture.rejectNextExit());
   await observeFrames(page);
   await page.getByRole("button", { name: /Back to Library/ }).click();
-  await expect(page.locator(".reader-exit [role=alert]")).toBeVisible();
-  await expect(page.locator(".reader-exit button")).toHaveCount(1);
+  await expect(page.locator("[data-reader-exit]").getByRole("alert")).toBeVisible();
+  await expect(page.locator("[data-reader-exit] button")).toHaveCount(1);
   await page.screenshot({ path: info.outputPath("rejected-exit.png") });
   await writeFile(
     info.outputPath("rejected-exit-frames.json"),
@@ -172,7 +185,7 @@ test("explicitly rejected exit has one actionable recovery", async ({ page }, in
       await page.evaluate(() => (window as unknown as { handoffFrames: unknown[] }).handoffFrames),
     ),
   );
-  await page.locator(".reader-exit button").focus();
+  await page.locator("[data-reader-exit] button").focus();
   await page.keyboard.press("Enter");
   await library(page);
 });
@@ -186,20 +199,20 @@ test("committed router error preserves hidden Reader geometry and offers one rel
   await expect(page.locator(".reader-page")).toHaveAttribute("data-reader-phase", "ready");
   await page.getByRole("button", { name: "Hide Reader toolbar", exact: true }).click();
   await expect(page.locator(".reader-page")).not.toHaveAttribute("data-toolbar-expanded");
-  const bounds = await page.locator(".reader-content-stage").boundingBox();
+  const bounds = await page.locator("[data-reader-stage]").boundingBox();
   const color = await page
     .locator(".reader-page")
     .evaluate((node) => getComputedStyle(node).backgroundColor);
   await page.evaluate(() => window.uiStabilityFixture.failNextLibraryLoader());
   await page.goBack();
-  await expect(page.locator(".reader-exit [role=alert]")).toBeVisible();
-  expect(await page.locator(".reader-content-stage").boundingBox()).toEqual(bounds);
+  await expect(page.locator("[data-reader-exit]").getByRole("alert")).toBeVisible();
+  expect(await page.locator("[data-reader-stage]").boundingBox()).toEqual(bounds);
   expect(
     await page.locator(".reader-page").evaluate((node) => getComputedStyle(node).backgroundColor),
   ).toBe(color);
-  await expect(page.locator(".reader-exit button")).toHaveCount(1);
-  await expect(page.locator(".reader-exit button")).toBeFocused();
-  await expect(page.locator("iframe, .reader-toolbar")).toHaveCount(0);
+  await expect(page.locator("[data-reader-exit] button")).toHaveCount(1);
+  await expect(page.locator("[data-reader-exit] button")).toBeFocused();
+  await expect(page.locator("iframe, #reader-toolbar")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("committed-route-error.png") });
   // Reload the synthetic entry rather than the uninstrumented production index.
   await page.evaluate(
@@ -225,8 +238,8 @@ for (const theme of ["light", "dark", "sepia"]) {
       await library(page);
       await openBook(page);
       await expect(page.locator(".epub-container iframe").first()).toBeVisible();
-      await expect(page.locator(".reader-loading")).toHaveCount(0);
-      const bounds = await page.locator(".reader-content-stage").boundingBox();
+      await expect(page.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
+      const bounds = await page.locator("[data-reader-stage]").boundingBox();
       const color = await page
         .locator(".reader-page")
         .evaluate((node) => getComputedStyle(node).backgroundColor);
@@ -311,15 +324,19 @@ for (const theme of ["light", "dark", "sepia"]) {
           (frame) => frame.bg === color && frame.stage.join(",") === frames[0].stage.join(","),
         ),
       ).toBe(true);
-      await expect(page.locator(".reader-exit")).toBeVisible();
+      await expect(page.locator("[data-reader-exit]")).toBeVisible();
       await expect(
-        page.locator(".reader-toolbar, .epub-container, .reader-side-surface"),
+        page.locator("#reader-toolbar, .epub-container, [data-reader-side-layer]"),
       ).toHaveCount(0);
       await expect(
-        page.locator(".reader-exit button, .reader-exit h1, .reader-exit [role=alert]"),
+        page.locator(
+          "[data-reader-exit] button, [data-reader-exit] h1, [data-reader-exit] [role=alert]",
+        ),
       ).toHaveCount(0);
-      await expect(page.locator(".reader-exit [role=status]")).toHaveText("Returning to Library…");
-      expect(await page.locator(".reader-content-stage").boundingBox()).toEqual(bounds);
+      await expect(page.locator("[data-reader-exit]").getByRole("status")).toHaveText(
+        "Returning to Library…",
+      );
+      expect(await page.locator("[data-reader-stage]").boundingBox()).toEqual(bounds);
       expect(
         await page
           .locator(".reader-page")
@@ -353,19 +370,19 @@ test("hidden toolbar retains its zero-clearance stage through keyboard history e
   await openBook(page);
   await expect(page.locator(".epub-container iframe").first()).toBeVisible();
   await expect(page.locator(".reader-page")).toHaveAttribute("data-reader-phase", "ready");
-  await expect(page.locator(".reader-loading")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Hide Reader toolbar", exact: true }).click();
   await expect(page.locator(".reader-page")).not.toHaveAttribute("data-toolbar-expanded");
-  const bounds = await page.locator(".reader-content-stage").boundingBox();
+  const bounds = await page.locator("[data-reader-stage]").boundingBox();
   await page.evaluate(() => window.uiStabilityFixture.holdReaderExit());
   await page.goBack();
   await expect
     .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().saveStarted))
     .toBe(true);
   await page.evaluate(() => window.uiStabilityFixture.releaseExitSave());
-  await expect(page.locator(".reader-exit")).toBeVisible();
-  expect(await page.locator(".reader-content-stage").boundingBox()).toEqual(bounds);
-  await expect(page.locator(".reader-exit__clearance")).toBeHidden();
+  await expect(page.locator("[data-reader-exit]")).toBeVisible();
+  expect(await page.locator("[data-reader-stage]").boundingBox()).toEqual(bounds);
+  await expect(page.locator("[data-reader-exit-clearance]")).toBeHidden();
   await page.evaluate(() => window.uiStabilityFixture.releaseExitDestination());
   await library(page);
 });
@@ -376,7 +393,7 @@ test("delayed save failure keeps the usable rendition and permits retry", async 
   await page.goto(`${fixture}?count=2`, { waitUntil: "domcontentloaded" });
   await library(page);
   await openBook(page);
-  await expect(page.locator(".reader-loading")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
   await page.evaluate(() => window.uiStabilityFixture.holdReaderExit());
   await observeFrames(page);
   await page.getByRole("button", { name: /Back to Library/ }).click();
@@ -384,15 +401,15 @@ test("delayed save failure keeps the usable rendition and permits retry", async 
     .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().saveStarted))
     .toBe(true);
   await page.evaluate(() => window.uiStabilityFixture.releaseExitSave(true));
-  await expect(page.locator(".reader-toolbar [data-error]")).toBeVisible();
+  await expect(page.locator("#reader-toolbar [data-error]")).toBeVisible();
   await expect(page.locator(".epub-container iframe").first()).toBeVisible();
-  await expect(page.locator(".reader-exit")).toHaveCount(0);
+  await expect(page.locator("[data-reader-exit]")).toHaveCount(0);
   expect(await page.evaluate(() => window.uiStabilityFixture.exitControl().destinationCalls)).toBe(
     0,
   );
   await page.evaluate(() => window.uiStabilityFixture.releaseExitSave(false));
   await page.getByRole("button", { name: /Back to Library/ }).click();
-  await expect(page.locator(".reader-exit")).toBeVisible();
+  await expect(page.locator("[data-reader-exit]")).toBeVisible();
   await page.evaluate(() => window.uiStabilityFixture.releaseExitDestination());
   await library(page);
   await writeFile(
@@ -413,7 +430,7 @@ for (const interruption of ["rejection", "supersession", "archive"]) {
     await library(page);
     await openBook(page);
     await expect(page.locator(".reader-page")).toHaveAttribute("data-reader-phase", "ready");
-    await expect(page.locator(".reader-loading")).toHaveCount(0);
+    await expect(page.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
     if (interruption === "supersession") await page.clock.install();
     await page.evaluate(() => window.uiStabilityFixture.holdReaderExit());
     if (interruption === "rejection")
@@ -421,7 +438,7 @@ for (const interruption of ["rejection", "supersession", "archive"]) {
     await observeFrames(page);
     await page.getByRole("button", { name: /Back to Library/ }).click();
     await page.evaluate(() => window.uiStabilityFixture.releaseExitSave());
-    await expect(page.locator(".reader-exit")).toBeVisible();
+    await expect(page.locator("[data-reader-exit]")).toBeVisible();
     if (interruption !== "rejection")
       await expect
         .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().destinationStarted))
@@ -438,7 +455,9 @@ for (const interruption of ["rejection", "supersession", "archive"]) {
       await expect(page.locator(".sidebar")).toContainText("Synthetic b");
     } else {
       if (interruption === "supersession") {
-        await expect(page.locator(".reader-exit button, .reader-exit [role=alert]")).toHaveCount(0);
+        await expect(
+          page.locator("[data-reader-exit] button, [data-reader-exit] [role=alert]"),
+        ).toHaveCount(0);
         await page.clock.fastForward(15_001);
       }
       const recovery = page.getByRole("button", { name: "Return to Library", exact: true });
@@ -446,11 +465,11 @@ for (const interruption of ["rejection", "supersession", "archive"]) {
       await expect(page.getByRole("alert")).toContainText(
         interruption === "rejection" ? "The destination could not be opened" : "took too long",
       );
-      await expect(page.locator(".reader-toolbar, .epub-container")).toHaveCount(0);
+      await expect(page.locator("#reader-toolbar, .epub-container")).toHaveCount(0);
       await page.evaluate(() => window.uiStabilityFixture.releaseExitDestination());
       await page.evaluate(() => new Promise(requestAnimationFrame));
       // Releasing the obsolete destination cannot reveal Library over the newer Reader intent.
-      await expect(page.locator(".reader-exit")).toBeVisible();
+      await expect(page.locator("[data-reader-exit]")).toBeVisible();
       await recovery.focus();
       await page.keyboard.press("Enter");
       await library(page);
@@ -484,19 +503,23 @@ test("unresolved destination has an owned deadline and retirement-free retry", a
   await expect
     .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().destinationStarted))
     .toBe(true);
-  await expect(page.locator(".reader-exit button, .reader-exit [role=alert]")).toHaveCount(0);
+  await expect(
+    page.locator("[data-reader-exit] button, [data-reader-exit] [role=alert]"),
+  ).toHaveCount(0);
   const writes = await page.evaluate(() => window.uiStabilityFixture.exitControl().saveCalls);
   await page.clock.fastForward(15_001);
-  await expect(page.locator(".reader-exit [role=alert]")).toHaveText(
+  await expect(page.locator("[data-reader-exit]").getByRole("alert")).toHaveText(
     "Returning to the Library took too long. Try again.",
   );
-  await expect(page.locator(".reader-exit button")).toHaveCount(1);
-  await expect(page.locator(".reader-exit button")).toBeFocused();
-  await expect(page.locator("iframe, .reader-toolbar")).toHaveCount(0);
+  await expect(page.locator("[data-reader-exit] button")).toHaveCount(1);
+  await expect(page.locator("[data-reader-exit] button")).toBeFocused();
+  await expect(page.locator("iframe, #reader-toolbar")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("deadline-failure.png") });
   // A new attempt uses the router's own supersession and the cached leave settlement.
-  await page.locator(".reader-exit button").click();
-  await expect(page.locator(".reader-exit button, .reader-exit [role=alert]")).toHaveCount(0);
+  await page.locator("[data-reader-exit] button").click();
+  await expect(
+    page.locator("[data-reader-exit] button, [data-reader-exit] [role=alert]"),
+  ).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => window.uiStabilityFixture.exitControl().destinationCalls))
     .toBe(2);
@@ -505,7 +528,7 @@ test("unresolved destination has an owned deadline and retirement-free retry", a
   await library(page);
 });
 
-for (const theme of ["light", "dark", "sepia"]) {
+for (const theme of ["light", "dark", "sepia"] as const) {
   test(`Reader source, failure, retry and return preserve the ${theme} frame`, async ({
     page,
   }, info) => {
@@ -517,11 +540,14 @@ for (const theme of ["light", "dark", "sepia"]) {
     await observeFrames(page);
     await openBook(page);
     const shell = page.locator(".reader-page");
-    const stage = page.locator(".reader-content-stage");
+    const stage = page.locator("[data-reader-stage]");
     await expect(stage.getByRole("status", { name: "Opening book" })).toBeVisible();
     const bounds = await stage.boundingBox();
     const color = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
-    await page.screenshot({ path: info.outputPath(`${theme}-source-opening.png`) });
+    await page.screenshot({
+      path: info.outputPath(`${theme}-source-opening.png`),
+      animations: "disabled",
+    });
     await expect(page.getByRole("heading", { name: "EPUB could not be opened" })).toBeVisible();
     const recoveryColors = await stage
       .getByRole("button", { name: "Try again", exact: true })
@@ -535,6 +561,11 @@ for (const theme of ["light", "dark", "sepia"]) {
         .slice(0, 3)
         .map((channel) => Number(channel).toString(16).padStart(2, "0"))
         .join("")}` as const;
+    const readerPalette = resolveBuiltInReaderTheme(theme).tokens;
+    expect(toHex(color)).toBe(readerPalette.background);
+    expect(toHex(await shell.evaluate((node) => getComputedStyle(node).color))).toBe(
+      readerPalette.text,
+    );
     const background = toHex(recoveryColors.background);
     const recoveryContrast = themeColorContrastRatio(
       toHex(recoveryColors.foreground),
@@ -553,8 +584,13 @@ for (const theme of ["light", "dark", "sepia"]) {
     await page.getByRole("button", { name: "Try again", exact: true }).click();
     await expect(stage.getByRole("status", { name: "Opening book" })).toBeVisible();
     await expect(page.locator(".epub-container iframe").first()).toBeVisible();
-    await expect(stage.locator(".reader-loading")).toHaveCount(0);
+    await expect(stage.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
     expect(await stage.boundingBox()).toEqual(bounds);
+    const toolbar = page.locator("#reader-toolbar");
+    await expect(toolbar).toHaveCSS("min-height", "52px");
+    await expect
+      .poll(() => toolbar.evaluate((node) => node.getBoundingClientRect().bottom))
+      .toBe(bounds?.y);
     await page.screenshot({ path: info.outputPath(`${theme}-reader-ready.png`) });
     await page.getByRole("button", { name: /Back to Library/ }).click();
     // Persistence is delayed. The outgoing rendition or its return status must cover the stage.

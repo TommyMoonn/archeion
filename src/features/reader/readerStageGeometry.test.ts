@@ -1,7 +1,5 @@
 // @vitest-environment happy-dom
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -9,8 +7,6 @@ import {
   observeReaderStageSize,
   syncReaderRenditionStageSize,
 } from "./readerStageGeometry";
-
-const readerStyles = readFileSync(resolve(process.cwd(), "src/styles/features/reader.css"), "utf8");
 
 describe("Reader stage geometry", () => {
   it("waits for font readiness and paint before restoring, and cancels retired work", async () => {
@@ -131,23 +127,5 @@ describe("Reader stage geometry", () => {
       requestFrame.mockRestore();
       cancelFrame.mockRestore();
     }
-  });
-
-  it("reserves measured Reader chrome in the host layout and bounds paged hit areas to that viewport", () => {
-    expect(readerStyles).toMatch(
-      /\.reader-page\[data-toolbar-expanded\]\s*\{[^}]*--reader-header-clearance:\s*var\(--reader-toolbar-height\)/s,
-    );
-    expect(readerStyles).toMatch(
-      /\.reader-toolbar\s*\{[^}]*min-height:\s*var\(--reader-toolbar-min-height\)/s,
-    );
-    expect(readerStyles).toMatch(
-      /\.reader-page\s*\{[^}]*padding-block-start:\s*var\(--reader-header-clearance\)/s,
-    );
-
-    const viewerRule = readerStyles.match(/\.epub-viewer\s*\{([^}]*)\}/s)?.[1] ?? "";
-    expect(viewerRule).not.toMatch(/margin-block-start/);
-    expect(viewerRule).not.toMatch(/padding-block-start/);
-
-    expect(readerStyles).toMatch(/\.epub-viewer__click-zone\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;/s);
   });
 });

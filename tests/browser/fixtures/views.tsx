@@ -9,7 +9,9 @@ import { WindowTitlebar } from "../../../src/components/WindowTitlebar";
 import { LibrarySidebar } from "../../../src/features/library/LibrarySidebar";
 import { LibraryTitlebarComposition } from "../../../src/features/library/LibraryTitlebarComposition";
 import { useLibrarySidebarState } from "../../../src/features/library/useLibrarySidebarState";
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { ReaderProgressBar } from "../../../src/features/reader/ReaderProgressBar";
+import { ReaderNextVolumePrompt } from "../../../src/features/reader/ReaderNextVolumePrompt";
 import type { KnownArchive } from "../../../src/types/archive";
 import type { LibraryLocation } from "../../../src/types/library";
 import { LibraryConfirmationFixture, ReaderNoteConfirmationFixture } from "./confirmation-views";
@@ -36,12 +38,14 @@ const archive: KnownArchive = {
 
 function ReaderFixture() {
   const [progress, setProgress] = useState(32);
+  const placement =
+    new URLSearchParams(location.search).get("placement") === "side" ? "side" : "top";
 
   return (
-    <main className="reader-page" style={{ height: 180, margin: 24 }}>
+    <main className={readerPageClass} data-reader-theme="sepia" style={{ height: 180, margin: 24 }}>
       <ReaderProgressBar
         percentage={progress}
-        placement="top"
+        placement={placement}
         seekable
         resolveSeekPreview={(percentage) => ({ percentage, chapterLabel: "Chapter One" })}
         onSeek={async (percentage) => {
@@ -53,6 +57,27 @@ function ReaderFixture() {
         After progress
       </button>
     </main>
+  );
+}
+
+function ReaderNextVolumeFixture() {
+  return (
+    <div className="h-dvh">
+      <main className={readerPageClass} data-reader-theme="sepia">
+        <ReaderNextVolumePrompt
+          book={{
+            id: "reader-volume-2",
+            fileName: "Volume 2.epub",
+            originalTitle: "The Second Volume: ".repeat(12),
+            sourceMetadata: { volume: "2" },
+            isFavorite: false,
+            addedAt: "1",
+            updatedAt: "1",
+          }}
+          onOpen={() => undefined}
+        />
+      </main>
+    </div>
   );
 }
 
@@ -119,7 +144,7 @@ function LibraryFixture({ updates = false }: { updates?: boolean }) {
         titlebar={<WindowTitlebar canMaximize />}
       >
         {readerOpen ? (
-          <main className="reader-page">
+          <main className={readerPageClass}>
             <h1>Reader fixture</h1>
             <button type="button" onClick={() => setReaderOpen(false)}>
               Return to Library
@@ -235,6 +260,7 @@ export function BrowserFixture() {
   if (view === "theme-manager") return <ThemeManagerFixture />;
   if (view === "typography") return <TypographyFixture />;
   if (view === "reader") return <ReaderFixture />;
+  if (view === "reader-next-volume") return <ReaderNextVolumeFixture />;
   if (view === "library") return <LibraryFixture />;
   if (view === "library-updates") return <LibraryFixture updates />;
   if (view === "about-updates") return <AboutUpdateFixture />;

@@ -38,7 +38,7 @@ export type ContextMenuAction = {
 };
 
 const menuTriggerClassName =
-  "menu-trigger inline-grid size-control-compact place-items-center p-0 border-standard border-solid border-transparent rounded-control text-muted bg-transparent cursor-pointer list-none transition-select hover:border-line-strong hover:text-text-strong hover:bg-surface-hover control-active:border-line-strong control-active:text-text-strong control-active:bg-action-neutral-active";
+  "inline-grid size-control-compact place-items-center p-0 border-standard border-solid border-transparent rounded-control text-muted bg-transparent cursor-pointer list-none transition-select hover:border-line-strong hover:text-text-strong hover:bg-surface-hover control-active:border-line-strong control-active:text-text-strong control-active:bg-action-neutral-active";
 
 let activeMenu: { close: () => void; token: object } | null = null;
 

@@ -94,9 +94,9 @@ function eventTargetElement(target: EventTarget | null): Element | null {
     : null;
 }
 
-function activeReaderContentSurface(className: string): HTMLElement | null {
+function activeReaderContentSurface(selector: string): HTMLElement | null {
   const surface = activeTransientSurfaceElement();
-  return surface?.classList.contains(className) ? surface : null;
+  return surface?.matches(selector) ? surface : null;
 }
 
 export function useEpubContentActionController({
@@ -173,7 +173,7 @@ export function useEpubContentActionController({
   const dismissFootnote = useCallback(
     (shouldRestoreFocus = true) => {
       const current = footnoteRef.current;
-      const closingSurface = activeReaderContentSurface("reader-footnote");
+      const closingSurface = activeReaderContentSurface("[data-reader-footnote]");
       cancelResolution();
       setFootnote(null);
       if (shouldRestoreFocus)
@@ -196,7 +196,7 @@ export function useEpubContentActionController({
   const dismissExternal = useCallback(
     (shouldRestoreFocus = true) => {
       const current = externalRef.current;
-      const closingSurface = activeReaderContentSurface("reader-external-link-dialog");
+      const closingSurface = activeReaderContentSurface("[data-reader-external-link]");
       if (current?.opening) return;
       const operation = operationRef.current;
       setExternal(null);
@@ -216,7 +216,7 @@ export function useEpubContentActionController({
   const dismissIllustration = useCallback(
     (shouldRestoreFocus = true) => {
       const current = illustrationRef.current;
-      const closingSurface = activeReaderContentSurface("reader-illustration-viewer");
+      const closingSurface = activeReaderContentSurface("[data-reader-illustration]");
       cancelResolution();
       setIllustration(null);
       if (shouldRestoreFocus)
@@ -657,7 +657,7 @@ export function useEpubContentActionController({
     void openExternalUrl(current.url).then(
       () => {
         if (!isCurrentOperation(operation, session) || externalRef.current !== opening) return;
-        const closingSurface = activeReaderContentSurface("reader-external-link-dialog");
+        const closingSurface = activeReaderContentSurface("[data-reader-external-link]");
         setExternal(null);
         restoreFocus(
           current.anchor,

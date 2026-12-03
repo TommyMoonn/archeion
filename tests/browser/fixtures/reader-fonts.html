@@ -9,8 +9,11 @@
   <body
     class="m-0 h-full min-h-dvh min-w-desktop-host bg-surface-main bg-host-glow text-body text-text"
   >
-    <main class="reader-page" style="padding: 24px">
-      <header class="reader-toolbar">
+    <main
+      class="reader-page relative flex h-full flex-col overflow-hidden overscroll-none bg-reader-bg text-reader-text"
+      style="padding: 24px"
+    >
+      <header class="flex min-h-reader-toolbar-min items-center">
         <button id="reader-chrome" type="button">Reader controls</button>
       </header>
       <section

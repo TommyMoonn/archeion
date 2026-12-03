@@ -541,7 +541,7 @@ describe("EpubViewer navigation lifecycle", () => {
       await act(async () => image.click());
       await act(async () => Promise.resolve());
 
-      const dialog = container.querySelector<HTMLDialogElement>(".reader-illustration-viewer");
+      const dialog = container.querySelector<HTMLDialogElement>("[data-reader-illustration]");
       expect(dialog?.open).toBe(true);
       expect(dialog?.querySelector("img")?.getAttribute("src")).toBe("blob:plate");
       expect(epubModuleMock.openBook).toHaveBeenCalledTimes(1);
@@ -554,7 +554,7 @@ describe("EpubViewer navigation lifecycle", () => {
         deltaY: 80,
       });
       act(() =>
-        dialog?.querySelector(".reader-illustration-viewer__viewport")?.dispatchEvent(modalWheel),
+        dialog?.querySelector("[data-reader-illustration-viewport]")?.dispatchEvent(modalWheel),
       );
       expect(modalWheel.defaultPrevented).toBe(true);
       expect(scroller.scrollTop).toBe(40);
@@ -588,7 +588,7 @@ describe("EpubViewer navigation lifecycle", () => {
         expect(scroller.scrollTop).toBe(40);
         expect(session.rendition.next).not.toHaveBeenCalled();
       }
-      expect(container.querySelector(".reader-illustration-viewer")).toBeNull();
+      expect(container.querySelector("[data-reader-illustration]")).toBeNull();
       expect(release).toHaveBeenCalledOnce();
       expect(frame.contentDocument?.activeElement).toBe(image);
       expect(session.destroy).not.toHaveBeenCalled();
@@ -988,7 +988,7 @@ describe("EpubViewer navigation lifecycle", () => {
     expect(container.querySelector(".epub-viewer")?.getAttribute("data-reader-mode")).toBe(
       "continuous",
     );
-    expect(container.querySelectorAll(".epub-viewer__click-zone")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-reader-page-turn]")).toHaveLength(0);
   });
 
   it("keeps fixed-layout publications paged and leaves publisher content unthemed", async () => {
@@ -1014,7 +1014,7 @@ describe("EpubViewer navigation lifecycle", () => {
       expect.objectContaining({ flow: "paginated", manager: "default" }),
     );
     expect(container.querySelector(".epub-viewer")?.getAttribute("data-reader-mode")).toBe("paged");
-    expect(container.querySelectorAll(".epub-viewer__click-zone")).toHaveLength(2);
+    expect(container.querySelectorAll("[data-reader-page-turn]")).toHaveLength(2);
     expect(session.rendition.themes.register).not.toHaveBeenCalled();
     expect(session.rendition.themes.select).not.toHaveBeenCalled();
 
@@ -2350,9 +2350,8 @@ describe("EpubViewer navigation lifecycle", () => {
     expect(session.rendition.next).not.toHaveBeenCalled();
     expect(session.rendition.prev).not.toHaveBeenCalled();
 
-    const zones = container.querySelectorAll<HTMLElement>(".epub-viewer__click-zone");
+    const zones = container.querySelectorAll<HTMLElement>("[data-reader-page-turn]");
     expect(zones).toHaveLength(2);
-    expect(zones[0]?.style.getPropertyValue("--reader-page-turn-zone-width")).toBe("");
   });
 
   it("activates rendered highlights in continuous mode without page-turn zones", async () => {
@@ -2376,7 +2375,7 @@ describe("EpubViewer navigation lifecycle", () => {
       mark.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40, clientY: 50 }));
     });
     expect(container.querySelector('[aria-label="Highlight color"]')).toBeInstanceOf(HTMLElement);
-    expect(container.querySelectorAll(".epub-viewer__click-zone")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-reader-page-turn]")).toHaveLength(0);
   });
 
   it("anchors a fresh selection to the exact second content frame and tracks its lifecycle", async () => {

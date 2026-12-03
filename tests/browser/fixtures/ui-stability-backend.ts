@@ -405,6 +405,8 @@ export async function installUIStabilityBackend(params: URLSearchParams) {
           metadata.progress = input.metadata as typeof metadata.progress;
           return;
         case "save_annotations_metadata":
+          if (params.has("annotationWriteFailure"))
+            throw new Error("Synthetic annotation write failure");
           if (input.expectedRevision !== String(annotationRevision)) return null;
           importedAnnotations = input.metadata as typeof importedAnnotations;
           return String(++annotationRevision);

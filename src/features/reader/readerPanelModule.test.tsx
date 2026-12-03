@@ -69,11 +69,13 @@ describe("panel module readiness", () => {
     expect(header?.textContent).toContain("Domain action");
     expect(container.querySelectorAll("aside")).toHaveLength(1);
     expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
-    expect(container.querySelector(".reader-panel-content")?.getAttribute("aria-busy")).toBe(
+    expect(container.querySelector("[data-reader-panel-content]")?.getAttribute("aria-busy")).toBe(
       "true",
     );
     await act(async () => root.render(<Panel book="current book" loading={false} />));
-    expect(container.querySelector(".reader-panel-content")?.hasAttribute("aria-busy")).toBe(false);
+    expect(container.querySelector("[data-reader-panel-content]")?.hasAttribute("aria-busy")).toBe(
+      false,
+    );
     expect(container.querySelector('[role="status"]')?.textContent).toBe("");
     act(() => button.click());
     expect(close).toHaveBeenCalledOnce();

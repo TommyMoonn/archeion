@@ -98,6 +98,131 @@
   --text-reader-body-large: 0.875rem;
   --text-reader-title-small: 0.9375rem;
 
+  /* Reader host geometry */
+  --spacing-reader-toolbar-min: 52px;
+  --spacing-reader-toolbar-edge: 12px;
+  --spacing-reader-toolbar-tight-edge: 8px;
+  --spacing-reader-toolbar-toggle-clearance: calc(
+    var(--spacing-control-compact) + var(--spacing-reader-compact-gap)
+  );
+  --spacing-reader-toolbar-back-gap: 7px;
+  --spacing-reader-toolbar-divider: 20px;
+  --spacing-reader-toolbar-divider-block: 6px;
+  --spacing-reader-toolbar-chapter-gap: 4px;
+  --spacing-reader-toolbar-action-gap: 1px;
+  --spacing-reader-toolbar-back-min: 130px;
+  --spacing-reader-toolbar-chapter-min: 240px;
+  --spacing-reader-toolbar-chapter-max: 460px;
+  --spacing-reader-toolbar-action-min: 250px;
+  --spacing-reader-toolbar-chapter-narrow: 180px;
+  --spacing-reader-toolbar-chapter-tight: 100px;
+  --spacing-reader-progress-top-track: 2px;
+  --spacing-reader-progress-side-track: 3px;
+  --spacing-reader-progress-handle: 0.6rem;
+  --spacing-reader-progress-preview-block: 0.35rem;
+  --spacing-reader-progress-preview-side-offset: 0.75rem;
+  --container-reader-progress-preview: 18rem;
+  --container-reader-progress-label: 16rem;
+  --spacing-reader-error-icon: 38px;
+  --spacing-reader-inset: 16px;
+  --spacing-reader-float-inset: 18px;
+  --spacing-reader-compact-gap: 10px;
+  --spacing-reader-copy: 3px;
+  --spacing-reader-next-volume-end: 13px;
+  --container-reader-next-volume: 520px;
+  --container-reader-exit-copy: 36rem;
+  --container-reader-side-standard: 380px;
+  --container-reader-side-wide: 430px;
+  --spacing-reader-side-narrow: calc(100vw - var(--spacing-reader-float-inset));
+  --spacing-reader-panel-header: 64px;
+  --spacing-reader-panel-inset: 14px;
+  --spacing-reader-panel-gap: 4px;
+  --spacing-reader-panel-edge: 12px;
+  --spacing-reader-panel-block: 8px;
+  --spacing-reader-panel-row-gap: 6px;
+  --spacing-reader-panel-message-icon: 28px;
+  --leading-reader-panel-copy: var(--text-body--line-height);
+  --spacing-reader-navigation-row: 38px;
+  --leading-reader-navigation-meta: 1.3;
+  --spacing-reader-search-result-block: 11px;
+  --spacing-reader-search-skeleton: 74px;
+  --container-reader-search-message: 260px;
+  --radius-reader-search-mark: 2px;
+  --spacing-reader-panel-leading: 9px;
+  --spacing-reader-settings-row: 15px;
+  --spacing-reader-annotation-sort: 142px;
+  --tracking-reader-annotation-group: 0.04em;
+  --leading-reader-annotation-quote: 1.48;
+  --leading-reader-annotation-recovery: 1.45;
+  --radius-reader-annotation-target: calc(var(--radius-control) - var(--border-width));
+  --color-reader-annotation-yellow: #e9c46a;
+  --color-reader-annotation-green: #7ebc89;
+  --color-reader-annotation-blue: #74a8d8;
+  --color-reader-annotation-rose: #d98eaa;
+  --color-reader-highlight-yellow: #f2c94c;
+  --color-reader-highlight-green: #6fcf97;
+  --color-reader-highlight-blue: #56ccf2;
+  --color-reader-highlight-rose: #eb8fa3;
+  --spacing-reader-highlight-divider: 22px;
+  --spacing-reader-note-area: 150px;
+  --spacing-reader-note-status: 28px;
+  --spacing-reader-note-footer: 48px;
+  --leading-reader-note: 1.55;
+  --spacing-reader-definition-header: 56px;
+  --spacing-reader-definition-group-gap: 28px;
+  --spacing-reader-definition-group-pad: 20px;
+  --spacing-reader-definition-heading-gap: 5px;
+  --spacing-reader-definition-paragraph: 0.72em;
+  --spacing-reader-lookup-status: 96px;
+  --leading-reader-definition-copy: 1.6;
+  --spacing-reader-footnote-header: 42px;
+  --spacing-reader-footnote-image: 220px;
+  --spacing-reader-footnote-width: min(
+    var(--container-reader-side-standard),
+    calc(100vw - 2 * var(--spacing-reader-panel-edge))
+  );
+  --spacing-reader-footnote-height: min(420px, calc(100dvh - 2 * var(--spacing-reader-panel-edge)));
+  --spacing-reader-footnote-narrow-width: calc(100vw - 2 * var(--spacing-reader-compact-gap));
+  --spacing-reader-footnote-narrow-height: min(
+    440px,
+    calc(100dvh - 2 * var(--spacing-reader-compact-gap))
+  );
+  --leading-reader-footnote-copy: 1.62;
+  --text-underline-offset-reader-footnote: 0.16em;
+  --container-reader-link-feedback: min(
+    var(--container-reader-next-volume),
+    calc(100% - 2 * var(--spacing-reader-inset))
+  );
+  --spacing-reader-link-feedback-height: 38px;
+  --spacing-reader-link-feedback-start: 13px;
+  --spacing-reader-link-feedback-end: 5px;
+  --spacing-reader-illustration-width: min(
+    1120px,
+    calc(100% - 2 * var(--spacing-reader-panel-inset))
+  );
+  --spacing-reader-illustration-height: min(
+    820px,
+    calc(100dvh - 2 * var(--spacing-reader-panel-inset))
+  );
+  --spacing-reader-illustration-narrow-width: calc(100% - 2 * var(--spacing-reader-panel-block));
+  --spacing-reader-illustration-narrow-height: calc(100dvh - 2 * var(--spacing-reader-panel-block));
+  --spacing-reader-illustration-zoom-label: 76px;
+  --container-reader-illustration-message: 36ch;
+  --container-reader-annotation-feedback: min(420px, calc(100vw - 32px));
+  --container-reader-highlight-feedback: min(380px, calc(100% - 32px));
+  --spacing-reader-stepper-value: 48px;
+  --spacing-reader-panel-title: 2px;
+  --tracking-reader-panel-eyebrow: 0.08em;
+  --blur-reader-panel: 10px;
+  --spacing-reader-panel-message: 24px;
+  --spacing-reader-page-turn: 48px;
+  --spacing-reader-page-turn-inset: calc(var(--spacing-reader-page-turn) / 4);
+  --spacing-reader-page-turn-focus-surround: 4px;
+  --spacing-reader-page-turn-focus-edge: 7px;
+  --spacing-reader-panel-message-gap: 7px;
+  --spacing-reader-panel-message-min: 220px;
+  --container-reader-panel-message-copy: 240px;
+
   /* Pixel geometry stays pixel-based; the standard spacing scale is rem-based. */
   --spacing-status-inset: 32px;
   --spacing-status-heading-gap: 17px;
@@ -587,6 +712,7 @@
   --radius-card: 12px;
   --radius-dialog: 8px;
   --radius-pill: 999px;
+  --radius-circle: 50%;
 
   /* Fixed cover-overlay elevation; theme-derived shadows remain runtime-owned. */
   --shadow-cover-progress: 0 2px 8px rgb(0 0 0 / 26%);
@@ -776,16 +902,107 @@
   --color-surface-shell-active: var(--surface-shell-active);
   --color-reader-bg: var(--reader-bg);
   --color-reader-surface: var(--reader-surface);
+  --color-reader-chrome-active: color-mix(
+    in srgb,
+    var(--reader-surface) 84%,
+    var(--reader-text) 16%
+  );
+  --color-reader-chrome-selected: color-mix(in srgb, var(--reader-focus) 14%, transparent);
+  --color-reader-toolbar-border: color-mix(in srgb, var(--reader-line) 72%, transparent);
+  --color-reader-overlay-border: color-mix(in srgb, var(--reader-line) 88%, transparent);
+  --color-reader-lookup-divider: color-mix(in srgb, var(--reader-line) 82%, transparent);
+  --color-reader-lookup-close-hover: color-mix(in srgb, var(--reader-line) 42%, transparent);
+  --color-reader-lookup-error: var(--reader-danger, var(--error));
+  --color-reader-footnote-link: var(--reader-link, var(--reader-focus));
+  --color-reader-overlay: color-mix(in srgb, var(--reader-bg) 96%, transparent);
+  --color-reader-surface-hover: color-mix(in srgb, var(--reader-surface) 82%, var(--reader-strong));
+  --color-reader-panel: color-mix(in srgb, var(--reader-bg) 97%, transparent);
+  --color-reader-overlay-subtle: color-mix(in srgb, var(--reader-bg) 94%, transparent);
   --color-reader-line: var(--reader-line);
+  --color-reader-next-volume-line: color-mix(in srgb, var(--reader-line) 86%, transparent);
+  --color-reader-next-volume-hover: color-mix(in srgb, var(--reader-muted) 68%, var(--reader-line));
   --color-reader-text: var(--reader-text);
   --color-reader-strong: var(--reader-strong);
+  --color-reader-page-turn-icon: color-mix(in srgb, var(--reader-strong) 58%, transparent);
   --color-reader-muted: var(--reader-muted);
   --color-reader-focus: var(--reader-focus);
   --color-reader-danger: var(--reader-danger);
+  --color-reader-link-destination: color-mix(in srgb, var(--reader-bg) 58%, var(--reader-surface));
   --color-reader-link: var(--reader-link);
   --color-reader-code-background: var(--reader-code-background);
   --color-reader-selection: var(--reader-selection);
   --color-reader-line-subtle: var(--reader-line-subtle);
+  --color-reader-field-focus: color-mix(in srgb, var(--reader-surface) 84%, var(--reader-bg));
+  --color-reader-navigation-focus-line: color-mix(in srgb, var(--accent) 62%, var(--reader-line));
+  --color-reader-navigation-hover: color-mix(in srgb, var(--reader-surface) 72%, transparent);
+  --color-reader-current-chapter: color-mix(in srgb, var(--reader-strong) 6%, transparent);
+  --color-reader-panel-error-line: color-mix(in srgb, var(--reader-danger) 38%, transparent);
+  --color-reader-panel-error: color-mix(in srgb, var(--reader-danger) 9%, var(--reader-bg));
+  --color-reader-search-field-focus-line: color-mix(
+    in srgb,
+    var(--reader-focus) 62%,
+    var(--reader-line)
+  );
+  --color-reader-search-result-line: color-mix(
+    in srgb,
+    var(--reader-focus) 52%,
+    var(--reader-line)
+  );
+  --color-reader-search-result: color-mix(in srgb, var(--reader-surface) 62%, transparent);
+  --color-reader-search-result-hover: color-mix(
+    in srgb,
+    var(--reader-focus) 7%,
+    var(--reader-surface)
+  );
+  --color-reader-search-result-active: color-mix(
+    in srgb,
+    var(--reader-focus) 9%,
+    var(--reader-surface)
+  );
+  --color-reader-search-result-focus: color-mix(
+    in srgb,
+    var(--reader-focus) 10%,
+    var(--reader-surface)
+  );
+  --color-reader-search-mark: color-mix(in srgb, var(--reader-focus) 26%, transparent);
+  --color-reader-segments: color-mix(in srgb, var(--reader-bg) 88%, var(--reader-surface));
+  --color-reader-setting-hover: color-mix(
+    in srgb,
+    var(--reader-surface) 82%,
+    var(--reader-text) 8%
+  );
+  --color-reader-setting-open: color-mix(in srgb, var(--reader-focus) 48%, var(--reader-line));
+  --color-reader-setting-selected: color-mix(
+    in srgb,
+    var(--reader-surface) 88%,
+    var(--reader-text) 8%
+  );
+  --color-reader-setting-active: color-mix(
+    in srgb,
+    var(--reader-surface) 78%,
+    var(--reader-text) 14%
+  );
+  --color-reader-annotation-row-focus: color-mix(in srgb, var(--reader-focus) 10%, transparent);
+  --color-reader-annotation-more-hover: color-mix(
+    in srgb,
+    var(--reader-surface) 82%,
+    var(--reader-bg)
+  );
+  --color-reader-annotation-quote: color-mix(in srgb, var(--reader-muted) 38%, transparent);
+  --color-reader-annotation-swatch: color-mix(in srgb, currentcolor 30%, transparent);
+  --color-reader-annotation-detached-line: color-mix(
+    in srgb,
+    var(--reader-danger) 34%,
+    transparent
+  );
+  --color-reader-annotation-detached: color-mix(in srgb, var(--reader-danger) 8%, transparent);
+  --color-reader-annotation-date: color-mix(in srgb, var(--reader-muted) 82%, transparent);
+  --color-reader-annotation-rename-focus: color-mix(in srgb, var(--reader-focus) 22%, transparent);
+  --color-reader-note-field: color-mix(in srgb, var(--reader-focus) 7%, transparent);
+  --color-reader-highlight-note-hover: color-mix(in srgb, var(--reader-strong) 8%, transparent);
+  --color-reader-settings-error: color-mix(in srgb, var(--reader-danger) 9%, transparent);
+  --inset-shadow-reader-search-mark: inset 0 -2px 0
+    color-mix(in srgb, var(--reader-focus) 82%, transparent);
   --color-reader-quotation: var(--reader-quotation);
   --color-reader-link-visited: var(--reader-link-visited);
   --color-backdrop: var(--backdrop);
@@ -804,11 +1021,9 @@
 
 /* Keep shared animation definitions available to legacy CSS as well as utilities. */
 @theme static inline {
-  --animate-details-enter: details-drawer-enter var(--surface-duration) var(--motion-ease-standard);
-  --animate-details-exit: details-drawer-exit var(--surface-duration) var(--motion-ease-standard)
-    forwards;
-  --animate-archive-slide: archive-panel-slide var(--motion-duration-slow)
-    var(--motion-ease-standard);
+  --animate-details-enter: details-drawer-enter var(--surface-duration) var(--ease-standard);
+  --animate-details-exit: details-drawer-exit var(--surface-duration) var(--ease-standard) forwards;
+  --animate-archive-slide: archive-panel-slide var(--motion-duration-slow) var(--ease-standard);
 
   @keyframes archive-panel-slide {
     from {
@@ -843,7 +1058,7 @@
     }
   }
   --animate-tooltip-enter: app-tooltip-bounce-in var(--motion-duration-emphasized)
-    var(--motion-ease-standard);
+    var(--ease-standard);
   @keyframes app-tooltip-bounce-in {
     0% {
       opacity: 0;
@@ -858,13 +1073,11 @@
       transform: scale(1);
     }
   }
-  --animate-dialog-enter: dialog-presence-enter var(--surface-duration) var(--motion-ease-standard);
-  --animate-dialog-exit: dialog-exit var(--surface-exit-duration) var(--motion-ease-standard)
+  --animate-dialog-enter: dialog-presence-enter var(--surface-duration) var(--ease-standard);
+  --animate-dialog-exit: dialog-exit var(--surface-exit-duration) var(--ease-standard) forwards;
+  --animate-quick-actions-enter: quick-actions-enter var(--surface-duration) var(--ease-standard);
+  --animate-quick-actions-exit: quick-actions-exit var(--surface-duration) var(--ease-standard)
     forwards;
-  --animate-quick-actions-enter: quick-actions-enter var(--surface-duration)
-    var(--motion-ease-standard);
-  --animate-quick-actions-exit: quick-actions-exit var(--surface-duration)
-    var(--motion-ease-standard) forwards;
 
   @keyframes quick-actions-enter {
     from {
@@ -937,7 +1150,300 @@
   }
 }
 
+/* Page turns keep the native hover state on touch-enabled Reader windows. */
+@custom-variant reader-page-turn-revealed (:where([data-reader-page-turn]):is(:hover, :focus-visible) > &);
+
 /* These utilities have no native Tailwind theme namespace. */
+@utility transition-reader-page-turn {
+  transition:
+    opacity var(--motion-duration-fast) var(--ease-standard),
+    translate var(--motion-duration-fast) var(--ease-standard);
+}
+
+@utility reader-page-turn-previous-shadow {
+  box-shadow:
+    inset 0 0 0 var(--spacing-reader-page-turn-focus-surround) var(--reader-bg),
+    inset var(--spacing-reader-page-turn-focus-edge) 0 var(--reader-focus);
+}
+
+@utility reader-page-turn-next-shadow {
+  box-shadow:
+    inset 0 0 0 var(--spacing-reader-page-turn-focus-surround) var(--reader-bg),
+    inset calc(-1 * var(--spacing-reader-page-turn-focus-edge)) 0 var(--reader-focus);
+}
+
+@utility reader-header-clearance {
+  padding-block-start: var(--reader-header-clearance);
+}
+
+@utility min-h-reader-toolbar {
+  min-height: var(--reader-toolbar-height);
+}
+
+@custom-variant reader-toolbar-narrow {
+  @media (max-width: 760px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-toolbar-tight {
+  @media (max-width: 560px) {
+    @slot;
+  }
+}
+
+@utility grid-cols-reader-toolbar {
+  grid-template-columns:
+    minmax(var(--spacing-reader-toolbar-back-min), 1fr)
+    minmax(var(--spacing-reader-toolbar-chapter-min), var(--spacing-reader-toolbar-chapter-max))
+    minmax(var(--spacing-reader-toolbar-action-min), 1fr);
+}
+
+@utility grid-cols-reader-toolbar-narrow {
+  grid-template-columns: auto minmax(var(--spacing-reader-toolbar-chapter-narrow), 1fr) auto;
+}
+
+@utility grid-cols-reader-toolbar-tight {
+  grid-template-columns: auto minmax(var(--spacing-reader-toolbar-chapter-tight), 1fr) minmax(
+      0,
+      1fr
+    );
+}
+
+@utility overscroll-inline-contain {
+  overscroll-behavior-inline: contain;
+}
+
+@utility grid-cols-reader-chapter-navigation {
+  grid-template-columns: var(--spacing-control-compact) minmax(0, 1fr) var(
+      --spacing-control-compact
+    );
+}
+
+@utility pe-with-reader-toggle-* {
+  padding-inline-end: calc(--value(--spacing-*) + var(--spacing-reader-toolbar-toggle-clearance));
+}
+
+@utility top-reader-toolbar-toggle {
+  top: calc((var(--reader-toolbar-height) - var(--spacing-control-compact)) / 2);
+}
+
+@utility top-reader-header {
+  top: var(--reader-header-clearance);
+}
+
+@custom-variant reader-side-narrow {
+  @media (width <= 560px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-panel-icon (& .icon-button);
+
+@custom-variant reader-illustration-narrow {
+  @media (width <= 520px) {
+    @slot;
+  }
+}
+
+@utility grid-rows-reader-illustration {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+@utility reader-illustration-checker {
+  --checker-step: var(--spacing-reader-compact-gap);
+  --checker-tile: calc(2 * var(--checker-step));
+  --checker-tint: color-mix(in srgb, var(--reader-line) 18%, transparent);
+  --checker-gradient: linear-gradient(
+    45deg,
+    var(--checker-tint) 25%,
+    transparent 25%,
+    transparent 75%,
+    var(--checker-tint) 75%
+  );
+  background:
+    var(--checker-gradient) 0 0 / var(--checker-tile) var(--checker-tile),
+    var(--checker-gradient) var(--checker-step) var(--checker-step) / var(--checker-tile)
+      var(--checker-tile),
+    var(--reader-bg);
+}
+
+@custom-variant reader-footnote-narrow {
+  @media (max-width: 520px) {
+    @slot;
+  }
+}
+
+@utility text-align-inherit {
+  text-align: inherit;
+}
+
+@utility underline-offset-reader-footnote {
+  text-underline-offset: var(--text-underline-offset-reader-footnote);
+}
+
+@custom-variant reader-settings-short {
+  @media (height <= 640px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-settings-stacked {
+  @container reader-settings (width <= 260px) {
+    @slot;
+  }
+}
+
+@custom-variant reader-annotation-tools-stacked {
+  @container reader-annotation-tools (width <= 320px) {
+    @slot;
+  }
+}
+
+@utility grid-cols-reader-annotation-tools {
+  grid-template-columns: minmax(0, 1fr) var(--spacing-reader-annotation-sort);
+}
+
+@utility grid-cols-reader-annotation-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-reader-annotation-actions {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+@utility grid-cols-reader-annotation-color {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+@utility grid-rows-reader-note {
+  grid-template-rows:
+    auto minmax(var(--spacing-reader-note-area), 1fr) var(--spacing-reader-note-status)
+    auto;
+}
+
+@utility opacity-reader-annotation-disabled {
+  opacity: 0.68;
+}
+
+@custom-variant reader-light-palette (.reader-page:is([data-reader-theme="light"], [data-reader-theme="sepia"]) &);
+
+@custom-variant reader-choice-trigger (& :is([data-slot="select-trigger"], [data-slot="combobox-trigger"]));
+@custom-variant reader-choice-popup (& :is([data-slot="select-content"], [data-slot="combobox-content"]));
+@custom-variant reader-choice-option (& :is([data-slot="select-item"], [data-slot="combobox-item"]));
+@custom-variant reader-choice-highlighted (&:is(:hover, [data-highlighted]));
+@custom-variant reader-segment (& [data-slot="radio-group-item"]);
+
+@utility grid-cols-reader-settings-inline {
+  grid-template-columns: 1fr auto;
+}
+
+@utility grid-cols-reader-stepper {
+  grid-template-columns: var(--spacing-control-compact) var(--spacing-reader-stepper-value) var(
+      --spacing-control-compact
+    );
+}
+
+/* Shared Combobox subparts resolve these properties inside the local Reader popup. */
+@utility reader-font-palette {
+  --surface: var(--reader-surface);
+  --surface-raised: var(--reader-surface);
+  --line: var(--reader-line);
+  --accent-border: var(--reader-focus);
+  --text: var(--reader-text);
+  --muted: var(--reader-muted);
+}
+
+@utility transform-reader-drawer-rest {
+  transform: translateX(0);
+}
+
+@utility transform-reader-drawer-out {
+  transform: translateX(100%);
+
+  &:dir(rtl) {
+    transform: translateX(-100%);
+  }
+}
+
+@utility transition-reader-drawer {
+  transition: transform var(--motion-duration-view) var(--ease-standard);
+}
+
+@utility grid-cols-reader-navigation-chapters {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-reader-navigation-landmarks {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+@utility grid-cols-reader-navigation-pages {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+@utility pl-reader-chapter-indent {
+  padding-left: calc(
+    var(--spacing-reader-panel-edge) + var(--reader-chapter-depth, 0) *
+      var(--spacing-reader-float-inset)
+  );
+}
+
+@utility reader-panel-sheen {
+  background-image: linear-gradient(
+    100deg,
+    transparent 28%,
+    color-mix(in srgb, var(--reader-text) 7%, transparent) 48%,
+    transparent 68%
+  );
+  background-size: 220% 100%;
+}
+
+@utility top-reader-progress-side {
+  top: calc(var(--reader-header-clearance) + var(--spacing-reader-compact-gap));
+}
+
+@utility left-reader-seek-position {
+  left: var(--reader-progress-preview-position, 0%);
+}
+
+@utility top-reader-seek-position {
+  top: var(--reader-progress-preview-position, 0%);
+}
+
+@utility left-reader-progress-preview {
+  left: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position, 0%));
+}
+
+@utility top-reader-progress-preview {
+  top: var(--reader-progress-preview-anchor, var(--reader-progress-preview-position, 0%));
+}
+
+@utility top-reader-progress-preview-offset {
+  top: calc(100% + var(--spacing-reader-progress-handle));
+}
+
+@utility start-reader-progress-preview-offset {
+  inset-inline-start: calc(100% + var(--spacing-reader-progress-preview-side-offset));
+}
+
+@utility max-w-reader-progress-viewport {
+  max-width: min(var(--container-reader-progress-preview), calc(100vw - 2 * --spacing(4)));
+}
+
+@utility transition-reader-progress {
+  transition:
+    width var(--motion-duration-standard) var(--ease-standard),
+    height var(--motion-duration-standard) var(--ease-standard);
+}
+
+@utility w-reader-next-volume {
+  width: min(
+    var(--container-reader-next-volume),
+    calc(100% - 2 * var(--spacing-reader-float-inset))
+  );
+}
+
 @utility main-titlebar-height {
   --window-titlebar-height: var(--spacing-titlebar-main);
 }
@@ -972,8 +1478,8 @@
 
 @utility transition-field-focus {
   transition:
-    border-color var(--motion-duration-standard) var(--motion-ease-standard),
-    box-shadow var(--motion-duration-standard) var(--motion-ease-standard);
+    border-color var(--motion-duration-standard) var(--ease-standard),
+    box-shadow var(--motion-duration-standard) var(--ease-standard);
 }
 
 @utility dialog-width-metadata {
@@ -1110,11 +1616,11 @@
 }
 
 @utility archive-slide-forward {
-  --archive-panel-slide-offset: var(--motion-distance-small);
+  --archive-panel-slide-offset: var(--spacing-motion-small);
 }
 
 @utility archive-slide-back {
-  --archive-panel-slide-offset: calc(-1 * var(--motion-distance-small));
+  --archive-panel-slide-offset: calc(-1 * var(--spacing-motion-small));
 }
 
 @utility grid-rows-archive-row {
@@ -1176,8 +1682,8 @@
 
 @utility transition-filename-suffix {
   transition:
-    border-inline-start-color var(--motion-duration-standard) var(--motion-ease-standard),
-    color var(--motion-duration-standard) var(--motion-ease-standard);
+    border-inline-start-color var(--motion-duration-standard) var(--ease-standard),
+    color var(--motion-duration-standard) var(--ease-standard);
 }
 
 @utility duration-fast {
@@ -1454,6 +1960,9 @@
 @utility text-caption-size {
   font-size: var(--text-caption);
 }
+@utility text-section-title-size {
+  font-size: var(--text-section-title);
+}
 @custom-variant series-stacked {
   @media (max-width: 900px) {
     @slot;
@@ -1490,75 +1999,19 @@
   background: color-mix(in srgb, var(--text-strong) 1.8%, transparent);
 }
 
-/* Runtime properties and temporary aliases for unmigrated desktop CSS. */
+/* Runtime properties for desktop appearance and layout. */
 :root {
   color-scheme: dark;
   --font-ui: var(--font-ui-default);
   --font-display: var(--font-display-default);
 
-  --type-caption: var(--text-caption);
-  --type-caption-line-height: var(--text-caption--line-height);
-  --type-caption-weight: var(--text-caption--font-weight);
-  --type-meta: var(--text-meta);
-  --type-meta-line-height: var(--text-meta--line-height);
-  --type-body: var(--text-body);
-  --type-body-large: var(--text-body-large);
-  --type-body-large-line-height: var(--text-body-large--line-height);
-  --type-body-large-weight: var(--text-body-large--font-weight);
-  --type-title-small: var(--text-title-small);
-  --type-title-small-line-height: var(--text-title-small--line-height);
-  --type-title-small-weight: var(--text-title-small--font-weight);
-  --type-title: var(--text-title);
-  --type-title-line-height: var(--text-title--line-height);
-  --type-title-weight: var(--text-title--font-weight);
-  --type-heading: var(--text-heading);
-  --type-heading-line-height: var(--text-heading--line-height);
-  --type-heading-weight: var(--text-heading--font-weight);
-  --type-dialog-title: var(--text-dialog-title);
-  --type-dialog-title-line-height: var(--text-dialog-title--line-height);
-  --type-dialog-title-weight: var(--text-dialog-title--font-weight);
-  --type-dialog-title-letter-spacing: var(--text-dialog-title--letter-spacing);
-  --type-section-title: var(--text-section-title);
-  --type-section-title-line-height: var(--text-section-title--line-height);
-  --type-section-title-weight: var(--text-section-title--font-weight);
-  --type-section-title-letter-spacing: var(--text-section-title--letter-spacing);
-  --type-page-title: var(--text-page-title);
-  --type-page-title-line-height: var(--text-page-title--line-height);
-  --type-page-title-weight: var(--text-page-title--font-weight);
-  --type-page-title-letter-spacing: var(--text-page-title--letter-spacing);
-  --type-display-compact: var(--text-display-compact);
-  --type-display-medium: var(--text-display-medium);
-  --type-application-title: var(--text-application-title);
-  --type-application-title-line-height: var(--text-application-title--line-height);
-  --type-application-title-weight: var(--text-application-title--font-weight);
-  --type-application-title-letter-spacing: var(--text-application-title--letter-spacing);
-  --type-control-label: var(--text-control-label);
-  --type-control-label-line-height: var(--text-control-label--line-height);
-  --type-control-label-weight: var(--text-control-label--font-weight);
-  --type-body-supporting: var(--text-body-supporting);
-  --type-body-supporting-line-height: var(--text-body-supporting--line-height);
-  --type-body-supporting-weight: var(--text-body-supporting--font-weight);
-  --type-code: var(--text-code);
-  --type-code-line-height: var(--text-code--line-height);
-  --type-code-weight: var(--text-code--font-weight);
-  --type-display-line-height: var(--leading-display);
-  --type-display-weight: var(--font-weight-regular);
-  --type-display-letter-spacing: var(--tracking-display);
-
-  --icon-slot-standard: var(--spacing-icon-slot-standard);
-  --control-height-compact: var(--spacing-control-compact);
-  --control-height-standard: var(--spacing-control-standard);
-  --control-height-prominent: var(--spacing-control-prominent);
-
   font-family: var(--font-ui);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
-  --surface-border: var(--line);
   --backdrop: color-mix(in srgb, var(--darkening) 38%, transparent);
 
   --sidebar-width: var(--spacing-sidebar-expanded);
-  --sidebar-collapsed-width: var(--spacing-sidebar-collapsed);
   --collection-content-offset: var(--spacing-collection-comfortable);
 
   --motion-duration-fast: 0ms;
@@ -1567,8 +2020,6 @@
   --motion-duration-emphasized: 0ms;
   --motion-duration-view: 0ms;
   --motion-duration-loop: 0ms;
-  --motion-ease-standard: var(--ease-standard);
-  --motion-distance-small: var(--spacing-motion-small);
 }
 
 html[data-density="compact"] {
@@ -1664,7 +2115,7 @@ html[data-density="compact"] {
 }
 
 @utility transition-background {
-  transition: background var(--motion-duration-standard) var(--motion-ease-standard);
+  transition: background var(--motion-duration-standard) var(--ease-standard);
 }
 
 @custom-variant about-narrow {
@@ -1693,8 +2144,8 @@ html[data-density="compact"] {
 
 @utility details-cover-action-transition {
   transition:
-    opacity var(--motion-duration-fast) var(--motion-ease-standard),
-    transform var(--motion-duration-fast) var(--motion-ease-standard);
+    opacity var(--motion-duration-fast) var(--ease-standard),
+    transform var(--motion-duration-fast) var(--ease-standard);
 }
 
 @utility details-metadata-columns {
@@ -1790,7 +2241,7 @@ html[data-density="compact"] {
 }
 
 @utility menu-item-columns {
-  grid-template-columns: var(--icon-slot-standard) minmax(0, 1fr);
+  grid-template-columns: var(--spacing-icon-slot-standard) minmax(0, 1fr);
 }
 
 /* Shared shell and identity retain the original inclusive thresholds. */
@@ -1822,18 +2273,18 @@ html[data-density="compact"] {
 @utility sidebar-nav-padding {
   padding-inline: calc(
     (
-        var(--sidebar-collapsed-width) - 2 * var(--spacing-sidebar-collapsed-inset) -
-          var(--border-width) - var(--icon-slot-standard)
+        var(--spacing-sidebar-collapsed) - 2 * var(--spacing-sidebar-collapsed-inset) -
+          var(--border-width) - var(--spacing-icon-slot-standard)
       ) /
       2
   );
 }
 @utility sidebar-nav-columns {
-  grid-template-columns: var(--icon-slot-standard) minmax(0, 1fr);
+  grid-template-columns: var(--spacing-icon-slot-standard) minmax(0, 1fr);
 }
 @utility sidebar-nav-collapsed-columns {
   grid-template-columns: calc(
-    var(--sidebar-collapsed-width) - 2 * var(--spacing-sidebar-collapsed-inset) -
+    var(--spacing-sidebar-collapsed) - 2 * var(--spacing-sidebar-collapsed-inset) -
       var(--border-width)
   );
 }

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 
 import { Button } from "../../components/Button";
+import { readerStageClass, readerSurfaceButtonClass } from "./readerPresentationStyles";
 import type { ReaderExitFailure } from "./useReaderControlledTransitions";
 
 export function ReaderExitPresentation({
@@ -21,13 +22,25 @@ export function ReaderExitPresentation({
 
   return (
     <div
-      className="reader-exit"
+      className="absolute inset-0 flex flex-col bg-reader-bg text-reader-text"
+      data-reader-exit
       data-exit-pending={!failure || undefined}
       data-exit-failure={failure ?? undefined}
     >
-      <div className="reader-exit__clearance" aria-hidden="true" hidden={!toolbarExpanded} />
-      <section className="reader-content-stage reader-exit__stage">
-        <p role={failure ? "alert" : "status"}>
+      <div
+        className="flex-none min-h-reader-toolbar"
+        aria-hidden="true"
+        data-reader-exit-clearance
+        hidden={!toolbarExpanded}
+      />
+      <section
+        className={`${readerStageClass} flex-col items-center justify-center gap-reader-inset p-dialog-panel text-center`}
+        data-reader-stage
+      >
+        <p
+          className="m-0 max-w-reader-exit-copy text-reader-muted"
+          role={failure ? "alert" : "status"}
+        >
           {standalone
             ? failure
               ? "The Reader could not be closed. Try again."
@@ -39,7 +52,12 @@ export function ReaderExitPresentation({
                 : "Returning to Library…"}
         </p>
         {failure ? (
-          <Button ref={recoveryRef} onClick={onReturn} variant="secondary">
+          <Button
+            className={`${readerSurfaceButtonClass} control-hover:border-reader-line control-hover:bg-reader-bg control-active:control-hover:bg-reader-bg`}
+            ref={recoveryRef}
+            onClick={onReturn}
+            variant="secondary"
+          >
             {standalone ? "Close Reader" : "Return to Library"}
           </Button>
         ) : null}

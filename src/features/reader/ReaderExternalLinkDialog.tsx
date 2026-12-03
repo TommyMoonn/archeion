@@ -9,6 +9,7 @@ import {
   DialogFooter,
 } from "../../components/ui/dialog";
 import { Button } from "../../components/Button";
+import { Alert } from "../../components/ui/alert";
 import { useModalDialogLifecycle } from "../../components/useModalDialogLifecycle";
 import { useReaderSideSurfaceDismiss } from "./readerSideSurfaceDismissal";
 
@@ -55,7 +56,8 @@ export function ReaderExternalLinkDialog({
       ref={dialogRef}
       aria-describedby="reader-external-link-description"
       aria-labelledby="reader-external-link-title"
-      className="reader-external-link-dialog"
+      className="border-reader-line bg-reader-surface text-reader-text"
+      data-reader-external-link=""
       data-reader-ignore-shortcuts
       onCancel={modal.onCancel}
       onClick={modal.onClick}
@@ -63,16 +65,23 @@ export function ReaderExternalLinkDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle id="reader-external-link-title">Open external link?</DialogTitle>
-          <p id="reader-external-link-description">
+          <DialogTitle className="text-reader-strong" id="reader-external-link-title">
+            Open external link?
+          </DialogTitle>
+          <p className="text-reader-muted" id="reader-external-link-description">
             This EPUB wants to open <strong>{host}</strong> in your browser.
           </p>
         </DialogHeader>
-        <p className="reader-external-link-dialog__url">{url}</p>
+        <p className="rounded-control border-standard border-solid border-reader-line bg-reader-link-destination px-reader-panel-edge py-reader-compact-gap font-mono text-caption-size leading-reader-panel-copy wrap-anywhere text-reader-muted">
+          {url}
+        </p>
         {error ? (
-          <p className="reader-external-link-dialog__error" data-tone="error" role="alert">
+          <Alert
+            className="static mt-reader-panel-edge text-meta-only wrap-normal text-reader-danger"
+            data-tone="error"
+          >
             {error}
-          </p>
+          </Alert>
         ) : null}
         <DialogFooter>
           <Button

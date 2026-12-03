@@ -1,9 +1,10 @@
-import { LoadingStatus } from "../../components/LoadingStatus";
 import { Maximize2, Download, ZoomOut, ZoomIn, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { Button } from "../../components/Button";
 import { IconButton } from "../../components/IconButton";
+import { LoadingStatus } from "../../components/LoadingStatus";
+import { Alert } from "../../components/ui/alert";
 import { useModalDialogLifecycle } from "../../components/useModalDialogLifecycle";
 import type { ResolvedEpubIllustration } from "./epubIllustrationResolver";
 import { useReaderSideSurfaceDismiss } from "./readerSideSurfaceDismissal";
@@ -18,6 +19,9 @@ type ReaderIllustrationViewerProps = Readonly<{
   resource?: ResolvedEpubIllustration;
   saveState?: ReaderIllustrationExportState;
 }>;
+
+const illustrationBarClass =
+  "flex items-center justify-between gap-reader-panel-inset border-solid border-reader-line bg-reader-surface py-reader-compact-gap pr-reader-panel-edge pl-reader-inset";
 
 export function ReaderIllustrationViewer({
   error,
@@ -89,7 +93,8 @@ function ReaderIllustrationViewerInstance({
     <dialog
       ref={dialogRef}
       aria-labelledby="reader-illustration-title"
-      className="reader-illustration-viewer"
+      className="w-reader-illustration-width max-w-none h-reader-illustration-height max-h-none overflow-hidden rounded-dialog border-standard border-solid border-reader-line bg-reader-bg p-0 text-reader-text shadow-app-dialog backdrop:bg-backdrop reader-illustration-narrow:w-reader-illustration-narrow-width reader-illustration-narrow:h-reader-illustration-narrow-height"
+      data-reader-illustration=""
       data-reader-ignore-shortcuts
       onCancel={(event) => {
         event.preventDefault();
@@ -99,17 +104,23 @@ function ReaderIllustrationViewerInstance({
       onPointerDown={modal.onPointerDown}
       onKeyDown={interaction.handleKeyDown}
     >
-      <div className="reader-illustration-viewer__panel">
-        <header className="reader-illustration-viewer__header">
+      <div className="grid h-full min-h-0 grid-rows-reader-illustration">
+        <header className={`${illustrationBarClass} border-0 border-b`}>
           <div>
-            <h2 id="reader-illustration-title">Illustration</h2>
+            <h2
+              className="m-0 font-app-display text-section-title-size font-regular text-reader-strong"
+              id="reader-illustration-title"
+            >
+              Illustration
+            </h2>
             {resource ? (
-              <p>
+              <p className="m-0 mt-control-inset text-caption-size text-reader-muted tabular-nums">
                 {resource.width} × {resource.height} · {mediaTypeLabel(resource.mediaType)}
               </p>
             ) : null}
           </div>
           <IconButton
+            className="shrink-0 text-reader-muted control-hover:text-reader-muted control-active:text-reader-muted"
             label="Close illustration"
             onClick={() => dismissal.requestDismissal()}
             ref={closeRef}
@@ -122,7 +133,8 @@ function ReaderIllustrationViewerInstance({
           ref={viewportRef}
           aria-busy={loading || undefined}
           aria-label={interaction.viewportLabel}
-          className="reader-illustration-viewer__viewport"
+          className="reader-illustration-checker block min-h-0 min-w-0 overflow-auto overscroll-contain text-reader-muted scrollbar-gutter-stable data-pannable:touch-none data-pannable:cursor-grab data-panning:cursor-grabbing"
+          data-reader-illustration-viewport=""
           data-pannable={interaction.pannable || undefined}
           onLostPointerCapture={interaction.handleLostPointerCapture}
           onPointerCancel={interaction.handlePointerCancel}
@@ -131,16 +143,21 @@ function ReaderIllustrationViewerInstance({
           onPointerUp={interaction.handlePointerUp}
           tabIndex={0}
         >
-          <div className="reader-illustration-viewer__canvas" style={interaction.canvasStyle}>
+          <div className="relative min-h-full min-w-full" style={interaction.canvasStyle}>
             {loading ? <LoadingStatus message="Opening illustration" /> : null}
             {error ? (
-              <p data-tone="error" role="alert">
+              <Alert
+                className="absolute top-1/2 left-1/2 max-w-reader-illustration-message -translate-x-1/2 -translate-y-1/2 rounded-control border-standard border-solid border-reader-line bg-reader-surface px-reader-panel-inset py-reader-panel-edge text-center wrap-normal text-reader-danger"
+                data-reader-illustration-error=""
+                data-tone="error"
+              >
                 {error}
-              </p>
+              </Alert>
             ) : null}
             {resource ? (
               <img
                 alt={resource.accessibility?.alternativeText}
+                className="absolute m-0 block max-h-none max-w-none object-contain select-none"
                 draggable={false}
                 src={resource.url}
                 style={interaction.imageStyle}
@@ -149,8 +166,10 @@ function ReaderIllustrationViewerInstance({
           </div>
         </div>
 
-        <footer className="reader-illustration-viewer__controls">
-          <div className="reader-illustration-viewer__zoom-controls">
+        <footer
+          className={`${illustrationBarClass} flex-wrap border-0 border-t reader-illustration-narrow:flex-col reader-illustration-narrow:items-stretch [&_[data-slot=button]]:border-reader-line [&_[data-slot=button]]:control-hover:border-reader-line [&_[data-slot=button]]:control-active:border-reader-line`}
+        >
+          <div className="flex items-center gap-control-gap">
             <IconButton
               disabled={!interaction.canZoomOut}
               label="Zoom out"
@@ -158,7 +177,12 @@ function ReaderIllustrationViewerInstance({
             >
               <ZoomOut aria-hidden="true" />
             </IconButton>
-            <output aria-live="polite">{interaction.zoomLabel}</output>
+            <output
+              aria-live="polite"
+              className="min-w-reader-illustration-zoom-label text-center text-meta-only text-reader-strong tabular-nums"
+            >
+              {interaction.zoomLabel}
+            </output>
             <IconButton
               disabled={!interaction.canZoomIn}
               label="Zoom in"
@@ -167,7 +191,7 @@ function ReaderIllustrationViewerInstance({
               <ZoomIn aria-hidden="true" />
             </IconButton>
           </div>
-          <div className="reader-illustration-viewer__size-controls">
+          <div className="flex items-center gap-control-gap reader-illustration-narrow:grid reader-illustration-narrow:grid-cols-2 reader-illustration-narrow:items-stretch">
             {resource && onSaveImage ? (
               <Button
                 disabled={saveState.status === "saving"}
@@ -195,7 +219,7 @@ function ReaderIllustrationViewerInstance({
           </div>
           {saveState.message ? (
             <p
-              className="reader-illustration-viewer__save-feedback"
+              className="m-0 basis-full text-end text-caption-size text-reader-muted data-[tone=error]:text-reader-danger"
               data-tone={saveState.status === "error" ? "error" : undefined}
               role={saveState.status === "error" ? "alert" : "status"}
             >

@@ -15,7 +15,7 @@ export const detailsBody =
 export const detailsCover =
   "details-cover relative mx-auto my-0 w-details-cover in-[.book-details-panel]:max-w-details-cover-docked-max";
 
-export const detailsTitle = "constrained-user-content mt-details-inset text-center";
+export const detailsTitle = "mt-details-inset min-w-0 text-center whitespace-normal wrap-anywhere";
 export const detailsHeading = "m-0 text-text-strong font-app-display text-section-title";
 export const detailsAuthor = "m-0 mt-control-gap text-muted text-body-only";
 

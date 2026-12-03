@@ -67,8 +67,6 @@ describe("reader content action contract", () => {
       .join("\n");
 
     expect(css).toMatch(/var\(--reader-(?:bg|surface|line|text|strong|muted|focus|danger)\)/);
-    expect(css).toMatch(/\.reader-footnote[\s\S]*max-height:/);
-    expect(css).toMatch(/\.reader-footnote__content[\s\S]*overflow: auto/);
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|(?:rgb|hsl)a?\(/i);
     expect(production).not.toMatch(/navigationHistory|historyStack|readerPlugin|contentPlugin/);
     expect(production).not.toMatch(/window\.open|<iframe|createElement\(["']iframe["']\)/);

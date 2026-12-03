@@ -64,8 +64,13 @@ dictionaryRegistryStore.publish({
 });
 let finishLookup: (() => void) | undefined;
 let holdLookup = false;
+let failNextLookup = false;
 mockIPC(async (command, args) => {
   if (command !== "lookup_dictionary_term") throw new Error(`Unexpected fixture IPC: ${command}`);
+  if (failNextLookup) {
+    failNextLookup = false;
+    throw new Error("Fixture dictionary unavailable.");
+  }
   if (holdLookup)
     await new Promise<void>((resolve) => {
       finishLookup = resolve;
@@ -314,6 +319,7 @@ declare global {
       closeOverlay: () => void;
       holdDictionary: () => void;
       finishDictionary: () => void;
+      failNextDictionary: () => void;
       dispose: () => Promise<void>;
     };
   }
@@ -418,6 +424,9 @@ window.readerInteractions = {
     render();
   },
   note: () => note,
+  failNextDictionary: () => {
+    failNextLookup = true;
+  },
   holdDictionary: () => {
     holdLookup = true;
   },

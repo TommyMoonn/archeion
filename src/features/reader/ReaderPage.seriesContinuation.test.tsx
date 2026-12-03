@@ -351,13 +351,15 @@ describe("ReaderPage series continuation", () => {
       tocButton?.click();
       await Promise.resolve();
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeInstanceOf(HTMLElement);
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeInstanceOf(
+      HTMLElement,
+    );
     expect(viewerMock.sessionsStarted).toBe(1);
 
     await act(async () => {
       tocButton?.click();
     });
-    expect(rendered.container.querySelector(".reader-navigation")).toBeNull();
+    expect(rendered.container.querySelector("#reader-publication-navigation")).toBeNull();
     expect(viewerMock.sessionsStarted).toBe(1);
   });
 
@@ -454,7 +456,7 @@ describe("ReaderPage series continuation", () => {
     const optimisticBooks = [marked, second];
     const snapshot = createReaderLibrarySnapshotFixture(optimisticBooks);
     const rendered = await renderReader(optimisticBooks, "volume-1", undefined, snapshot);
-    const nextVolume = () => rendered.container.querySelector(".reader-next-volume");
+    const nextVolume = () => rendered.container.querySelector('[aria-label="Next volume"]');
 
     expect(nextVolume()?.textContent).toContain("Open next volume");
     expect(viewerMock.initialCfi).toBe(cfi);

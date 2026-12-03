@@ -26,10 +26,10 @@ test("performance observation distinguishes iframe input and overlay input, then
       .not.toBe(before);
     await page.evaluate(() => {
       const backdrop = document.createElement("div");
-      backdrop.className = "reader-side-surface-layer";
-      backdrop.style.cssText = "position:fixed;inset:0;background:white";
+      backdrop.dataset.readerSideLayer = "";
+      backdrop.style.cssText = "position:fixed;inset:0;z-index:8;background:white";
       const panel = document.createElement("div");
-      panel.className = "reader-side-panel";
+      panel.dataset.readerPanel = "";
       panel.style.cssText =
         "position:absolute;right:0;top:0;width:300px;height:700px;overflow:auto";
       const content = document.createElement("div");
@@ -42,7 +42,7 @@ test("performance observation distinguishes iframe input and overlay input, then
     await page.mouse.move(1_000, 200);
     await page.mouse.wheel(0, 95);
     await expect
-      .poll(() => page.locator(".reader-side-panel").evaluate((node) => node.scrollTop))
+      .poll(() => page.locator("[data-reader-panel]").evaluate((node) => node.scrollTop))
       .toBeGreaterThan(0);
     await page.mouse.move(300, 200);
     await page.mouse.wheel(0, 95);
@@ -57,7 +57,7 @@ test("performance observation distinguishes iframe input and overlay input, then
     expect(checkpoint.rendererListeners).toBeGreaterThan(checkpoint.observerListeners);
     expect(checkpoint.jsHeapBytes).toBeGreaterThan(0);
     await page.evaluate(() => {
-      document.querySelector(".reader-side-surface-layer")?.remove();
+      document.querySelector("[data-reader-side-layer]")?.remove();
       window.readerFixture.dispose();
     });
     const retired = await capture.checkpoint();

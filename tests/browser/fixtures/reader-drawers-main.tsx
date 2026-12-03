@@ -3,11 +3,13 @@ import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Rendition } from "epubjs";
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { ReaderSideDrawer } from "../../../src/features/reader/ReaderSideDrawer";
 import { LazyReaderNavigationPanel } from "../../../src/features/reader/LazyReaderNavigationPanel";
 import { LazyReaderSearchPanel } from "../../../src/features/reader/LazyReaderSearchPanel";
 import { LazyReaderAnnotationsPanel } from "../../../src/features/reader/LazyReaderAnnotationsPanel";
 import { useReaderPanelPrewarm } from "../../../src/features/reader/useReaderPanelPrewarm";
+import type { ReaderPublicationSearchResult } from "../../../src/features/reader/readerPublicationSearch";
 import {
   navigationPanelModule,
   searchPanelModule,
@@ -17,15 +19,61 @@ import { ReaderSettingsPanel } from "../../../src/features/reader/ReaderSettings
 import { useReaderSideSurface } from "../../../src/features/reader/useReaderSideSurface";
 import { ReaderSideSurfaceDismissContext } from "../../../src/features/reader/readerSideSurfaceDismissal";
 import { createInstalledFontCatalog } from "../../../src/storage/installedFontCatalog";
+import type { Annotation } from "../../../src/types/annotation";
 import { defaultReaderSettings, type ReaderNavigationState } from "../../../src/types/reader";
 import type { ReaderTransitionRequest } from "../../../src/features/reader/useReaderControlledTransitions";
 
+const fixtureParams = new URLSearchParams(location.search);
+const chapters = fixtureParams.has("chapters")
+  ? Array.from({ length: 13 }, (_, index) => ({
+      id: `chapter-${index + 1}`,
+      depth: index,
+      href: "chapter.xhtml",
+      target: "chapter.xhtml",
+      position: {},
+      label: index === 1 ? "Chapter 2 " + "LongChapterTitle".repeat(8) : `Chapter ${index + 1}`,
+    }))
+  : [];
 const navigation: ReaderNavigationState = {
-  chapters: [],
+  chapters,
+  currentChapterId: chapters[0]?.id,
   landmarks: [],
   pageReferences: [],
   status: "ready",
 };
+const searchResult: ReaderPublicationSearchResult = {
+  id: "match-1",
+  chapterLabel: "Chapter 1",
+  excerpt: "Before fixture after",
+  excerptMatch: { start: 7, end: 14 },
+  matchedText: "fixture",
+  position: { spineIndex: 0, matchIndex: 0 },
+  target: "chapter.xhtml",
+};
+const showSearchResult = fixtureParams.has("result");
+const annotationDate = "2026-07-12T00:00:00.000Z";
+const longNote = "A long note with a sentence that wraps in the Reader. ".repeat(12);
+const fixtureAnnotations: Annotation[] = [
+  {
+    cfiRange: "epubcfi(/6/2)",
+    createdAt: annotationDate,
+    id: "bookmark",
+    label: "Opening",
+    type: "bookmark",
+    updatedAt: annotationDate,
+  },
+  {
+    anchorStatus: "detached",
+    cfiRange: "epubcfi(/6/4,/1:0,/1:12)",
+    color: "rose",
+    createdAt: annotationDate,
+    id: "highlight",
+    note: longNote,
+    selectedText: "A passage from the book.",
+    type: "highlight",
+    updatedAt: annotationDate,
+  },
+];
 const fontCatalog = createInstalledFontCatalog(async () => []);
 const ignore = () => undefined;
 const succeed = async () => true;
@@ -44,7 +92,7 @@ let switchBook: () => void;
 let prewarm: () => void;
 
 export function Drawers() {
-  const [loading, setLoading] = useState(new URLSearchParams(location.search).has("pending"));
+  const [loading, setLoading] = useState(fixtureParams.has("pending"));
   const [book, setBook] = useState(1);
   const [ready, setReady] = useState(false);
   useReaderPanelPrewarm(ready, book);
@@ -82,7 +130,7 @@ export function Drawers() {
   return (
     <ReaderSideSurfaceDismissContext.Provider value={api.dismissalController}>
       <div
-        className="reader-page"
+        className={readerPageClass}
         style={
           {
             position: "absolute",
@@ -126,7 +174,7 @@ export function Drawers() {
                   onModuleReload={() => window.location.reload()}
                   navigation={{ ...navigation, status: loading ? "loading" : "ready" }}
                   onClose={api.closeNavigation}
-                  onNavigate={succeed}
+                  onNavigate={fixtureParams.has("fail-navigation") ? async () => false : succeed}
                 />
               ) : null}
               {api.searchOpen ? (
@@ -139,11 +187,11 @@ export function Drawers() {
                   onQueryChange={ignore}
                   state={{
                     error: null,
-                    query: loading ? "fixture" : "",
+                    query: loading || showSearchResult ? "fixture" : "",
                     requestRevision: 0,
-                    results: [],
-                    selectedResult: null,
-                    status: loading ? "searching" : "idle",
+                    results: !loading && showSearchResult ? [searchResult] : [],
+                    selectedResult: !loading && showSearchResult ? searchResult : null,
+                    status: loading ? "searching" : showSearchResult ? "ready" : "idle",
                     truncated: false,
                   }}
                 />
@@ -151,7 +199,8 @@ export function Drawers() {
               {api.annotationsOpen ? (
                 <LazyReaderAnnotationsPanel
                   onModuleReload={() => window.location.reload()}
-                  annotations={[]}
+                  annotations={fixtureParams.has("annotations") ? fixtureAnnotations : []}
+                  currentAnnotationId={fixtureParams.has("annotations") ? "bookmark" : undefined}
                   loadStatus={loading ? "loading" : "ready"}
                   navigation={navigation}
                   onClose={api.closeAnnotations}

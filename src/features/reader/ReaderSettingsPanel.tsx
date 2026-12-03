@@ -19,6 +19,7 @@ import { ReaderThemeSelect } from "../themes/ReaderThemeSelect";
 import { ReaderSidePanel } from "./ReaderSidePanel";
 import type { ReaderPublicationLayoutCapability } from "./readerSession";
 import { readerControlCapabilities } from "./readerSettingsCapabilities";
+import { readerAppearanceControlClass } from "./readerPresentationStyles";
 import { useReaderPanelFocus } from "./useReaderPanelFocus";
 
 type ReaderSettingsPanelProps = {
@@ -59,6 +60,22 @@ const readerModes = [
   { label: "Continuous", value: "continuous" },
 ] as const;
 
+const settingCopyClass = "m-0 text-caption-size leading-reader-panel-copy text-reader-muted";
+const capabilityNoteClass = `${settingCopyClass} border-0 border-b border-solid border-reader-line py-reader-settings-row`;
+const settingErrorClass =
+  "mx-auto mt-reader-float-inset mb-0 inline-flex w-fit max-w-full items-center justify-center gap-control-gap-compact rounded-pill border-standard border-solid border-reader-panel-error-line bg-reader-settings-error px-reader-panel-leading py-menu-padding text-center text-caption-size leading-settings-status text-reader-danger wrap-anywhere";
+
+const readerSegmentsClass = [
+  "grid w-full border-reader-line bg-reader-segments",
+  "reader-segment:min-h-field-standard reader-segment:text-reader-muted",
+  "reader-segment:aria-checked:border-reader-line reader-segment:aria-checked:bg-reader-setting-selected reader-segment:aria-checked:text-reader-strong",
+  "reader-segment:control-hover:not-active:bg-reader-surface reader-segment:control-hover:text-reader-strong",
+  "reader-segment:control-active:bg-reader-setting-active reader-segment:control-active:text-reader-strong",
+].join(" ");
+
+const stepperButtonClass =
+  "bg-reader-surface [&.icon-button]:text-reader-text [&.icon-button]:control-hover:text-reader-text";
+
 function ReaderSetting({
   children,
   className = "",
@@ -71,8 +88,15 @@ function ReaderSetting({
   const labelId = `reader-setting-label-${useId()}`;
 
   return (
-    <div aria-labelledby={labelId} className={`reader-setting ${className}`.trim()} role="group">
-      <span className="reader-setting__label" id={labelId}>
+    <div
+      aria-labelledby={labelId}
+      className={`grid gap-reader-panel-leading border-0 border-b border-solid border-reader-line py-reader-settings-row reader-settings-short:py-reader-panel-edge ${className}`}
+      role="group"
+    >
+      <span
+        className="text-caption-size font-semibold tracking-field-label text-reader-muted"
+        id={labelId}
+      >
         {label}
       </span>
       {children}
@@ -114,7 +138,7 @@ export function ReaderSettingsPanel({
   return (
     <ReaderSidePanel
       accessibleLabel="Reader settings"
-      className="reader-settings"
+      className="@container/reader-settings reader-panel-icon:[&:not(:hover)]:control-active:bg-reader-chrome-active reader-panel-icon:[&:not(:hover)]:control-active:text-reader-strong"
       closeButtonRef={closeButtonRef}
       closeLabel="Close reader settings"
       eyebrow="Reading"
@@ -123,14 +147,14 @@ export function ReaderSettingsPanel({
       ref={panelRef}
       title="Appearance"
     >
-      <div className="reader-settings__body">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-reader-panel-inset pb-reader-float-inset scrollbar-gutter-stable">
         {layoutCapability === "fixed-layout" ? (
-          <p className="reader-settings__capability-note">
+          <p className={capabilityNoteClass}>
             This fixed-layout book keeps its publisher-designed pages. Typeface, text size, line
             spacing, page width, theme, and reading mode are unavailable.
           </p>
         ) : layoutCapability === null ? (
-          <p className="reader-settings__capability-note">
+          <p className={capabilityNoteClass}>
             Book appearance controls will be available after the book opens.
           </p>
         ) : null}
@@ -138,7 +162,7 @@ export function ReaderSettingsPanel({
         {capabilities.readingMode ? (
           <ReaderSetting label="Reading mode">
             <SegmentedControl
-              className="reader-control"
+              className={readerSegmentsClass}
               label="Reader mode"
               onChange={(mode) => update({ mode })}
               options={[...readerModes]}
@@ -151,6 +175,7 @@ export function ReaderSettingsPanel({
         {capabilities.readerTheme ? (
           <ReaderSetting label="Reader theme">
             <ReaderThemeSelect
+              className={readerAppearanceControlClass}
               entries={readerThemeEntries}
               onChange={onReaderThemeCommit}
               onOpen={onReaderThemeOpen}
@@ -163,7 +188,7 @@ export function ReaderSettingsPanel({
           <>
             <ReaderSetting label="Book layout">
               <SegmentedControl
-                className="reader-control"
+                className={readerSegmentsClass}
                 label="Book layout"
                 onChange={onPresentationCommit}
                 options={[
@@ -175,16 +200,14 @@ export function ReaderSettingsPanel({
               />
               <span
                 aria-live="polite"
-                className={
-                  presentationStatus === "saving" ? "reader-setting__description" : "sr-only"
-                }
+                className={presentationStatus === "saving" ? settingCopyClass : "sr-only"}
                 role={presentationStatus === "saving" ? "status" : undefined}
               >
                 {presentationStatus === "saving" ? "Saving book layout…" : null}
               </span>
               {presentationStatus === "failed" ? (
                 <div>
-                  <p className="reader-settings__status" data-error role="alert">
+                  <p className={settingErrorClass} role="alert">
                     Book layout could not be saved. The saved layout has been restored.
                   </p>
                   <button
@@ -201,6 +224,7 @@ export function ReaderSettingsPanel({
               <ReaderFontPicker
                 ariaLabel="Reader typeface"
                 catalogLoading={installedFonts.loading}
+                className={`${readerAppearanceControlClass} reader-font-palette scheme-dark reader-light-palette:scheme-light`}
                 id="reader-font-family"
                 installedFamilies={installedFonts.families}
                 onChange={(fontFamily) => update({ fontFamily })}
@@ -208,9 +232,13 @@ export function ReaderSettingsPanel({
               />
             </ReaderSetting>
 
-            <ReaderSetting className="reader-setting--inline" label="Text size">
-              <div className="reader-stepper">
+            <ReaderSetting
+              className="grid-cols-reader-settings-inline items-center reader-settings-stacked:grid-cols-1 reader-settings-stacked:items-start"
+              label="Text size"
+            >
+              <div className="grid grid-cols-reader-stepper items-center gap-reader-panel-gap reader-settings-stacked:justify-self-start">
                 <IconButton
+                  className={stepperButtonClass}
                   disabled={settings.fontSize <= 14}
                   label="Decrease text size"
                   onClick={() => update({ fontSize: Math.max(14, settings.fontSize - 1) })}
@@ -218,8 +246,14 @@ export function ReaderSettingsPanel({
                 >
                   <Minus aria-hidden="true" />
                 </IconButton>
-                <output aria-live="polite">{settings.fontSize}px</output>
+                <output
+                  aria-live="polite"
+                  className="text-center text-meta-only text-reader-strong tabular-nums"
+                >
+                  {settings.fontSize}px
+                </output>
                 <IconButton
+                  className={stepperButtonClass}
                   disabled={settings.fontSize >= 28}
                   label="Increase text size"
                   onClick={() => update({ fontSize: Math.min(28, settings.fontSize + 1) })}
@@ -232,7 +266,7 @@ export function ReaderSettingsPanel({
 
             <ReaderSetting label="Line spacing">
               <SegmentedControl
-                className="reader-control"
+                className={readerSegmentsClass}
                 label="Reader line spacing"
                 onChange={(lineHeight) => update({ lineHeight: Number(lineHeight) })}
                 options={lineHeights}
@@ -243,7 +277,7 @@ export function ReaderSettingsPanel({
 
             <ReaderSetting label="Page width">
               <SegmentedControl
-                className="reader-control"
+                className={readerSegmentsClass}
                 label="Reader page width"
                 onChange={(readingWidth) => update({ readingWidth })}
                 options={[...readerReadingWidthOptions]}
@@ -257,7 +291,7 @@ export function ReaderSettingsPanel({
         {capabilities.progressPlacement ? (
           <ReaderSetting label="Progress bar">
             <SegmentedControl
-              className="reader-control"
+              className={readerSegmentsClass}
               label="Reader progress bar placement"
               onChange={(progressPlacement) => update({ progressPlacement })}
               options={progressPlacements}
@@ -268,7 +302,7 @@ export function ReaderSettingsPanel({
         ) : null}
 
         {persistenceFailed || readerThemeCatalogError ? (
-          <p aria-live="polite" className="reader-settings__status" data-error role="alert">
+          <p aria-live="polite" className={settingErrorClass} role="alert">
             {persistenceFailed ? "Settings could not be saved" : readerThemeCatalogError}
           </p>
         ) : null}

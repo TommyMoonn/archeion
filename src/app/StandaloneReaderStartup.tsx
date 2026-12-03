@@ -86,7 +86,7 @@ export function StandaloneReaderStartup({ request }: { request: ExternalReaderRe
   }, []);
 
   const opening = (
-    <StatusPage className="reader-status-page h-full min-h-0" id={MAIN_CONTENT_ID} tabIndex={-1}>
+    <StatusPage className="reader-status-page h-full min-h-full" id={MAIN_CONTENT_ID} tabIndex={-1}>
       <LoadingStatus message="Opening EPUB" className="fixed inset-0 m-auto" />
     </StatusPage>
   );
@@ -136,7 +136,7 @@ export function StandaloneReaderStartup({ request }: { request: ExternalReaderRe
             opening
           )
         ) : (
-          <StatusPage className="reader-status-page" id={MAIN_CONTENT_ID} tabIndex={-1}>
+          <StatusPage className="reader-status-page min-h-full" id={MAIN_CONTENT_ID} tabIndex={-1}>
             <h1>Unable to read the launch request</h1>
             <p role="alert">Close Archeion and try opening the EPUB again.</p>
           </StatusPage>

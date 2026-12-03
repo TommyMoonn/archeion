@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/Button";
+import { Skeleton } from "../../components/ui/skeleton";
 import { ReaderPanelFrameContext } from "./readerPanelFrameContext";
 import { ReaderSidePanel } from "./ReaderSidePanel";
 import { useReaderPanelFocus } from "./useReaderPanelFocus";
@@ -70,10 +71,14 @@ export function ReaderPanelFrame({
   return (
     <ReaderSidePanel
       accessibleLabel={panel.label}
-      className={`reader-${kind}`}
       closeLabel={active ? panel.close : undefined}
       eyebrow={panel.eyebrow}
-      headerActions={<span ref={setActionsHost} className="reader-panel-header-actions" />}
+      headerActions={
+        <span
+          ref={setActionsHost}
+          className="flex items-center gap-reader-panel-gap empty:hidden"
+        />
+      }
       hidden={!active}
       id={active ? panel.id : undefined}
       ignoreReaderShortcuts
@@ -81,6 +86,7 @@ export function ReaderPanelFrame({
       ref={panelRef}
       tabIndex={active ? -1 : undefined}
       title={panel.title}
+      wide={kind !== "navigation"}
     >
       <p aria-label={loadingAnnouncement || undefined} className="sr-only" role="status">
         {loadingAnnouncement}
@@ -88,15 +94,23 @@ export function ReaderPanelFrame({
       <ReaderPanelFrameContext.Provider value={host}>
         <div
           aria-busy={loading || undefined}
-          className="reader-panel-content"
+          className="flex min-h-0 flex-1 flex-col"
+          data-reader-panel-content=""
           data-readiness={readiness}
         >
           {readiness === "module-loading" ? (
             <ReaderPanelSkeleton />
           ) : onModuleReload && readiness === "error" ? (
-            <div className="reader-panel-empty" role="alert">
-              <p>{panel.title} could not be loaded.</p>
-              <span>Reload the Reader to try again.</span>
+            <div
+              className="flex min-h-reader-panel-message-min flex-col items-center justify-center gap-reader-panel-message-gap p-reader-panel-message text-center text-reader-muted"
+              role="alert"
+            >
+              <p className="m-0 mt-reader-panel-gap font-app-display text-title text-reader-strong">
+                {panel.title} could not be loaded.
+              </p>
+              <span className="max-w-reader-panel-message-copy text-caption-size leading-normal">
+                Reload the Reader to try again.
+              </span>
               <Button onClick={onModuleReload} size="standard" variant="secondary">
                 Reload Reader
               </Button>
@@ -112,10 +126,17 @@ export function ReaderPanelFrame({
 
 export function ReaderPanelSkeleton() {
   return (
-    <div aria-hidden="true" className="reader-panel-loading">
-      <span />
-      <span />
-      <span />
+    <div
+      aria-hidden="true"
+      className="grid gap-reader-panel-leading px-reader-panel-gap py-reader-compact-gap"
+      data-reader-panel-loading=""
+    >
+      {[0, 1, 2].map((row) => (
+        <Skeleton
+          className="h-control-prominent bg-reader-surface reader-panel-sheen app-motion:animate-loading-sheen"
+          key={row}
+        />
+      ))}
     </div>
   );
 }

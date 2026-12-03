@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { LibraryWorkspaceDialogs } from "../../../src/features/library/LibraryWorkspaceDialogs";
 import { useLibraryWorkspaceDialogs } from "../../../src/features/library/useLibraryWorkspaceDialogs";
+import { readerPageClass } from "../../../src/features/reader/readerPresentationStyles";
 import { ReaderNoteEditor } from "../../../src/features/reader/ReaderNoteEditor";
 import { LibraryStorageProvider } from "../../../src/storage/LibraryStorageContext";
 import { TauriArchiveLibraryStorage } from "../../../src/storage/TauriArchiveLibraryStorage";
@@ -41,22 +42,25 @@ storage.loadBookCover = async () => undefined;
 
 export function ReaderNoteConfirmationFixture() {
   const [deletes, setDeletes] = useState(0);
+  const [saveError, setSaveError] = useState(() =>
+    new URLSearchParams(location.search).has("save-error"),
+  );
 
   return (
-    <main className="reader-page" style={{ height: 500 }}>
+    <main className={readerPageClass} data-reader-theme="dark" style={{ height: 500 }}>
       <output data-testid="mutation-count">{deletes}</output>
       <ReaderNoteEditor
         state={{
           deleting: false,
-          errorKind: null,
+          errorKind: saveError ? "save" : null,
           hasPersistedNote: true,
-          status: "idle",
+          status: saveError ? "error" : "idle",
           text: "Fixture note",
         }}
         onBack={ignore}
         onDelete={() => setDeletes((count) => count + 1)}
         onDraftChange={ignore}
-        onRetry={ignore}
+        onRetry={() => setSaveError(false)}
         onUnmount={ignore}
       />
     </main>

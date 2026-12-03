@@ -1281,7 +1281,7 @@ describe("useEpubContentActionController", () => {
       });
     });
     const dialog = document.body.appendChild(document.createElement("dialog"));
-    dialog.className = "reader-external-link-dialog";
+    dialog.dataset.readerExternalLink = "";
     dialog.open = true;
     const cancel = dialog.appendChild(document.createElement("button"));
     cancel.focus();

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EpubCFI } from "epubjs";
 
 async function settle(page: Page) {
-  await expect(page.locator(".reader-loading")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Opening book", exact: true })).toHaveCount(0);
   let last = "";
   let stable = 0;
   await expect

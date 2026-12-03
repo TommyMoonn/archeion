@@ -3,6 +3,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject }
 
 import { Button } from "../../components/Button";
 import { IconButton } from "../../components/IconButton";
+import { Alert } from "../../components/ui/alert";
 import { focusElementIfRestorationOwned } from "../../utils/focusRestoration";
 import { useTransientSurfaceOwnership } from "../../utils/transientSurfaceOwnership";
 import type { DictionaryDefinitionEntry } from "../../types/dictionary";
@@ -12,6 +13,12 @@ import {
   type ClientRect,
   type HighlightPaletteAnchor,
 } from "./readerHighlightPaletteAnchor";
+import {
+  readerLookupCloseClass,
+  readerLookupFrameClass,
+  readerLookupHeaderClass,
+  readerLookupScrollClass,
+} from "./readerLookupPopoverStyles";
 import { trapReaderPopoverFocus } from "./readerPopoverFocus";
 import { useReaderSideSurfaceDismiss } from "./readerSideSurfaceDismissal";
 import type { ReaderDictionaryLookupState } from "./useReaderDictionaryLookup";
@@ -36,6 +43,9 @@ const DICTIONARY_POPOVER_PREFERENCES = {
   maxHeight: 520,
   width: 440,
 } as const;
+
+const dictionaryStatusClass =
+  "m-0 flex min-h-reader-lookup-status flex-col items-center justify-center gap-reader-panel-edge text-center";
 
 function groupDictionaryResults(
   entries: readonly DictionaryDefinitionEntry[],
@@ -203,8 +213,9 @@ export function ReaderDictionaryPopover({
     <aside
       ref={popoverRef}
       aria-labelledby={titleId}
-      className="reader-dictionary-popover"
+      className={readerLookupFrameClass}
       data-placement={placement.placement}
+      data-reader-lookup
       data-reader-ignore-shortcuts
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => trapReaderPopoverFocus(event, popoverRef.current)}
@@ -217,12 +228,20 @@ export function ReaderDictionaryPopover({
         width: placement.width,
       }}
     >
-      <header className="reader-dictionary-popover__header">
-        <div>
-          <span>Definition</span>
-          <h2 id={titleId}>{state.selectedTerm}</h2>
+      <header
+        className={`${readerLookupHeaderClass} min-h-reader-definition-header gap-reader-panel-edge py-reader-panel-block pr-reader-panel-block pl-reader-inset`}
+      >
+        <div className="min-w-0">
+          <span className="text-caption-size text-reader-muted">Definition</span>
+          <h2
+            className="m-0 wrap-anywhere font-app-display text-section-title leading-control-label font-regular tracking-normal text-reader-strong"
+            id={titleId}
+          >
+            {state.selectedTerm}
+          </h2>
         </div>
         <IconButton
+          className={`flex-none *:text-caption-size *:text-reader-muted ${readerLookupCloseClass}`}
           label="Close definition"
           onClick={() => dismissal.requestDismissal()}
           ref={closeRef}
@@ -234,33 +253,45 @@ export function ReaderDictionaryPopover({
       <div
         aria-busy={state.status === "looking-up" || undefined}
         aria-label="Dictionary definitions"
-        className="reader-dictionary-popover__content"
+        className={`${readerLookupScrollClass} flex-auto pb-reader-float-inset scrollbar-gutter-stable keyboard-navigation:focus-visible:outline-2 keyboard-navigation:focus-visible:outline-solid keyboard-navigation:focus-visible:-outline-offset-2 keyboard-navigation:focus-visible:outline-reader-focus`}
+        data-reader-inset-focus
         role="region"
         tabIndex={0}
       >
         {state.status === "looking-up" ? (
-          <p className="reader-dictionary-popover__status" role="status">
+          <p className={`${dictionaryStatusClass} text-reader-muted`} role="status">
             Looking up definition…
           </p>
         ) : null}
         {state.status === "no-results" ? (
-          <p className="reader-dictionary-popover__status" role="status">
+          <p className={`${dictionaryStatusClass} text-reader-muted`} role="status">
             No definitions found.
           </p>
         ) : null}
         {state.status === "error" ? (
-          <div className="reader-dictionary-popover__status" data-status="error" role="alert">
-            <p>{state.error ?? "The definition could not be loaded."}</p>
+          <Alert
+            className={`${dictionaryStatusClass} wrap-normal text-reader-lookup-error`}
+            data-tone="error"
+          >
+            <p className="m-0">{state.error ?? "The definition could not be loaded."}</p>
             <Button onClick={onRetry} size="compact" variant="secondary">
               Try again
             </Button>
-          </div>
+          </Alert>
         ) : null}
         {state.status === "ready"
           ? groups.map((group) => (
-              <section className="reader-dictionary-popover__group" key={group.dictionaryId}>
-                <header>
-                  <h3 title={group.dictionaryName}>{group.dictionaryName}</h3>
+              <section
+                className="border-0 not-first:mt-reader-definition-group-gap not-first:border-t not-first:border-solid not-first:border-t-reader-line not-first:pt-reader-definition-group-pad"
+                key={group.dictionaryId}
+              >
+                <header className="mb-reader-compact-gap min-w-0">
+                  <h3
+                    className="m-0 truncate text-meta font-semibold text-reader-strong"
+                    title={group.dictionaryName}
+                  >
+                    {group.dictionaryName}
+                  </h3>
                 </header>
                 {group.entries.map((entry, entryIndex) => {
                   const previousEntry = group.entries[entryIndex - 1];
@@ -270,27 +301,36 @@ export function ReaderDictionaryPopover({
                       normalizeDisplayHeadword(entry.displayHeadword);
                   return (
                     <article
-                      className="reader-dictionary-popover__entry"
+                      className="not-first-of-type:mt-reader-compact-gap"
                       key={`${entry.displayHeadword}:${entryIndex}`}
                     >
-                      {showHeadword ? <h4>{entry.displayHeadword}</h4> : null}
+                      {showHeadword ? (
+                        <h4 className="m-0 mb-reader-definition-heading-gap font-app-display text-body-only font-semibold text-reader-strong">
+                          {entry.displayHeadword}
+                        </h4>
+                      ) : null}
                       {entry.definitionTextBlocks.map((block, blockIndex) => (
-                        <p key={blockIndex}>{block}</p>
+                        <p
+                          className="m-0 wrap-anywhere whitespace-pre-wrap font-interface text-body-only leading-reader-definition-copy [&+p]:mt-reader-definition-paragraph"
+                          key={blockIndex}
+                        >
+                          {block}
+                        </p>
                       ))}
                     </article>
                   );
                 })}
                 <p
-                  className="reader-dictionary-popover__source"
+                  className="m-0 mt-reader-panel-edge truncate text-caption text-reader-muted"
                   title={`Source ${group.sourceAttribution}`}
                 >
-                  <span>Source</span> {group.sourceAttribution}
+                  <span className="font-semibold">Source</span> {group.sourceAttribution}
                 </p>
               </section>
             ))
           : null}
         {state.status === "ready" && state.truncated ? (
-          <p className="reader-dictionary-popover__truncated">
+          <p className="m-0 mt-reader-float-inset text-caption-size text-reader-muted">
             Additional definitions were omitted to keep this lookup responsive.
           </p>
         ) : null}

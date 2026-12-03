@@ -57,6 +57,7 @@ describe("AppErrorBoundary", () => {
     expect(main?.id).toBe(MAIN_CONTENT_ID);
     expect(main?.tabIndex).toBe(-1);
     expect(main?.getAttribute("aria-live")).toBe("assertive");
+    expect(main?.getAttribute("data-tone")).toBe("error");
     expect(main?.hasAttribute("role")).toBe(false);
   });
 

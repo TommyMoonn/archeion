@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { waitForLibraryFixture } from "./ui-stability-readiness";
 
 const fixture = "/tests/browser/fixtures/ui-stability.html?count=2";
 const panelSelector = ".book-details-panel";
 
 async function openPinned(page: Page, appearance = "dark") {
   await page.goto(`${fixture}&theme=${appearance}`);
+  await waitForLibraryFixture(page);
   await page.locator(".book-card__select").first().click();
   await expect(page.locator("dialog.details-drawer")).toBeVisible();
   await expect(page.locator("dialog.details-drawer .details-drawer__header")).toContainText(
@@ -22,6 +24,7 @@ for (const appearance of ["dark", "light", "custom"]) {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${fixture}&theme=${appearance}&covers=artwork`);
+    await waitForLibraryFixture(page);
     await expect(page.locator(".book-card__select").first()).toBeVisible();
     await page.evaluate(() => window.uiStabilityFixture.suggestLastRead());
     const panel = page.locator(panelSelector);
@@ -69,6 +72,7 @@ for (const appearance of ["dark", "light", "custom"]) {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${fixture}&theme=${appearance}`);
+    await waitForLibraryFixture(page);
     await expect(page.locator(".book-card__select").first()).toBeVisible();
     await page.evaluate(() => window.uiStabilityFixture.suggestLastRead());
     const row = page.locator(`${panelSelector} .continue-book`);
@@ -200,6 +204,7 @@ test("pin and resized width survive reload, Reader navigation, and archive switc
   // Restore the instrumented entry URL before reloading the real routed app.
   await page.evaluate((url) => history.replaceState(history.state, "", url), fixture);
   await page.reload();
+  await waitForLibraryFixture(page);
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("heading")).toHaveText("Book details");
   await expect(handle).toHaveAttribute("aria-valuenow", "368");
@@ -378,6 +383,7 @@ test("closing editors in the slide-over restores focus to their Book Details act
   await page.setViewportSize({ width: 900, height: 600 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(fixture);
+  await waitForLibraryFixture(page);
   const origin = page.locator(".book-card__select").first();
   await origin.focus();
   await page.keyboard.press("Enter");
@@ -413,6 +419,7 @@ test("list inspection supports keyboard activation, enlarged text, and forced co
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
   await page.goto(`${fixture}&view=list&theme=light`);
+  await waitForLibraryFixture(page);
   const first = page.locator(".book-row__select").first();
   await first.focus();
   await page.keyboard.press("Enter");

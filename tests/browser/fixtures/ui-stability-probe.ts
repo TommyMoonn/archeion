@@ -3,7 +3,7 @@ export function installUIStabilityProbe({ limit = 2400 } = {}) {
   const selectors = {
     frame: ".window-app",
     stage: ".epub-viewer__stage, .reader-status-page, .archive-setup",
-    toolbar: ".library-header, .reader-toolbar",
+    toolbar: ".library-header, #reader-toolbar",
     collection: ".collection-content[data-surface-state]",
     books: "[data-reader-book-id]",
     dialog: "dialog[open]",

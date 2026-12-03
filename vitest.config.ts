@@ -7,7 +7,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    exclude: [...configDefaults.exclude, "website/**"],
+    exclude: [...configDefaults.exclude, "website/**", ".scratch/**"],
     setupFiles: ["./src/test/setup.ts"],
     coverage: {
       provider: "v8",
