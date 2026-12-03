@@ -40,3 +40,7 @@ test:
 # Run the native verification script used by CI.
 verify:
     pwsh -NoProfile -File scripts/verify-native.ps1; exit $LASTEXITCODE
+
+# Run the same native gate with prepared inputs and Cargo offline.
+verify-offline:
+    pwsh -NoProfile -File scripts/verify-native.ps1 -Offline; exit $LASTEXITCODE

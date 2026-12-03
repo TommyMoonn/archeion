@@ -1,6 +1,7 @@
 param(
     [ValidateSet('All', 'Workspace', 'Independent', 'WindowsSmoke')]
-    [string] $Scope = 'All'
+    [string] $Scope = 'All',
+    [switch] $Offline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -119,31 +120,39 @@ function Test-WindowsStartup {
     }
 }
 
+$lockMode = '--locked'
+$previousCargoOffline = $env:CARGO_NET_OFFLINE
+$previousRustupAutoInstall = $env:RUSTUP_AUTO_INSTALL
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     if (!$IsWindows) {
         throw 'Native verification requires PowerShell 7 on Windows x64 with the MSVC toolchain and Windows SDK'
     }
+    if ($Offline) {
+        $lockMode = '--frozen'
+        $env:CARGO_NET_OFFLINE = 'true'
+        $env:RUSTUP_AUTO_INSTALL = '0'
+    }
     $target = 'x86_64-pc-windows-msvc'
-    Write-Host "Native verification scope: $Scope. Windows $([Environment]::OSVersion.VersionString). PowerShell $($PSVersionTable.PSVersion)"
+    Write-Host "Native verification scope: $Scope ($lockMode). Windows $([Environment]::OSVersion.VersionString). PowerShell $($PSVersionTable.PSVersion)"
     & rustc --version --verbose
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to identify the workspace Rust toolchain (exit $LASTEXITCODE)"
     }
 
     if ($Scope -in @('All', 'Workspace')) {
-        $metadata = Invoke-Cargo metadata --format-version 1 --locked --filter-platform $target | Out-String | ConvertFrom-Json
+        $metadata = Invoke-Cargo metadata --format-version 1 $lockMode --filter-platform $target | Out-String | ConvertFrom-Json
         Test-WorkspaceGraph $metadata
         Invoke-Cargo fmt --all --check
-        Invoke-Cargo check --locked --workspace --all-targets --target $target
-        Invoke-Cargo -Arguments @('clippy', '--locked', '--workspace', '--all-targets', '--target', $target, '--', '-D', 'warnings')
+        Invoke-Cargo check $lockMode --workspace --all-targets --target $target
+        Invoke-Cargo -Arguments @('clippy', $lockMode, '--workspace', '--all-targets', '--target', $target, '--', '-D', 'warnings')
     }
     if ($Scope -in @('All', 'Independent')) {
-        Invoke-Cargo check --locked --package domain --all-targets --target $target
-        Invoke-Cargo check --locked --package epub --all-targets --target $target
+        Invoke-Cargo check $lockMode --package domain --all-targets --target $target
+        Invoke-Cargo check $lockMode --package epub --all-targets --target $target
     }
     if ($Scope -in @('All', 'WindowsSmoke')) {
-        $release = Invoke-Cargo build --locked --release --package archeion --target $target --message-format=json-render-diagnostics |
+        $release = Invoke-Cargo build $lockMode --release --package archeion --target $target --message-format=json-render-diagnostics |
             ForEach-Object { ConvertFrom-Json -InputObject $_ } |
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -ceq 'archeion' -and $_.executable }
         if (@($release).Count -ne 1) {
@@ -151,6 +160,15 @@ try {
         }
         Test-WindowsStartup $release.executable
     }
+} catch {
+    if ($Offline) {
+        Write-Warning 'If an offline input is missing, prepare the pinned tools and Cargo sources for this checkout while connected. See docs/DEVELOPMENT.md#prepare-and-verify-offline.'
+    }
+    throw
 } finally {
+    if ($Offline) {
+        $env:CARGO_NET_OFFLINE = $previousCargoOffline
+        $env:RUSTUP_AUTO_INSTALL = $previousRustupAutoInstall
+    }
     Pop-Location
 }

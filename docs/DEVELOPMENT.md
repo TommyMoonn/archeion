@@ -37,12 +37,9 @@ installation with `just --version`. Keep the archive and its checksum in
 your local tool cache if you need to reinstall without a download.
 [just 1.59.0 Windows release](https://github.com/casey/just/releases/tag/1.59.0)
 
-From the repository root, run `cargo fetch --locked --target x86_64-pc-windows-msvc`
-to populate Cargo's registry and Git caches under `%USERPROFILE%\.cargo`
-(or `CARGO_HOME` if set). Native build outputs default to the root
-`target/`. The legacy Tauri reference and supplied Reader spike have their
-own Cargo workspaces, lockfiles, toolchain files, and build output directories.
-Use the commands below for GPUI work.
+Native build outputs default to the root `target/`. The legacy Tauri reference
+and supplied Reader spike have their own Cargo workspaces, lockfiles, toolchain
+files, and build output directories. Use the commands below for GPUI work.
 
 | Command                 | Purpose                                                                       |
 | ----------------------- | ----------------------------------------------------------------------------- |
@@ -56,6 +53,7 @@ Use the commands below for GPUI work.
 | `just lint`             | Run Clippy for all native targets and fail on warnings.                       |
 | `just test`             | Run the native workspace tests.                                               |
 | `just verify`           | Run the complete native gate used by CI, including the Windows startup smoke. |
+| `just verify-offline`   | Run the same gate offline with prepared tools and frozen Cargo resolution.    |
 
 The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
 Both use the root toolchain and the Windows x64 target with the same Cargo
@@ -75,6 +73,63 @@ For focused runs, append one of the CI scopes to the direct command.
 The scaffold has a required startup smoke. Native Rust behavioral suites become
 required as their owning phases introduce them. Run interactive keyboard, IME,
 accessibility, performance, packaging, and signing checks separately when they apply.
+
+### Prepare and verify offline
+
+While connected, check out the exact revision you intend to build. Install the
+toolchain and components from `rust-toolchain.toml` and the MSVC x64 tools,
+Windows SDK with `rc.exe` and `fxc.exe`, PowerShell 7, and `just` described above.
+Use rustup 1.29.3, which supports disabling automatic toolchain installation.
+Keep the verified tool installers or archives with their publisher signatures or
+checksums if you need to provision another machine offline. Confirm `pwsh` and
+`just` are on `PATH` and, from the repository root, run:
+
+```powershell
+rustup show active-toolchain
+rustup component list --installed
+rustup target list --installed
+pwsh --version
+just --version
+cargo fetch --locked --target x86_64-pc-windows-msvc
+```
+
+Verify the installed Rust version, `rustfmt` and `clippy` components, and Windows
+x64 MSVC target against `rust-toolchain.toml`. Keep the populated registry index,
+crate archives and Git caches together in the same `%USERPROFILE%\.cargo` (or
+`CARGO_HOME`) used for verification. `Cargo.lock` identifies the exact registry
+packages and Git commits. Repeat the fetch after a lockfile change. A clean
+build needs the prepared sources and can start with an empty `CARGO_TARGET_DIR`.
+
+The current native gate needs no separately acquired test fixtures or bundled
+assets. The locked GPUI source supplies the Windows resources and HLSL shader
+inputs, and the installed SDK compiles them locally. When a native check adds
+external fixtures or assets, prepare its documented pinned copies with their
+checksums and license notices before disconnecting. Use the corresponding
+local generation instructions for generated inputs.
+
+Disconnect or use a Windows desktop environment with network egress blocked.
+Run `just verify-offline` or `pwsh -NoProfile -File scripts/verify-native.ps1 -Offline`.
+The script uses Cargo `--frozen` for graph and build commands and disables rustup
+automatic installation. Run a clean release build by pointing `CARGO_TARGET_DIR`
+at a fresh directory. The locked and prepared frozen release commands are:
+
+```powershell
+# Connected, with a fresh target directory
+just build-release
+
+# Disconnected, with a different fresh target directory
+$env:RUSTUP_AUTO_INSTALL = '0'
+cargo build --frozen --release -p archeion --target x86_64-pc-windows-msvc
+```
+
+If Cargo reports a missing package or Git checkout, reconnect and repeat the
+locked fetch for this revision and target using the same `CARGO_HOME`. If Rust,
+PowerShell, `just`, or an SDK tool is missing, repeat the relevant installation
+step above and then rerun offline. If the lockfile needs an update, reconcile
+it with the manifests as an intentional dependency change before preparing a
+new offline build. Record the source revision, lockfile and executable SHA-256,
+and installed tool and SDK versions for release-build verification. Signing and
+publication use the separate release workflow.
 
 ## Tauri reference and website requirements
 
