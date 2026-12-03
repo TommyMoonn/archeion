@@ -1,0 +1,27 @@
+[workspace]
+members = [
+    "crates/archeion",
+    "crates/domain",
+    "crates/epub",
+    "crates/renderer",
+    "crates/ui",
+    "crates/views",
+]
+exclude = ["src-tauri", ".project/archeion-reader-spike"]
+default-members = ["crates/archeion"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.1"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+views = { path = "crates/views" }
+gpui = { version = "=0.2.2", default-features = false, git = "https://github.com/zed-industries/zed", rev = "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7" }
+gpui_platform = { version = "=0.1.0", default-features = false, git = "https://github.com/zed-industries/zed", rev = "d01b134cddf5e4f71964deb2d6f81cdb38fcf1e7" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

@@ -64,7 +64,7 @@ describe("tracked release documentation and toolchain sources", () => {
   });
 
   it("keeps the normal Rust pin distinct from the checked MSRV", () => {
-    const toolchain = /channel = "([^"]+)"/.exec(read("rust-toolchain.toml"))?.[1];
+    const toolchain = /channel = "([^"]+)"/.exec(read("src-tauri/rust-toolchain.toml"))?.[1];
     const msrv = /rust-version = "([^"]+)"/.exec(read("src-tauri/Cargo.toml"))?.[1];
     expect(toolchain).toBe("1.97.1");
     expect(msrv).toBe("1.90");

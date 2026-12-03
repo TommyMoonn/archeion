@@ -305,7 +305,7 @@ toolchain and the coverage utility:
 
 ```powershell
 rustup component add llvm-tools-preview
-cargo install cargo-llvm-cov --version 0.9.0 --locked
+cargo +1.97.1 install cargo-llvm-cov --version 0.9.0 --locked
 pnpm run test:coverage:rust
 ```
 

@@ -15,6 +15,7 @@ export const platformJobs = [
   "windows-runtime",
   "windows-updater",
   "msrv",
+  "native-checks",
 ];
 export const allJobs = [...frontendJobs, ...platformJobs];
 

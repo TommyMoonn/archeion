@@ -14,11 +14,17 @@ Archeion development currently targets Windows and requires:
 - Node.js 22.13 or newer. `.node-version` selects the major version for
   development and CI. `package.json` records the minimum supported version.
 - pnpm 10.33.0, pinned by `packageManager` in `package.json`.
-- Rust and Cargo. `rust-toolchain.toml` pins the development and normal CI
-  toolchain to Rust 1.97.1. `src-tauri/Cargo.toml` declares Rust 1.90 as the
+- Rust and Cargo. `src-tauri/rust-toolchain.toml` pins the Tauri development and
+  normal CI toolchain to Rust 1.97.1. `src-tauri/Cargo.toml` declares Rust 1.90 as the
   minimum supported Rust version (MSRV). CI checks the MSRV separately.
 - PowerShell 7.
 - The Windows prerequisites required by Tauri 2.
+
+Install the legacy toolchain before running the Tauri commands from the repository root:
+
+```powershell
+rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
+```
 
 ## Set up the repository
 

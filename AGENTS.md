@@ -32,6 +32,12 @@ Read the relevant implementation, tests, and documentation before editing. Trace
 
 Use the Node version selected by `.node-version` and the Rust toolchain in `rust-toolchain.toml`. Use `pnpm install --frozen-lockfile` for a clean install. Keep `pnpm-lock.yaml` in sync through pnpm commands instead of editing it by hand.
 
+## Native workspace
+
+The root Cargo workspace is the GPUI migration. Follow the six-package boundaries under `crates/` and the approved migration specifications. `archeion` owns the host, `views` composes features, `ui` owns shared controls, `domain` owns durable behavior, `epub` owns publication inputs, and `renderer` owns publication layout. Keep `domain` and `epub` independent of GPUI.
+
+Run `pwsh -NoProfile -File scripts/verify-native.ps1` from the repository root for the native checks. Use locked Cargo commands for focused checks. Keep the Tauri reference under `src-tauri/` and the supplied Reader spike under `.project/` outside the native workspace. Use the toolchain in `src-tauri/rust-toolchain.toml` from that directory or select `+1.97.1` for legacy Cargo commands from the root.
+
 ## Where code lives
 
 - `src/main.tsx` starts the React application. `src/app/` owns startup, window selection, routing, navigation, and the application shell.

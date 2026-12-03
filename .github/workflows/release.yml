@@ -61,6 +61,8 @@ jobs:
     if: needs.detect-candidate.outputs.candidate == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.1
 
     steps:
       - name: Checkout candidate commit

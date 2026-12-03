@@ -87,6 +87,7 @@ describe("CI workflow contract", () => {
     ["font-catalog-portability", "ubuntu-latest"],
     ["windows-runtime", "windows-2022"],
     ["windows-updater", "windows-2022"],
+    ["native-checks", "windows-latest"],
   ])("keeps %s on its intended platform", (jobId, runner) => {
     expect(jobLines(jobId)).toContain(`    runs-on: ${runner}`);
   });
@@ -99,7 +100,7 @@ describe("CI workflow contract", () => {
       expect(job).toMatch(/uses: actions\/cache@[a-f0-9]{40}/);
       expect(job).toContain("path: .scratch/runtime-smoke-tools");
       expect(job).toContain(
-        "key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ env.TAURI_DRIVER_VERSION }}",
+        "key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/rust-toolchain.toml') }}-${{ env.TAURI_DRIVER_VERSION }}",
       );
       expect(job).not.toContain("restore-keys:");
       expect(job).toContain("run: node scripts/ensure-tauri-driver.mjs");
@@ -132,6 +133,7 @@ describe("CI workflow contract", () => {
       "windows-runtime",
       "windows-updater",
       "msrv",
+      "native-checks",
     ]);
     for (const job of frontendJobs) {
       expect(jobLines(job).join("\n")).not.toContain("needs: classify-changes");
@@ -561,7 +563,7 @@ describe("CI Gate result check", () => {
     ...Object.fromEntries(platformJobs.map((job: string) => [job, "skipped"])),
   };
 
-  it("accepts only the five intentional platform skips for a docs-only PR", () => {
+  it("accepts intentional platform skips for a docs-only PR", () => {
     expect(runGate(docsJobs, "docs-only").status).toBe(0);
     expect(runGate(successfulJobs, "docs-only").status).toBe(0);
     expect(runGate(docsJobs, "docs-only", "push").status).not.toBe(0);
@@ -700,6 +702,11 @@ describe("CI change classifier", () => {
     "website/.docusaurus/routes.js",
     "pnpm-workspace.yaml",
     "pnpm-lock.yaml",
+    "crates/archeion/src/main.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "scripts/verify-native.ps1",
     "src-tauri/Cargo.toml",
     "src-tauri/Cargo.lock",
     ".github/workflows/ci.yml",

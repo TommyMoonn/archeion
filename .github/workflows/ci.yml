@@ -288,6 +288,8 @@ jobs:
     name: Rust ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.1
     strategy:
       fail-fast: false
       matrix:
@@ -331,6 +333,8 @@ jobs:
     name: Windows Tauri runtime smoke
     runs-on: windows-2022
     timeout-minutes: 50
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.1
 
     steps:
       - name: Checkout
@@ -369,7 +373,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/runtime-smoke-tools
-          key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ env.TAURI_DRIVER_VERSION }}
+          key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/rust-toolchain.toml') }}-${{ env.TAURI_DRIVER_VERSION }}
 
       - name: Verify or install Tauri WebDriver bridge
         run: node scripts/ensure-tauri-driver.mjs
@@ -392,6 +396,8 @@ jobs:
     name: Windows installed updater smoke
     runs-on: windows-2022
     timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.1
 
     steps:
       - name: Checkout
@@ -430,7 +436,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .scratch/runtime-smoke-tools
-          key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ env.TAURI_DRIVER_VERSION }}
+          key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/rust-toolchain.toml') }}-${{ env.TAURI_DRIVER_VERSION }}
 
       - name: Verify or install Tauri WebDriver bridge
         run: node scripts/ensure-tauri-driver.mjs
@@ -464,10 +470,10 @@ jobs:
           toolchain: 1.97.1
       - name: Compile and test the non-Windows catalog without Windows dependencies
         run: |
-          rustc --version --verbose
+          rustc +1.97.1 --version --verbose
           uname -a
           mkdir -p .scratch
-          rustc --edition=2021 --test src-tauri/src/commands/font_catalog.rs -o .scratch/font-catalog-tests
+          rustc +1.97.1 --edition=2021 --test src-tauri/src/commands/font_catalog.rs -o .scratch/font-catalog-tests
           .scratch/font-catalog-tests
 
   msrv:
@@ -498,6 +504,21 @@ jobs:
       - name: Check minimum Rust version
         run: cargo +1.90.0 check --locked --all-targets --manifest-path src-tauri/Cargo.toml
 
+  native-checks:
+    needs: classify-changes
+    if: ${{ always() && !cancelled() && (github.event_name != 'pull_request' || needs.classify-changes.result != 'success' || needs.classify-changes.outputs.mode != 'docs-only' || needs.classify-changes.outputs.expected_jobs != '["frontend-static","frontend-tests","browser-contracts","frontend-build","website-build"]') }}
+    name: Native Windows checks
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run the shared native checks
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-native.ps1
+
   ci-gate:
     name: CI Gate
     if: ${{ always() }}
@@ -513,6 +534,7 @@ jobs:
       - windows-runtime
       - windows-updater
       - msrv
+      - native-checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
