@@ -156,6 +156,57 @@ the native and Tauri application identity names are reserved. Book discovery
 skips subtrees with these names, including backups and recovery copies.
 EPUBs remain in the selected archive.
 
+#### Native record schema
+
+The native domain uses versioned UTF-8 JSON files for preferences and reading
+records. Preferences are small and read as a group. Reading state is normally
+accessed for one book, so each book has its own file and a position change does
+not rewrite the archive's reading history. Files travel with the archive and
+can be inspected for recovery. This workload needs atomic replacement of one
+record at a time. A database would add an engine and journal policy to the
+current workload, including path and auxiliary-file handling at the Windows
+authorization boundary. Reassess the choice if measured workloads require
+indexed or multi-record transactions.
+
+Both durable roots use a `records/` directory. Its `schema.json` selects store
+version 1 independently of the parent directory's `layout` marker. Each JSON
+record also carries its own `version` and `data`. Version 1 defines these records.
+
+| File under `records/` | Owner and data |
+| --- | --- |
+| `preferences.json` | One per native installation. The required booleans `automatic_update_checks` and `confirm_destructive_actions` both default to true when the record is absent. |
+| `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. Missing and null optional fields represent no saved value. |
+
+Book IDs come from the archive's identity owner and are case-sensitive. They
+never serve as filesystem paths. The position field embeds Branch B's encoding
+directly, including its source SHA-256 and text revision. Consumers resolve
+positions against the current publication before use and retain unresolved
+positions as durable data. Preferences are bounded at 1 MiB. Each reading
+record is bounded by the EPUB codec's 64 MiB payload limit plus 8 KiB for the
+record envelope and book identity.
+
+Open stores through validated Windows directory handles. For each mutation,
+the writer acquires an exclusive `records.lock` handle in the owning store,
+checks the version and reloads the target record. A competing writer receives
+a sharing error and may retry. Independent archive stores and application
+installations use independent locks. The writer flushes an exclusively created
+`records.pending` file and atomically renames it within the same directory.
+Keeping the target open without delete sharing makes replacement fail with the
+previous record intact. Successful writes acknowledge the completed replacement.
+
+If the writer is interrupted before the rename, the previous record is still
+authoritative. A leftover stage blocks another write until recovery identifies
+and handles it. If interruption occurs after the rename, reopening reads the
+committed replacement. The proof covers local Windows storage. SMB behavior
+and recovery after power or media loss require separate evidence.
+
+Missing records in a valid store have the defaults or absence described above.
+An existing `records/` directory with a missing or malformed schema marker is
+invalid. Unsupported store or record versions are refused before replacement.
+An upgrade must preserve its recoverable source, validate the converted
+records and switch the active version only after validation. Recovery,
+interrupted initialization and version transitions build on this format in C.3.
+
 ## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:

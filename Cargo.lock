@@ -992,6 +992,10 @@ dependencies = [
 name = "domain"
 version = "0.1.0"
 dependencies = [
+ "epub",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "windows-sys",
 ]

@@ -8,7 +8,7 @@ use std::{
 
 use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 
-mod windows;
+pub(crate) mod windows;
 
 use windows::{OpenMode, open_archive, open_relative, resolved_path};
 
@@ -24,10 +24,6 @@ pub const DEVELOPMENT_APPLICATION_ID: &str = "com.archeion.native.dev";
 /// Check an enumerated or resolved name before descending into that directory.
 /// A user-supplied path can use aliases, so validate its resolved ancestry.
 pub fn is_archive_storage_name(name: &OsStr) -> bool {
-    let name: Vec<u16> = name.encode_wide().collect();
-    let Ok(len) = i32::try_from(name.len()) else {
-        return false;
-    };
     [
         LEGACY_METADATA,
         NATIVE_METADATA,
@@ -36,19 +32,19 @@ pub fn is_archive_storage_name(name: &OsStr) -> bool {
         DEVELOPMENT_APPLICATION_ID,
     ]
     .iter()
-    .any(|reserved| {
-        let reserved: Vec<u16> = reserved.encode_utf16().collect();
-        // SAFETY: Both buffers are readable for the supplied lengths.
-        (unsafe {
-            CompareStringOrdinal(
-                name.as_ptr(),
-                len,
-                reserved.as_ptr(),
-                reserved.len() as i32,
-                1,
-            )
-        }) == CSTR_EQUAL
-    })
+    .any(|reserved| same_name(name, OsStr::new(reserved)))
+}
+
+fn same_name(left: &OsStr, right: &OsStr) -> bool {
+    let left: Vec<u16> = left.encode_wide().collect();
+    let right: Vec<u16> = right.encode_wide().collect();
+    let (Ok(left_len), Ok(right_len)) = (i32::try_from(left.len()), i32::try_from(right.len()))
+    else {
+        return false;
+    };
+    // SAFETY: Both buffers are readable for the supplied lengths.
+    (unsafe { CompareStringOrdinal(left.as_ptr(), left_len, right.as_ptr(), right_len, 1) })
+        == CSTR_EQUAL
 }
 
 #[derive(Debug)]
@@ -60,21 +56,15 @@ impl ArchiveStorage {
     /// Check the chosen archive and claim the native metadata directory if absent.
     /// A path returned by this operation is descriptive. Later writes must revalidate it.
     pub fn open_or_initialize(root: &Path) -> io::Result<Self> {
+        let (root, _) = Self::open_metadata(root)?;
+        Ok(Self { root })
+    }
+
+    pub(crate) fn open_metadata(root: &Path) -> io::Result<(PathBuf, File)> {
         let archive = open_archive(root)?;
         let root = resolved_path(&archive)?;
-        let name = OsStr::new(NATIVE_METADATA);
-        match open_relative(&archive, name, OpenMode::Directory) {
-            Ok(native) => read_layout(&native)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let native = open_relative(&archive, name, OpenMode::CreateDirectory)?;
-                let mut marker =
-                    open_relative(&native, OsStr::new(LAYOUT_FILE), OpenMode::CreateFile)?;
-                marker.write_all(LAYOUT_V1)?;
-                marker.sync_all()?;
-            }
-            Err(error) => return Err(error),
-        }
-        Ok(Self { root })
+        let native = open_owned_directory(&archive, OsStr::new(NATIVE_METADATA), LAYOUT_V1)?;
+        Ok((root, native))
     }
 
     pub fn metadata(&self) -> PathBuf {
@@ -86,13 +76,32 @@ impl ArchiveStorage {
     }
 }
 
-fn read_layout(native: &File) -> io::Result<()> {
+pub(crate) fn open_owned_directory(parent: &File, name: &OsStr, layout: &[u8]) -> io::Result<File> {
+    match open_relative(parent, name, OpenMode::Directory) {
+        Ok(directory) => {
+            windows::verify_leaf(&directory, name)?;
+            read_layout(&directory, layout)?;
+            Ok(directory)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let directory = open_relative(parent, name, OpenMode::CreateDirectory)?;
+            let mut marker =
+                open_relative(&directory, OsStr::new(LAYOUT_FILE), OpenMode::CreateFile)?;
+            marker.write_all(layout)?;
+            marker.sync_all()?;
+            Ok(directory)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn read_layout(native: &File, expected: &[u8]) -> io::Result<()> {
     let marker =
         open_relative(native, OsStr::new(LAYOUT_FILE), OpenMode::File).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "unrecognized archive storage layout",
+                    "unrecognized native storage layout",
                 )
             } else {
                 error
@@ -100,12 +109,12 @@ fn read_layout(native: &File) -> io::Result<()> {
         })?;
     let mut layout = Vec::new();
     marker
-        .take(LAYOUT_V1.len() as u64 + 1)
+        .take(expected.len() as u64 + 1)
         .read_to_end(&mut layout)?;
-    if layout != LAYOUT_V1 {
+    if layout != expected {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "unsupported archive storage layout",
+            "unsupported native storage layout",
         ));
     }
     Ok(())

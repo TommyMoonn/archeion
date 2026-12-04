@@ -15,29 +15,30 @@ use windows_sys::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
-            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-            FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
+            FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT, FileRenameInformation,
+            NtCreateFile, NtSetInformationFile,
         },
     },
     Win32::{
         Foundation::{
-            OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
+            HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
             STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
         },
         Storage::FileSystem::{
-            FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED,
-            FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
-            FILE_WRITE_DATA, GetDriveTypeW, GetFinalPathNameByHandleW, SYNCHRONIZE,
-            VOLUME_NAME_DOS,
+            DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+            FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA, FileDispositionInfo, GetDriveTypeW,
+            GetFinalPathNameByHandleW, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
         },
         System::IO::IO_STATUS_BLOCK,
     },
 };
 
-use super::is_archive_storage_name;
+use super::{is_archive_storage_name, same_name};
 
-pub(super) fn open_archive(path: &Path) -> io::Result<File> {
+pub(crate) fn open_archive(path: &Path) -> io::Result<File> {
     let mut parts = path.components();
     let Some(Component::Prefix(prefix)) = parts.next() else {
         return Err(invalid_root());
@@ -101,24 +102,8 @@ fn valid_prefix(prefix: Prefix<'_>) -> bool {
     }
 }
 
-pub(super) fn resolved_path(archive: &File) -> io::Result<PathBuf> {
-    let mut buffer = vec![0; 32_768];
-    // SAFETY: The file owns a live handle and the buffer is writable for its stated length.
-    let length = unsafe {
-        GetFinalPathNameByHandleW(
-            archive.as_raw_handle(),
-            buffer.as_mut_ptr(),
-            buffer.len() as u32,
-            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
-        )
-    } as usize;
-    if length == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if length >= buffer.len() {
-        return Err(invalid_root());
-    }
-    let path = PathBuf::from(OsString::from_wide(&buffer[..length]));
+pub(crate) fn resolved_path(archive: &File) -> io::Result<PathBuf> {
+    let path = final_path(archive)?;
     if !path.is_absolute()
         || path.components().any(|part| match part {
             Component::Prefix(prefix) => !valid_prefix(prefix.kind()),
@@ -131,14 +116,46 @@ pub(super) fn resolved_path(archive: &File) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-pub(super) enum OpenMode {
+pub(crate) fn verify_leaf(file: &File, expected: &OsStr) -> io::Result<()> {
+    if !final_path(file)?
+        .file_name()
+        .is_some_and(|name| same_name(name, expected))
+    {
+        return Err(invalid_root());
+    }
+    Ok(())
+}
+
+fn final_path(file: &File) -> io::Result<PathBuf> {
+    let mut buffer = vec![0; 32_768];
+    // SAFETY: The file owns a live handle and the buffer is writable for its stated length.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+        )
+    } as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if length >= buffer.len() {
+        return Err(invalid_root());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..length])))
+}
+
+pub(crate) enum OpenMode {
     Directory,
     CreateDirectory,
     File,
     CreateFile,
+    LockFile,
+    StageFile,
 }
 
-pub(super) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::Result<File> {
+pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::Result<File> {
     let (access, share, kind) = match mode {
         OpenMode::Directory | OpenMode::CreateDirectory => (
             FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
@@ -147,10 +164,13 @@ pub(super) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
         ),
         OpenMode::File => (FILE_READ_DATA, FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE),
         OpenMode::CreateFile => (FILE_WRITE_DATA, 0, FILE_NON_DIRECTORY_FILE),
+        OpenMode::LockFile => (FILE_READ_DATA, 0, FILE_NON_DIRECTORY_FILE),
+        OpenMode::StageFile => (FILE_WRITE_DATA | DELETE, 0, FILE_NON_DIRECTORY_FILE),
     };
     let disposition = match mode {
         OpenMode::Directory | OpenMode::File => FILE_OPEN,
-        OpenMode::CreateDirectory | OpenMode::CreateFile => FILE_CREATE,
+        OpenMode::CreateDirectory | OpenMode::CreateFile | OpenMode::StageFile => FILE_CREATE,
+        OpenMode::LockFile => FILE_OPEN_IF,
     };
     let mut name: Vec<u16> = name.encode_wide().collect();
     let length = u16::try_from(name.len() * size_of::<u16>()).map_err(|_| invalid_root())?;
@@ -185,6 +205,15 @@ pub(super) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
             0,
         )
     };
+    check_status(status)?;
+    if handle.is_null() {
+        return Err(invalid_root());
+    }
+    // SAFETY: The successful call transferred ownership of a live file handle.
+    Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+fn check_status(status: i32) -> io::Result<()> {
     if status == STATUS_REPARSE_POINT_ENCOUNTERED {
         return Err(invalid_root());
     }
@@ -194,11 +223,72 @@ pub(super) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
             unsafe { RtlNtStatusToDosError(status) } as i32,
         ));
     }
-    if handle.is_null() {
+    Ok(())
+}
+
+pub(crate) fn rename_staged(
+    staged: &File,
+    directory: &File,
+    name: &str,
+    replace: bool,
+) -> io::Result<()> {
+    #[repr(C)]
+    struct Rename {
+        replace: u32,
+        root: HANDLE,
+        length: u32,
+        name: [u16; 80],
+    }
+    const _: () = assert!(
+        std::mem::offset_of!(Rename, name)
+            == std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName)
+    );
+
+    let mut info = Rename {
+        replace: u32::from(replace),
+        root: directory.as_raw_handle(),
+        length: 0,
+        name: [0; 80],
+    };
+    for (index, unit) in name.encode_utf16().enumerate() {
+        if matches!(unit, 0..=31 | 47 | 58 | 92) {
+            return Err(invalid_root());
+        }
+        *info.name.get_mut(index).ok_or_else(invalid_root)? = unit;
+        info.length += size_of::<u16>() as u32;
+    }
+    if name.is_empty() || matches!(name, "." | "..") {
         return Err(invalid_root());
     }
-    // SAFETY: The successful call transferred ownership of a live file handle.
-    Ok(unsafe { File::from_raw_handle(handle) })
+    let mut status_block = IO_STATUS_BLOCK::default();
+    // SAFETY: The source and target directory handles remain live. Rename has
+    // the native layout and supplies a single name relative to the directory.
+    check_status(unsafe {
+        NtSetInformationFile(
+            staged.as_raw_handle(),
+            &mut status_block,
+            std::ptr::from_ref(&info).cast(),
+            size_of::<Rename>() as u32,
+            FileRenameInformation,
+        )
+    })
+}
+
+pub(crate) fn discard_staged(staged: &File) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: The live file is the stage we exclusively created with DELETE.
+    let result = unsafe {
+        SetFileInformationByHandle(
+            staged.as_raw_handle(),
+            FileDispositionInfo,
+            std::ptr::from_ref(&info).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn invalid_root() -> io::Error {

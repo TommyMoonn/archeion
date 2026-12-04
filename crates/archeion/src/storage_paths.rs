@@ -11,23 +11,9 @@ use windows_sys::{
     core::GUID,
 };
 
-use domain::archive_storage::DEVELOPMENT_APPLICATION_ID;
 pub use domain::archive_storage::{LEGACY_APPLICATION_ID, NATIVE_APPLICATION_ID};
-
-#[derive(Clone, Copy, Debug)]
-pub enum Installation {
-    Installed,
-    Development,
-}
-
-impl Installation {
-    pub fn identity(self) -> &'static str {
-        match self {
-            Self::Installed => NATIVE_APPLICATION_ID,
-            Self::Development => DEVELOPMENT_APPLICATION_ID,
-        }
-    }
-}
+pub use domain::preferences::Installation;
+use domain::preferences::PreferencesStore;
 
 /// Describes paths without opening or validating the filesystem destinations.
 /// A storage opener must validate the actual targets before it writes.
@@ -49,6 +35,12 @@ impl AppStoragePaths {
             temporary: native.join("temp"),
         })
     }
+}
+
+/// Open preferences from the platform anchor, keeping path descriptions out of
+/// the write authorization path.
+pub fn open_preferences(installation: Installation) -> io::Result<PreferencesStore> {
+    PreferencesStore::open(&known_folder(&FOLDERID_LocalAppData)?, installation)
 }
 
 /// Resolve the independent Tauri recovery source without opening it.

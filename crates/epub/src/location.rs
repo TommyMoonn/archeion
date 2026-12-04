@@ -15,7 +15,8 @@ pub use projection::TextProjection;
 pub use resolution::{Resolution, SourceTransition};
 
 const VERSION: u16 = 1;
-const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum UTF-8 JSON payload accepted by the v1 location codec.
+pub const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CONTEXT_BYTES: usize = 4 * 1024;
 
 /// SHA-256 of the exact opened EPUB file bytes, including non-text resources.
