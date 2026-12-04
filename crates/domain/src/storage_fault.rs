@@ -9,6 +9,8 @@ use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSi
 
 use crate::preferences::{Installation, PreferenceChange, PreferencesStore};
 
+mod epub_operations;
+
 const ROOT: &str = "ARCHEION_TEST_RESTART_ROOT";
 const TARGET: &str = "ARCHEION_TEST_RESTART_TARGET";
 const BOUNDARY: &str = "ARCHEION_TEST_RESTART_BOUNDARY";
@@ -35,12 +37,12 @@ fn interruption_child() {
 }
 
 fn interrupt(root: &Path, target: &str, boundary: &str) {
+    interrupt_child(root, "storage_fault::interruption_child", target, boundary);
+}
+
+fn interrupt_child(root: &Path, child_test: &str, target: &str, boundary: &str) {
     let mut child = Command::new(env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "storage_fault::interruption_child",
-            "--nocapture",
-        ])
+        .args(["--exact", child_test, "--nocapture"])
         .env(ROOT, root)
         .env(TARGET, target)
         .env(BOUNDARY, boundary)

@@ -1,5 +1,9 @@
 //! Windows filesystem authorization for archive and explicitly selected targets.
 
+mod epub_operations;
+
+pub use epub_operations::{EpubEffect, EpubOperations, EpubOutcome, EpubSettlement};
+
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
@@ -12,6 +16,7 @@ use std::{
 };
 
 use epub::location::SourceRevision;
+use serde::{Deserialize, Serialize};
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN},
     Win32::Storage::FileSystem::{
@@ -31,7 +36,7 @@ use crate::archive_storage::{
 const CACHE: &str = "cache";
 const SEPARATORS: [u16; 2] = [b'\\' as u16, b'/' as u16];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Identity {
     volume: u64,
     file: [u8; 16],
@@ -610,14 +615,8 @@ fn revision(file: &File, kind: Kind, access: Access) -> io::Result<Revision> {
     let basic = basic_info(file)?;
     let mut standard = FILE_STANDARD_INFO::default();
     query(file, FileStandardInfo, &mut standard)?;
-    if access == Access::Change
-        && kind != Kind::Folder
-        && (standard.NumberOfLinks != 1 || basic.FileAttributes & FILE_ATTRIBUTE_READONLY != 0)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "read-only or multiply linked operation target",
-        ));
+    if access == Access::Change && kind != Kind::Folder {
+        check_changeable(&basic, &standard)?;
     }
     Ok(Revision {
         identity: file_identity(file, basic.CreationTime)?,
@@ -628,6 +627,16 @@ fn revision(file: &File, kind: Kind, access: Access) -> io::Result<Revision> {
             .then(|| SourceRevision::from_open_file(file))
             .transpose()?,
     })
+}
+
+fn check_changeable(basic: &FILE_BASIC_INFO, standard: &FILE_STANDARD_INFO) -> io::Result<()> {
+    if standard.NumberOfLinks != 1 || basic.FileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "read-only or multiply linked operation target",
+        ));
+    }
+    Ok(())
 }
 
 fn file_identity(file: &File, created: i64) -> io::Result<Identity> {

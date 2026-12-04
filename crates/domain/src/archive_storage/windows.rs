@@ -194,8 +194,16 @@ pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
         OpenMode::File => (FILE_READ_DATA, FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE),
         OpenMode::CreateFile => (FILE_WRITE_DATA, 0, FILE_NON_DIRECTORY_FILE),
         OpenMode::LockFile => (FILE_READ_DATA, 0, FILE_NON_DIRECTORY_FILE),
-        OpenMode::StageFile => (FILE_WRITE_DATA | DELETE, 0, FILE_NON_DIRECTORY_FILE),
-        OpenMode::OpenStageFile => (FILE_READ_DATA | DELETE, 0, FILE_NON_DIRECTORY_FILE),
+        OpenMode::StageFile => (
+            FILE_READ_ATTRIBUTES | FILE_READ_DATA | FILE_WRITE_DATA | DELETE,
+            0,
+            FILE_NON_DIRECTORY_FILE,
+        ),
+        OpenMode::OpenStageFile => (
+            FILE_READ_ATTRIBUTES | FILE_READ_DATA | DELETE,
+            0,
+            FILE_NON_DIRECTORY_FILE,
+        ),
         OpenMode::StageDirectory => (
             FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | DELETE,
             0,
@@ -337,12 +345,21 @@ pub(crate) fn rename_staged(
     name: &str,
     replace: bool,
 ) -> io::Result<()> {
+    rename_relative(staged, directory, OsStr::new(name), replace)
+}
+
+pub(crate) fn rename_relative(
+    staged: &File,
+    directory: &File,
+    name: &OsStr,
+    replace: bool,
+) -> io::Result<()> {
     #[repr(C)]
     struct Rename {
         replace: u32,
         root: HANDLE,
         length: u32,
-        name: [u16; 80],
+        name: [u16; 255],
     }
     const _: () = assert!(
         std::mem::offset_of!(Rename, name)
@@ -353,16 +370,16 @@ pub(crate) fn rename_staged(
         replace: u32::from(replace),
         root: directory.as_raw_handle(),
         length: 0,
-        name: [0; 80],
+        name: [0; 255],
     };
-    for (index, unit) in name.encode_utf16().enumerate() {
+    for (index, unit) in name.encode_wide().enumerate() {
         if matches!(unit, 0..=31 | 47 | 58 | 92) {
             return Err(invalid_root());
         }
         *info.name.get_mut(index).ok_or_else(invalid_root)? = unit;
         info.length += size_of::<u16>() as u32;
     }
-    if name.is_empty() || matches!(name, "." | "..") {
+    if name.is_empty() || name == "." || name == ".." {
         return Err(invalid_root());
     }
     let mut status_block = IO_STATUS_BLOCK::default();

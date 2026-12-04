@@ -265,12 +265,17 @@ fn version(bytes: &[u8]) -> io::Result<u64> {
     Ok(value.version)
 }
 
-fn read_bounded(directory: &File, name: &str, max_bytes: usize) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_bounded(
+    directory: &File,
+    name: &str,
+    max_bytes: usize,
+) -> io::Result<Option<Vec<u8>>> {
     let file = match open_relative(directory, OsStr::new(name), OpenMode::File) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    verify_leaf(&file, OsStr::new(name))?;
     let mut bytes = Vec::new();
     file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes {
@@ -297,7 +302,7 @@ fn retain_interrupted_record(directory: &File) -> io::Result<()> {
     })
 }
 
-fn open_abandoned_stage(directory: &File, name: &str) -> io::Result<Option<File>> {
+pub(crate) fn open_abandoned_stage(directory: &File, name: &str) -> io::Result<Option<File>> {
     let name = OsStr::new(name);
     match open_relative(directory, name, OpenMode::OpenStageFile) {
         Ok(stage) => {
@@ -309,7 +314,7 @@ fn open_abandoned_stage(directory: &File, name: &str) -> io::Result<Option<File>
     }
 }
 
-fn publish(
+pub(crate) fn publish(
     directory: &File,
     stage: &str,
     name: &str,

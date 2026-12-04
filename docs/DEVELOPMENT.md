@@ -182,6 +182,49 @@ linked or read-only files fail. Cache cleanup accepts only a direct file in the
 validated native `cache` directory, so records and recovery copies remain
 outside its scope.
 
+#### EPUB operation recovery
+
+`domain::operation_targets::EpubOperations` provides a single-file Copy import
+and installation of a prebuilt EPUB replacement. Give each new request an
+archive-unique attempt ID. A completed ID can be inspected with `receipt`.
+Run `recover` before attempting another mutation when the archive reports a
+pending operation.
+
+The version-1 layout under `.archeion-native/epub-operations/` uses an exclusive
+writer lock and one `active.json`. It names the attempt and binds the archive
+and attempt directory identities. Each attempt has its own folder named by
+its hexadecimal ID. Its intent binds the attempt and records the relative
+Windows path, ancestor identities, and the file IDs and exact SHA-256
+revisions of the candidate and optional original. The record is published
+after the candidate has been copied, checked, and flushed. Imports may include
+diagnostic candidates.
+Replacement checks the staged package through the same open handle.
+
+Copy installs with a handle-relative rename that refuses existing names.
+Replacement first moves the exact authorized original to `original.epub` in
+the attempt folder, then installs the candidate with the same no-replacement
+primitive. The destination can be briefly vacant. Cancellation is honored
+before the first rename. After installation, the result records the applied
+revision even if cancellation was requested. A separate atomic
+`receipt.json` binds the historical outcome to that attempt and directory before
+the active marker is removed.
+
+Recovery checks the saved parent and file identities against live handles. It
+can publish a missing receipt for an installed candidate. If replacement
+stopped after moving the original and the exact candidate is still staged,
+recovery binds its rollback decision to that attempt and candidate before
+restoring the original into a vacant destination. A conflict leaves the
+files available for inspection and keeps the attempt pending.
+
+These checks cover process exits on local Windows storage. The protocol
+flushes staged bytes and uses same-volume renames. A power or device failure
+can leave missing or inconsistent artifacts, in which case recovery requires
+inspection. Attempt receipts, restored or interrupted candidate bytes, and
+successful replacement originals are retained in the operation directory.
+Cache and ordinary backup cleanup exclude this directory. I and J own the
+production workflows and record refresh, and S owns maintenance of settled
+recovery artifacts after they are no longer needed.
+
 #### Native record schema
 
 The native domain uses versioned UTF-8 JSON files for preferences and reading

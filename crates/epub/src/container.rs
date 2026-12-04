@@ -77,7 +77,10 @@ pub struct Container {
 impl Container {
     /// Open an explicitly selected local EPUB. Archive membership is authorized by the caller.
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = local_file::open(path)?;
+        Self::from_file(local_file::open(path)?)
+    }
+
+    pub(crate) fn from_file(mut file: File) -> Result<Self> {
         ensure!(
             file.metadata()?.len() <= MAX_LOCAL_EPUB_BYTES,
             "This EPUB exceeds the 256 MiB local input limit"

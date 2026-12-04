@@ -465,11 +465,24 @@ pub fn inspect_metadata(path: &Path) -> Result<SourceMetadata> {
     with_package(path, |_, _, root| Ok(SourceMetadata::extract(root)))
 }
 
+/// Inspect a staged EPUB through its already authorized handle.
+pub fn inspect_open_metadata(file: std::fs::File) -> Result<SourceMetadata> {
+    inspect_package(Container::from_file(file)?, |_, _, root| {
+        Ok(SourceMetadata::extract(root))
+    })
+}
+
 fn with_package<T>(
     path: &Path,
     inspect: impl FnOnce(Container, String, Node<'_, '_>) -> Result<T>,
 ) -> Result<T> {
-    let mut container = Container::open(path)?;
+    inspect_package(Container::open(path)?, inspect)
+}
+
+fn inspect_package<T>(
+    mut container: Container,
+    inspect: impl FnOnce(Container, String, Node<'_, '_>) -> Result<T>,
+) -> Result<T> {
     let package_path = package_path(&container.container_xml()?)?;
     let source = container.read_xml(&package_path)?;
     let document = parse_xml(&source).context("Malformed EPUB package XML")?;
