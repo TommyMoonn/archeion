@@ -1,16 +1,19 @@
-//! Reading records belong to an archive and an independently assigned book ID.
+//! Archive-owned reading history and revision-bound position commits.
 
-use std::{io, path::Path};
+use std::{io, path::Path, sync::Arc};
 
-use epub::location::{Address, Location, MAX_ENCODED_BYTES};
+use epub::{
+    Publication,
+    location::{Address, Location, MAX_ENCODED_BYTES, SourceRevision, VerifiedPoint},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    archive_storage::ArchiveStorage,
-    durable_commit::{Commit, Revision},
-    record_file::{Record, RecordData, RecordDirectory, StoreKind},
+    durable_commit::{Commit, Revision, StaleRevision},
+    operation_targets::{ArchiveTargets, ExistingTarget, changed_target},
+    record_file::{Record, RecordData, RecordDirectory, StoreKind, decode_record, version},
 };
 
 // Leave room for the escaped book identity, timestamp and record envelope.
@@ -25,10 +28,47 @@ pub enum BookLayout {
     Publisher,
 }
 
+/// Measured whole-book progress, in hundredths of a percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "u16")]
+pub struct BookProgress(u16);
+
+impl BookProgress {
+    pub fn basis_points(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for BookProgress {
+    type Error = io::Error;
+
+    fn try_from(value: u16) -> io::Result<Self> {
+        if value > 10_000 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "reading progress must be in 0..=10000 basis points",
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ReadingRecord {
     pub last_opened_at_ms: Option<u64>,
     pub position: Option<Location>,
+    /// This measurement belongs to the position's source revision.
+    pub progress: Option<BookProgress>,
+    pub layout: BookLayout,
+    unsettled_position: bool,
+}
+
+impl ReadingRecord {
+    /// An accepted update has not published its position. The fields above
+    /// still describe the last durable value, including after a restart.
+    pub fn has_unsettled_position(&self) -> bool {
+        self.unsettled_position
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -37,6 +77,8 @@ struct ReadingData {
     book_id: String,
     last_opened_at_ms: Option<u64>,
     position: Option<Box<RawValue>>,
+    progress: Option<BookProgress>,
+    layout: BookLayout,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -44,19 +86,63 @@ struct ReadingData {
 struct Revisions {
     last_opened: Revision,
     position: Revision,
+    accepted_position: Revision,
+    layout: Revision,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PriorData {
+    book_id: String,
+    last_opened_at_ms: Option<u64>,
+    position: Option<Box<RawValue>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PriorRevisions {
+    last_opened: Revision,
+    position: Revision,
 }
 
 impl RecordData for ReadingData {
     type Revisions = Revisions;
-}
+    const VERSION: u64 = 3;
 
-enum Change {
-    LastOpened(u64),
-    Position(Box<RawValue>),
+    fn decode(bytes: &[u8]) -> io::Result<Record<Self, Revisions>> {
+        let record = match version(bytes)? {
+            1 | 2 => {
+                let prior: Record<PriorData, PriorRevisions> = decode_record(bytes, 2)?;
+                Record {
+                    version: prior.version,
+                    data: Self {
+                        book_id: prior.data.book_id,
+                        last_opened_at_ms: prior.data.last_opened_at_ms,
+                        position: prior.data.position,
+                        progress: None,
+                        layout: BookLayout::default(),
+                    },
+                    revisions: Revisions {
+                        last_opened: prior.revisions.last_opened,
+                        position: prior.revisions.position,
+                        accepted_position: prior.revisions.position,
+                        layout: Revision::default(),
+                    },
+                }
+            }
+            _ => decode_record(bytes, Self::VERSION)?,
+        };
+        if record.revisions.position > record.revisions.accepted_position
+            || (record.data.position.is_none() && record.data.progress.is_some())
+        {
+            return Err(invalid("inconsistent reading position record"));
+        }
+        Ok(record)
+    }
 }
 
 impl ReadingData {
-    fn unpack(&self, book_id: &str) -> io::Result<ReadingRecord> {
+    fn unpack(&self, book_id: &str, revisions: Revisions) -> io::Result<ReadingRecord> {
         if self.book_id != book_id {
             return Err(invalid("reading record belongs to a different book"));
         }
@@ -72,133 +158,204 @@ impl ReadingData {
         Ok(ReadingRecord {
             last_opened_at_ms: self.last_opened_at_ms,
             position,
+            progress: self.progress,
+            layout: self.layout,
+            unsettled_position: revisions.position < revisions.accepted_position,
         })
     }
 }
 
 #[derive(Debug)]
 pub struct ReadingRecords {
-    directory: RecordDirectory,
-}
-
-/// Values and write preconditions for one book in its owning archive.
-pub struct ReadingSnapshot<'a> {
-    store: &'a ReadingRecords,
-    book_id: &'a str,
-    record: Option<ReadingRecord>,
-    revisions: Revisions,
-}
-
-impl ReadingSnapshot<'_> {
-    pub fn record(&self) -> Option<&ReadingRecord> {
-        self.record.as_ref()
-    }
-
-    pub fn set_last_opened(&self, epoch_millis: u64) -> io::Result<Commit> {
-        self.store.edit(
-            self.book_id,
-            Change::LastOpened(epoch_millis),
-            Some(self.revisions.last_opened),
-        )
-    }
-
-    pub fn set_position(&self, position: &Location) -> io::Result<Commit> {
-        self.store
-            .write_position(self.book_id, position, Some(self.revisions.position))
-    }
+    archive: ArchiveTargets,
+    directory: Arc<RecordDirectory>,
 }
 
 impl ReadingRecords {
     pub fn open(archive_root: &Path) -> io::Result<Self> {
-        let (_, metadata) = ArchiveStorage::open_metadata(archive_root)?;
+        let archive = ArchiveTargets::open(archive_root)?;
+        let metadata = archive.open_metadata()?;
         Ok(Self {
-            directory: RecordDirectory::open(&metadata, StoreKind::Reading, |_| Ok(()))?,
+            archive,
+            directory: Arc::new(RecordDirectory::open(
+                &metadata,
+                StoreKind::Reading,
+                |_| Ok(()),
+            )?),
         })
     }
 
     pub fn read(&self, book_id: &str) -> io::Result<Option<ReadingRecord>> {
-        Ok(self.snapshot(book_id)?.record)
+        let current: Option<Record<ReadingData, Revisions>> = self
+            .directory
+            .read(&record_name(book_id)?, MAX_READING_BYTES)?;
+        current
+            .map(|current| current.data.unpack(book_id, current.revisions))
+            .transpose()
     }
 
-    pub fn snapshot<'a>(&'a self, book_id: &'a str) -> io::Result<ReadingSnapshot<'a>> {
-        let name = record_name(book_id)?;
-        let current: Option<Record<ReadingData, Revisions>> =
-            self.directory.read(&name, MAX_READING_BYTES)?;
-        let (record, revisions) = match current {
-            Some(current) => (Some(current.data.unpack(book_id)?), current.revisions),
-            None => (None, Revisions::default()),
-        };
-        Ok(ReadingSnapshot {
-            store: self,
-            book_id,
-            record,
-            revisions,
-        })
-    }
-
-    /// Write an immediate timestamp. Use a snapshot for deferred writes.
-    pub fn set_last_opened(&self, book_id: &str, epoch_millis: u64) -> io::Result<Commit> {
-        self.edit(book_id, Change::LastOpened(epoch_millis), None)
-    }
-
-    /// Write an immediate position. Use a snapshot for deferred writes.
-    pub fn set_position(&self, book_id: &str, position: &Location) -> io::Result<Commit> {
-        self.write_position(book_id, position, None)
-    }
-
-    fn write_position(
+    /// Open the archive identity owner's tracked book on its authorized handle.
+    /// An opening session carries no reading mutation capability.
+    pub fn open_managed(
         &self,
         book_id: &str,
-        position: &Location,
-        expected: Option<Revision>,
-    ) -> io::Result<Commit> {
-        check_position(book_id, position)?;
-        let encoded = position.encode().map_err(invalid)?;
-        let raw =
-            RawValue::from_string(String::from_utf8(encoded).map_err(invalid)?).map_err(invalid)?;
-        self.edit(book_id, Change::Position(raw), expected)
+        relative_epub: &Path,
+    ) -> io::Result<(Publication, OpeningReadingSession)> {
+        let name = record_name(book_id)?;
+        let (target, source) = self.archive.reading_epub(relative_epub)?;
+        let mut publication =
+            Publication::open_authorized(source.file().try_clone()?).map_err(invalid)?;
+        let source_revision = publication.source_revision().map_err(invalid)?;
+        let opening = OpeningReadingSession(ReadingSession {
+            directory: Arc::clone(&self.directory),
+            name,
+            book_id: book_id.to_owned(),
+            target,
+            source_revision,
+        });
+        Ok((publication, opening))
+    }
+}
+
+/// Admission to the writing service after a managed publication has opened.
+pub struct OpeningReadingSession(ReadingSession);
+
+impl OpeningReadingSession {
+    /// The publication consumer supplies its initial usable position. A
+    /// failed layout drops the opening capability and performs no edit.
+    pub fn ready(self, initial_position: &VerifiedPoint) -> io::Result<Arc<ReadingSession>> {
+        self.0.check_source_position(initial_position.location())?;
+        let _source = self.0.target.authorize()?;
+        Ok(Arc::new(self.0))
+    }
+}
+
+/// Write capability scoped to one ready managed source and its owning record store.
+#[derive(Debug)]
+pub struct ReadingSession {
+    directory: Arc<RecordDirectory>,
+    name: String,
+    book_id: String,
+    target: ExistingTarget,
+    source_revision: SourceRevision,
+}
+
+impl ReadingSession {
+    fn check_source_position(&self, position: &Location) -> io::Result<()> {
+        check_position(&self.book_id, position)?;
+        if position.source_revision() != self.source_revision {
+            return Err(changed_target());
+        }
+        Ok(())
     }
 
     fn edit(
         &self,
-        book_id: &str,
-        change: Change,
-        expected: Option<Revision>,
+        change: impl FnOnce(&mut ReadingData, &mut Revisions) -> io::Result<Revision>,
     ) -> io::Result<Commit> {
-        let name = record_name(book_id)?;
+        // Retain the authorized EPUB and its parent handles through publication
+        // so a replacement cannot invalidate the check between read and rename.
+        let _source = self.target.authorize()?;
         self.directory.edit(
-            &name,
+            &self.name,
             MAX_READING_BYTES,
             |current: Option<Record<ReadingData, Revisions>>| {
                 let (mut data, mut revisions) = match current {
                     Some(current) => {
-                        current.data.unpack(book_id)?;
+                        current.data.unpack(&self.book_id, current.revisions)?;
                         (current.data, current.revisions)
                     }
                     None => (
                         ReadingData {
-                            book_id: book_id.to_owned(),
+                            book_id: self.book_id.clone(),
                             last_opened_at_ms: None,
                             position: None,
+                            progress: None,
+                            layout: BookLayout::default(),
                         },
                         Revisions::default(),
                     ),
                 };
-                let revision = match change {
-                    Change::LastOpened(value) => {
-                        revisions.last_opened = revisions.last_opened.advance(expected)?;
-                        data.last_opened_at_ms = Some(value);
-                        revisions.last_opened
-                    }
-                    Change::Position(value) => {
-                        revisions.position = revisions.position.advance(expected)?;
-                        data.position = Some(value);
-                        revisions.position
-                    }
-                };
+                let revision = change(&mut data, &mut revisions)?;
                 Ok((data, revisions, revision))
             },
         )
+    }
+    pub fn record_opened(&self, epoch_millis: u64) -> io::Result<Commit> {
+        self.edit(|data, revisions| {
+            revisions.last_opened = revisions.last_opened.advance(None)?;
+            data.last_opened_at_ms = Some(
+                data.last_opened_at_ms
+                    .map_or(epoch_millis, |current| current.max(epoch_millis)),
+            );
+            Ok(revisions.last_opened)
+        })
+    }
+
+    pub fn set_layout(&self, layout: BookLayout) -> io::Result<Commit> {
+        self.edit(|data, revisions| {
+            revisions.layout = revisions.layout.advance(None)?;
+            data.layout = layout;
+            Ok(revisions.layout)
+        })
+    }
+
+    /// Call once at logical acceptance, before handing the position to a
+    /// deferred writer. The reservation is durable, but the location is
+    /// saved only when the returned update publishes successfully.
+    pub fn accept_position(
+        self: &Arc<Self>,
+        position: &VerifiedPoint,
+        progress: Option<BookProgress>,
+    ) -> io::Result<AcceptedPosition> {
+        let location = position.location();
+        self.check_source_position(location)?;
+        let encoded = location.encode().map_err(invalid)?;
+        let position =
+            RawValue::from_string(String::from_utf8(encoded).map_err(invalid)?).map_err(invalid)?;
+        let reserved = self.edit(|_, revisions| {
+            revisions.accepted_position = revisions.accepted_position.advance(None)?;
+            Ok(revisions.accepted_position)
+        })?;
+        Ok(AcceptedPosition {
+            session: Arc::clone(self),
+            revision: reserved.revision(),
+            position,
+            progress,
+        })
+    }
+}
+
+/// An accepted logical mutation bound to the issuing session. Retry this
+/// value after a storage failure; accepting it again would give it a new order.
+#[derive(Debug)]
+pub struct AcceptedPosition {
+    session: Arc<ReadingSession>,
+    revision: Revision,
+    position: Box<RawValue>,
+    progress: Option<BookProgress>,
+}
+
+impl AcceptedPosition {
+    pub fn commit(&self) -> io::Result<Commit> {
+        self.session.edit(|data, revisions| {
+            if revisions.accepted_position != self.revision {
+                return Err(io::Error::other(StaleRevision {
+                    expected: self.revision,
+                    current: revisions.accepted_position,
+                }));
+            }
+            if revisions.position == self.revision {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "reading position was already committed",
+                ));
+            }
+            data.position = Some(self.position.clone());
+            data.progress = self.progress;
+            revisions.position = self.revision;
+            Ok(self.revision)
+        })
     }
 }
 

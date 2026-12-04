@@ -78,6 +78,13 @@ impl Publication {
         with_package(path, Self::from_package)
     }
 
+    /// Parse an EPUB from the caller's already authorized, read-pinned handle.
+    /// The caller owns filesystem authorization for this entry point.
+    #[cfg(windows)]
+    pub fn open_authorized(file: std::fs::File) -> Result<Self> {
+        inspect_package(Container::from_file(file)?, Self::from_package)
+    }
+
     fn from_package(
         container: Container,
         package_path: String,

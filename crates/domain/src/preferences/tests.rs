@@ -3,6 +3,7 @@ use std::{
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::Path,
     process::{Command, Stdio},
+    sync::Arc,
 };
 
 use windows_sys::Win32::{
@@ -11,7 +12,10 @@ use windows_sys::Win32::{
 };
 
 use super::*;
-use crate::reading_records::ReadingRecords;
+use crate::reading_records::{ReadingRecords, ReadingSession};
+use epub::location::{
+    Address, Boundary, Endpoint, Location, RecoveryContext, TextProjection, VerifiedPoint,
+};
 
 const CHILD_ROOT: &str = "ARCHEION_TEST_COMPETING_WRITER_ROOT";
 
@@ -28,8 +32,15 @@ fn a_competing_process_cannot_write_a_locked_store() {
     fs::create_dir(fixture.path().join("archive")).unwrap();
     let locked_path = fixture.path().join("locked-archive");
     fs::create_dir(&locked_path).unwrap();
+    for root in [&locked_path, &fixture.path().join("archive")] {
+        fs::write(
+            root.join("book.epub"),
+            include_bytes!("../../tests/fixtures/original.epub"),
+        )
+        .unwrap();
+    }
     let locked_archive = ReadingRecords::open(&locked_path).unwrap();
-    locked_archive.set_last_opened("book", 57).unwrap();
+    ready(&locked_archive, "book").record_opened(57).unwrap();
     let record_lock = fs::OpenOptions::new()
         .read(true)
         .share_mode(0)
@@ -112,12 +123,36 @@ fn competing_writer_child(root: &Path) {
         .update(PreferenceChange::ConfirmDestructiveActions(false))
         .unwrap();
     assert!(!development.read().unwrap().confirm_destructive_actions);
-    let locked = ReadingRecords::open(&root.join("locked-archive")).unwrap();
-    let conflict = locked.set_last_opened("book", 98).unwrap_err();
+    let locked_path = root.join("locked-archive");
+    let locked = ReadingRecords::open(&locked_path).unwrap();
+    let conflict = ready(&locked, "book").record_opened(98).unwrap_err();
     assert_eq!(
         conflict.raw_os_error(),
         Some(ERROR_SHARING_VIOLATION as i32)
     );
-    let archive = ReadingRecords::open(&root.join("archive")).unwrap();
-    archive.set_last_opened("other book", 73).unwrap();
+    let archive_path = root.join("archive");
+    let archive = ReadingRecords::open(&archive_path).unwrap();
+    ready(&archive, "other book").record_opened(73).unwrap();
+}
+
+fn ready(store: &ReadingRecords, book: &str) -> Arc<ReadingSession> {
+    let (mut publication, opening) = store.open_managed(book, Path::new("book.epub")).unwrap();
+    let start = Location::new(
+        book,
+        publication.source_revision().unwrap(),
+        Address::Point(Endpoint {
+            document: publication.spine_document(0).unwrap(),
+            text_revision: TextProjection::from_blocks(["Archeion test publication."])
+                .unwrap()
+                .revision(),
+            boundary: Boundary::Text(0),
+        }),
+        RecoveryContext::default(),
+    )
+    .unwrap();
+    let verified = VerifiedPoint::verify(start, &mut publication, |_, _, _| {
+        TextProjection::from_blocks(["Archeion test publication."])
+    })
+    .unwrap();
+    opening.ready(&verified).unwrap()
 }

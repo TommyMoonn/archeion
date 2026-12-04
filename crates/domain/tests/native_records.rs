@@ -1,82 +1,148 @@
 #![cfg(windows)]
 
 use std::{
-    fs,
+    env, fs,
     io::ErrorKind,
-    os::windows::fs::OpenOptionsExt,
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
-    process::Command,
+    process::{self, Command, Stdio},
+    sync::Arc,
+    thread,
 };
 
 use domain::{
     UnsupportedSchemaVersion,
     durable_commit::StaleRevision,
+    operation_targets::ChangedTarget,
     preferences::{Installation, PreferenceChange, PreferencesStore},
-    reading_records::ReadingRecords,
+    reading_records::{BookLayout, BookProgress, ReadingRecords, ReadingSession},
 };
-use epub::location::{
-    Address, Boundary, DocumentIdentity, DocumentOrigin, Endpoint, Location, RecoveryContext,
-    SourceRevision, TextProjection,
+use epub::{
+    Publication,
+    location::{
+        Address, Boundary, Endpoint, Location, RecoveryContext, Resolution, TextProjection,
+        VerifiedPoint,
+    },
 };
 use tempfile::tempdir;
+use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
 
 #[test]
 fn reading_position_and_open_time_survive_independent_edits_and_archive_move() {
     let fixture = tempdir().unwrap();
     let archive = fixture.path().join("original");
     fs::create_dir(&archive).unwrap();
-    fs::write(archive.join("book.epub"), b"source bytes").unwrap();
+    let mut publication = fixture_book(&archive);
+    fs::write(archive.join("other.epub"), ORIGINAL).unwrap();
     let original = ReadingRecords::open(&archive).unwrap();
     let other_handle = ReadingRecords::open(&archive).unwrap();
     let book = "archive book/identity";
     assert!(original.read(book).unwrap().is_none());
-    let position = point(book, "ch1".into());
-    let old_position = original.snapshot(book).unwrap();
-    let other_field = other_handle.snapshot(book).unwrap();
-    let other_book = original.snapshot("other book").unwrap();
-    other_field.set_position(&position).unwrap();
-    old_position.set_last_opened(2026).unwrap();
-    other_book.set_last_opened(73).unwrap();
-    let stale = old_position
-        .set_position(&point(book, "outdated".into()))
-        .unwrap_err();
+    let early_point = point(&mut publication, book, 16);
+    let position = point(&mut publication, book, 9);
+    let first = ready(&original, book);
+    let second = ready(&other_handle, book);
+    let (mut other_publication, other_opening) = original
+        .open_managed("other book", Path::new("other.epub"))
+        .unwrap();
+    let other_book = other_opening
+        .ready(&point(&mut other_publication, "other book", 0))
+        .unwrap();
+    let older = first.accept_position(&early_point, None).unwrap();
+    let newer = second
+        .accept_position(&position, Some(BookProgress::try_from(3400).unwrap()))
+        .unwrap();
+    first.record_opened(2026).unwrap();
+    second.record_opened(2025).unwrap();
+    first.set_layout(BookLayout::Publisher).unwrap();
+    other_book.record_opened(73).unwrap();
+    assert!(other_book.accept_position(&position, None).is_err());
+    drop((first, second, other_book));
+    drop((original, other_handle, publication, other_publication));
+    thread::spawn(move || newer.commit().unwrap())
+        .join()
+        .unwrap();
+    let stale = thread::spawn(move || older.commit().unwrap_err())
+        .join()
+        .unwrap();
     assert!(stale.get_ref().unwrap().is::<StaleRevision>());
-    assert!(other_handle.set_position("other book", &position).is_err());
-    drop((original, other_handle));
 
     let moved = fixture.path().join("moved");
     fs::rename(&archive, &moved).unwrap();
     let reopened = ReadingRecords::open(&moved).unwrap();
     let actual = reopened.read(book).unwrap().unwrap();
     assert_eq!(actual.last_opened_at_ms, Some(2026));
-    assert_eq!(actual.position.as_ref(), Some(&position));
-    assert_eq!(actual.position.unwrap().source_revision().digest(), [7; 32]);
+    assert_eq!(actual.position.as_ref(), Some(position.location()));
+    assert_eq!(actual.progress.unwrap().basis_points(), 3400);
+    assert_eq!(actual.layout, BookLayout::Publisher);
+    assert!(!actual.has_unsettled_position());
+    let mut publication = Publication::open(&moved.join("book.epub")).unwrap();
+    assert!(matches!(
+        resolve_saved(&actual.position.unwrap(), &mut publication, book),
+        Resolution::Valid(restored) if &restored == position.location()
+    ));
     let other = reopened.read("other book").unwrap().unwrap();
     assert_eq!(other.last_opened_at_ms, Some(73));
     assert!(other.position.is_none());
-    assert_eq!(fs::read(moved.join("book.epub")).unwrap(), b"source bytes");
+    assert_eq!(other.layout, BookLayout::Archeion);
+    assert_eq!(fs::read(moved.join("book.epub")).unwrap(), ORIGINAL);
 }
 
 #[test]
-fn reading_record_accepts_a_large_location_supported_by_the_epub_codec() {
+fn reading_record_retains_a_large_prior_location_for_recovery() {
     let fixture = tempdir().unwrap();
+    let mut publication = fixture_book(fixture.path());
     let store = ReadingRecords::open(fixture.path()).unwrap();
-    let position = point("large point", "x".repeat(1024 * 1024 + 1));
-    store.set_position("large point", &position).unwrap();
+    let original = raw_point(&mut publication, "large point", 9);
+    let Address::Point(mut endpoint) = original.address().clone() else {
+        panic!("expected fixture point");
+    };
+    endpoint.document.resource_id = "x".repeat(1024 * 1024 + 1);
+    let position = Location::new(
+        original.publication(),
+        original.source_revision(),
+        Address::Point(endpoint),
+        original.context().clone(),
+    )
+    .unwrap();
+    ready(&store, "large point").record_opened(1).unwrap();
+    let path = reading_file(fixture.path());
+    let previous = serde_json::to_vec(&serde_json::json!({
+        "version": 2,
+        "data": {
+            "book_id": "large point",
+            "last_opened_at_ms": 1,
+            "position": serde_json::from_slice::<serde_json::Value>(&position.encode().unwrap()).unwrap()
+        },
+        "revisions": { "last_opened": 1, "position": 1 }
+    })).unwrap();
+    fs::write(&path, &previous).unwrap();
+    assert!(matches!(
+        resolve_saved(&position, &mut publication, "large point"),
+        Resolution::Invalid
+    ));
+    assert!(
+        VerifiedPoint::verify(position.clone(), &mut publication, |_, _, _| {
+            panic!("an unknown resource must be rejected before projection")
+        })
+        .is_err()
+    );
     assert_eq!(
         store.read("large point").unwrap().unwrap().position,
         Some(position)
     );
+    assert_eq!(fs::read(path).unwrap(), previous);
 }
 
 #[test]
 fn reading_record_rejects_blank_book_identity_before_creating_a_record() {
     let fixture = tempdir().unwrap();
+    fixture_book(fixture.path());
     let store = ReadingRecords::open(fixture.path()).unwrap();
-    assert_eq!(
-        store.set_last_opened(" \u{2003}", 9).unwrap_err().kind(),
-        ErrorKind::InvalidData
-    );
+    assert!(matches!(
+        store.open_managed(" \u{2003}", Path::new("book.epub")),
+        Err(error) if error.kind() == ErrorKind::InvalidData
+    ));
     let directory = fixture.path().join(".archeion-native/records");
     assert!(!fs::read_dir(directory).unwrap().any(|entry| {
         entry
@@ -87,29 +153,299 @@ fn reading_record_rejects_blank_book_identity_before_creating_a_record() {
     }));
 }
 
-fn point(book: &str, resource_id: String) -> Location {
-    let projection = TextProjection::from_blocks(["Alpha"]).unwrap();
+const ORIGINAL: &[u8] = include_bytes!("fixtures/original.epub");
+const REPLACEMENT: &[u8] = include_bytes!("fixtures/replacement.epub");
+const CHAPTER: &str = "Archeion test publication.";
+
+fn fixture_book(root: &Path) -> Publication {
+    let path = root.join("book.epub");
+    fs::write(&path, ORIGINAL).unwrap();
+    Publication::open(&path).unwrap()
+}
+
+fn ready(store: &ReadingRecords, book: &str) -> Arc<ReadingSession> {
+    let (mut publication, opening) = store.open_managed(book, Path::new("book.epub")).unwrap();
+    opening.ready(&point(&mut publication, book, 0)).unwrap()
+}
+
+fn point(publication: &mut Publication, book: &str, scalar: u32) -> VerifiedPoint {
+    let location = raw_point(publication, book, scalar);
+    VerifiedPoint::verify(location, publication, |_, _, _| {
+        TextProjection::from_blocks([CHAPTER])
+    })
+    .unwrap()
+}
+
+fn raw_point(publication: &mut Publication, book: &str, scalar: u32) -> Location {
     Location::new(
         book,
-        SourceRevision::from_digest([7; 32]),
+        publication.source_revision().unwrap(),
         Address::Point(Endpoint {
-            document: DocumentIdentity {
-                package_member: "OPS/package.opf".into(),
-                origin: DocumentOrigin::Spine {
-                    idref: "ch1".into(),
-                },
-                resource_id,
-                member: "OPS/ch1.xhtml".into(),
-            },
-            text_revision: projection.revision(),
-            boundary: Boundary::Text(3),
+            document: publication.spine_document(0).unwrap(),
+            text_revision: TextProjection::from_blocks([CHAPTER]).unwrap().revision(),
+            boundary: Boundary::Text(scalar),
         }),
-        RecoveryContext {
-            before: "Alp".into(),
-            after: "ha".into(),
-        },
+        RecoveryContext::default(),
     )
     .unwrap()
+}
+
+fn resolve_saved(position: &Location, publication: &mut Publication, book: &str) -> Resolution {
+    position.resolve(publication, Some(book), None, |publication, document, _| {
+        let bytes = publication.read_resource(&document.resource_id)?;
+        let xhtml = std::str::from_utf8(&bytes)?;
+        let text = xhtml
+            .split_once("<p>")
+            .unwrap()
+            .1
+            .split_once("</p>")
+            .unwrap()
+            .0;
+        assert_eq!(text, CHAPTER);
+        TextProjection::from_blocks([text])
+    })
+}
+
+#[test]
+fn managed_scope_and_exact_source_evidence_guard_position_writes() {
+    let fixture = tempdir().unwrap();
+    let archive = fixture.path().join("archive");
+    let other_archive = fixture.path().join("other");
+    fs::create_dir(&archive).unwrap();
+    fs::create_dir(&other_archive).unwrap();
+    let mut publication = fixture_book(&archive);
+    let temporary = fixture_book(&other_archive);
+    let store = ReadingRecords::open(&archive).unwrap();
+    let other_store = ReadingRecords::open(&other_archive).unwrap();
+    let book = "same-archive-local-id";
+    let baseline = point(&mut publication, book, 9);
+    let this_reader = ready(&store, book);
+    this_reader
+        .accept_position(&baseline, None)
+        .unwrap()
+        .commit()
+        .unwrap();
+    let record_file = reading_file(&archive);
+    let previous = fs::read(&record_file).unwrap();
+
+    let invalid_boundary = raw_point(&mut publication, book, 99_999);
+    assert!(
+        VerifiedPoint::verify(invalid_boundary, &mut publication, |_, _, _| {
+            TextProjection::from_blocks([CHAPTER])
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read(&record_file).unwrap(), previous);
+    assert!(!store.read(book).unwrap().unwrap().has_unsettled_position());
+
+    // Opening and closing a source without an accepted position makes no edit.
+    let opening = store.open_managed(book, Path::new("book.epub")).unwrap();
+    drop(opening);
+    fs::write(archive.join("broken.epub"), b"not an EPUB").unwrap();
+    assert!(store.open_managed(book, Path::new("broken.epub")).is_err());
+    let (_, wrong_scope) = store
+        .open_managed("another-book", Path::new("book.epub"))
+        .unwrap();
+    assert!(wrong_scope.ready(&baseline).is_err());
+    // A temporary source cannot use its absolute path or escape a managed root.
+    for outside in [
+        other_archive.join("book.epub"),
+        PathBuf::from("../other/book.epub"),
+    ] {
+        assert!(store.open_managed(book, &outside).is_err());
+    }
+    drop(temporary);
+    let foreign = ready(&other_store, book);
+    foreign.record_opened(88).unwrap();
+    foreign.set_layout(BookLayout::Publisher).unwrap();
+    assert_eq!(fs::read(&record_file).unwrap(), previous);
+    assert!(BookProgress::try_from(10_001).is_err());
+
+    let moved_to = archive.join("old.epub");
+    let path = archive.join("book.epub");
+    let next = point(&mut publication, book, 17);
+    let accepted = this_reader.accept_position(&next, None).unwrap();
+    drop(publication);
+    fs::rename(&path, &moved_to).unwrap();
+    fs::write(&path, REPLACEMENT).unwrap();
+    assert!(
+        accepted
+            .commit()
+            .unwrap_err()
+            .get_ref()
+            .unwrap()
+            .is::<ChangedTarget>()
+    );
+    assert!(this_reader.set_layout(BookLayout::Publisher).is_err());
+    assert!(this_reader.record_opened(99).is_err());
+    assert!(this_reader.accept_position(&next, None).is_err());
+    drop((accepted, this_reader, store));
+
+    let mut replacement = Publication::open(&path).unwrap();
+    let reopened = ReadingRecords::open(&archive).unwrap();
+    let opened = ready(&reopened, book);
+    let active = reopened.read(book).unwrap().unwrap();
+    assert!(active.has_unsettled_position());
+    let saved = active.position.unwrap();
+    assert_eq!(&saved, baseline.location());
+    assert!(
+        opened
+            .accept_position(&baseline, None)
+            .unwrap_err()
+            .get_ref()
+            .unwrap()
+            .is::<ChangedTarget>()
+    );
+    assert!(matches!(
+        resolve_saved(&saved, &mut replacement, book),
+        Resolution::Unresolved
+    ));
+    assert_eq!(active.layout, BookLayout::Archeion);
+    assert!(active.last_opened_at_ms.is_none());
+    assert_eq!(fs::read(path).unwrap(), REPLACEMENT);
+    assert_eq!(fs::read(moved_to).unwrap(), ORIGINAL);
+    assert_eq!(
+        other_store.read(book).unwrap().unwrap().last_opened_at_ms,
+        Some(88)
+    );
+}
+
+#[test]
+fn failed_position_publication_can_retry_with_the_same_acceptance() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let mut publication = fixture_book(root);
+    let store = ReadingRecords::open(root).unwrap();
+    let reader = ready(&store, "book");
+    let baseline = point(&mut publication, "book", 9);
+    let last = point(&mut publication, "book", 0);
+    reader
+        .accept_position(&baseline, None)
+        .unwrap()
+        .commit()
+        .unwrap();
+    let accepted = reader
+        .accept_position(&last, Some(BookProgress::try_from(0).unwrap()))
+        .unwrap();
+    let path = reading_file(root);
+    let previous = fs::read(&path).unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    assert!(accepted.commit().is_err());
+    assert_eq!(fs::read(&path).unwrap(), previous);
+    let draft_path = path.with_file_name("records.pending");
+    let draft = fs::read(&draft_path).unwrap();
+    drop(lock);
+    let reopened = ReadingRecords::open(root).unwrap();
+    let record = reopened.read("book").unwrap().unwrap();
+    assert!(record.has_unsettled_position());
+    assert_eq!(record.position.as_ref(), Some(baseline.location()));
+    ready(&reopened, "book")
+        .set_layout(BookLayout::Publisher)
+        .unwrap();
+    assert_eq!(
+        fs::read(path.with_file_name("records.interrupted")).unwrap(),
+        draft
+    );
+    assert!(!draft_path.exists());
+    accepted.commit().unwrap();
+    assert!(accepted.commit().is_err());
+    let record = reopened.read("book").unwrap().unwrap();
+    assert!(!record.has_unsettled_position());
+    assert_eq!(record.position.as_ref(), Some(last.location()));
+    assert_eq!(record.progress.unwrap().basis_points(), 0);
+    assert_eq!(record.layout, BookLayout::Publisher);
+}
+
+fn reading_file(root: &Path) -> PathBuf {
+    fs::read_dir(root.join(".archeion-native/records"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("reading-")
+        })
+        .unwrap()
+}
+
+#[test]
+fn position_order_survives_a_competing_process_exit() {
+    const ROOT: &str = "ARCHEION_TEST_READING_CHILD_ROOT";
+    const PUBLISH: &str = "ARCHEION_TEST_READING_CHILD_PUBLISH";
+    const EXIT: i32 = 83;
+    if let Some(root) = env::var_os(ROOT) {
+        let store = ReadingRecords::open(Path::new(&root)).unwrap();
+        let (mut publication, opening) =
+            store.open_managed("book", Path::new("book.epub")).unwrap();
+        let position = point(&mut publication, "book", 4);
+        let ready = opening.ready(&position).unwrap();
+        let accepted = ready.accept_position(&position, None).unwrap();
+        if env::var_os(PUBLISH).is_some() {
+            accepted.commit().unwrap();
+        }
+        process::exit(EXIT);
+    }
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let mut publication = fixture_book(root);
+    let store = ReadingRecords::open(root).unwrap();
+    let reader = ready(&store, "book");
+    let baseline = point(&mut publication, "book", 9);
+    let older = point(&mut publication, "book", 16);
+    let newest = point(&mut publication, "book", 4);
+    reader
+        .accept_position(&baseline, None)
+        .unwrap()
+        .commit()
+        .unwrap();
+    let queued = reader.accept_position(&older, None).unwrap();
+    for publish in [false, true] {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "position_order_survives_a_competing_process_exit",
+            ])
+            .env(ROOT, root)
+            .env_remove(PUBLISH)
+            .stdin(Stdio::null());
+        if publish {
+            command.env(PUBLISH, "1");
+        }
+        let mut child = command.spawn().unwrap();
+        // SAFETY: The child owns the live process handle throughout the wait.
+        let wait = unsafe { WaitForSingleObject(child.as_raw_handle(), 10_000) };
+        if wait != WAIT_OBJECT_0 {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("reading writer did not exit within 10 seconds ({wait})");
+        }
+        assert_eq!(child.wait().unwrap().code(), Some(EXIT));
+        assert!(
+            queued
+                .commit()
+                .unwrap_err()
+                .get_ref()
+                .unwrap()
+                .is::<StaleRevision>()
+        );
+        let reopened = ReadingRecords::open(root).unwrap();
+        let record = reopened.read("book").unwrap().unwrap();
+        assert_eq!(record.has_unsettled_position(), !publish);
+        assert_eq!(
+            record.position.as_ref(),
+            Some(if publish {
+                newest.location()
+            } else {
+                baseline.location()
+            })
+        );
+    }
 }
 
 #[test]
@@ -222,7 +558,9 @@ fn unsupported_and_corrupt_records_are_preserved() {
 #[test]
 fn newer_store_refuses_even_previously_open_handles_and_missing_records() {
     let fixture = tempdir().unwrap();
+    fixture_book(fixture.path());
     let records = ReadingRecords::open(fixture.path()).unwrap();
+    let reader = ready(&records, "new book");
     let directory = fixture.path().join(".archeion-native/records");
     let schema = directory.join("schema.json");
     let newer = br#"{"version":3,"future_configuration":true}"#;
@@ -236,7 +574,7 @@ fn newer_store_refuses_even_previously_open_handles_and_missing_records() {
         ErrorKind::Unsupported
     );
     assert_eq!(
-        records.set_last_opened("new book", 9).unwrap_err().kind(),
+        reader.record_opened(9).unwrap_err().kind(),
         ErrorKind::Unsupported
     );
     assert_eq!(fs::read(schema).unwrap(), newer);
@@ -293,29 +631,27 @@ fn preference_open_distinguishes_absence_corruption_and_inaccessibility() {
 fn reading_upgrade_preserves_records_and_prefers_current_over_recovery() {
     let fixture = tempdir().unwrap();
     let root = fixture.path();
+    let mut publication = fixture_book(root);
     let records = ReadingRecords::open(root).unwrap();
-    let chapter = point("book", "ch1".into());
-    records.set_position("book", &chapter).unwrap();
-    records.set_last_opened("book", 271).unwrap();
+    let chapter = point(&mut publication, "book", 9);
+    let reader = ready(&records, "book");
+    reader
+        .accept_position(&chapter, None)
+        .unwrap()
+        .commit()
+        .unwrap();
+    reader.record_opened(271).unwrap();
+    drop(reader);
     drop(records);
 
     let directory = root.join(".archeion-native/records");
-    let reading_file = fs::read_dir(&directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("reading-")
-        })
-        .unwrap();
+    let reading_file = reading_file(root);
     let original = serde_json::to_vec(&serde_json::json!({
         "version": 1,
         "data": {
             "book_id": "book",
             "last_opened_at_ms": 271,
-            "position": serde_json::from_slice::<serde_json::Value>(&chapter.encode().unwrap()).unwrap()
+            "position": serde_json::from_slice::<serde_json::Value>(&chapter.location().encode().unwrap()).unwrap()
         }
     }))
     .unwrap();
@@ -338,9 +674,17 @@ fn reading_upgrade_preserves_records_and_prefers_current_over_recovery() {
     assert_eq!(fs::read(&schema).unwrap(), current);
     assert_eq!(fs::read(&recovery).unwrap(), prior);
     let restored = upgraded.read("book").unwrap().unwrap();
-    assert_eq!(restored.position, Some(chapter));
+    assert_eq!(restored.position.as_ref(), Some(chapter.location()));
     assert_eq!(restored.last_opened_at_ms, Some(271));
     assert_eq!(fs::read(&reading_file).unwrap(), original);
+
+    let mut v2: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    v2["version"] = 2.into();
+    v2["revisions"] = serde_json::json!({ "last_opened": 7, "position": 4 });
+    let v2 = serde_json::to_vec(&v2).unwrap();
+    fs::write(&reading_file, &v2).unwrap();
+    assert_eq!(upgraded.read("book").unwrap().unwrap(), restored);
+    assert_eq!(fs::read(&reading_file).unwrap(), v2);
 
     // An inaccessible obsolete copy cannot override valid current data.
     let deny = fs::OpenOptions::new()
@@ -349,10 +693,18 @@ fn reading_upgrade_preserves_records_and_prefers_current_over_recovery() {
         .open(&recovery)
         .unwrap();
     let reopened = ReadingRecords::open(root).unwrap();
-    reopened.set_last_opened("book", 314).unwrap();
+    ready(&reopened, "book").record_opened(314).unwrap();
     let edited = reopened.read("book").unwrap().unwrap();
     assert_eq!(edited.last_opened_at_ms, Some(314));
     assert_eq!(edited.position, restored.position);
+    assert_eq!(edited.layout, BookLayout::Archeion);
+    assert!(edited.progress.is_none());
+    assert!(!edited.has_unsettled_position());
+    let upgraded: serde_json::Value =
+        serde_json::from_slice(&fs::read(&reading_file).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 3);
+    assert_eq!(upgraded["revisions"]["position"], 4);
+    assert_eq!(upgraded["revisions"]["accepted_position"], 4);
     drop(deny);
     assert_eq!(fs::read(&recovery).unwrap(), prior);
 }

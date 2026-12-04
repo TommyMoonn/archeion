@@ -242,9 +242,9 @@ version 2 independently of the parent directory's `layout` marker. It identifies
 the store as `preferences` or `reading` and declares record baseline 1. Each JSON
 record carries its own `version` and `data`. Since record version 2,
 `revisions` contains a required unsigned counter for each writable field.
-Reading records still write version 2. Preferences write version 4. Version 3
-added the native preference fields, and version 4 adds shortcut overrides and
-their counters. Version 1 starts counters at zero. Native
+Reading records write version 3. Preferences write version 4. Preference
+version 3 added the native preference fields, and version 4 adds shortcut
+overrides and their counters. Version 1 starts counters at zero. Native
 preference records at versions 1 and 2 still require their two saved booleans,
 and version 2 requires both counters. The reader supplies defaults and zero
 counters only for the newly introduced fields. The original bytes stay active
@@ -253,7 +253,7 @@ until the next successful commit.
 | File under `records/` | Owner and data |
 | --- | --- |
 | `preferences.json` | One per native installation. General, Window, Appearance, Library, Import, Storage, Reader, and shortcut resets have separate scopes. Books, Folders, and Series have independent view, sort, and card size fields. |
-| `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. Missing and null optional fields represent no saved value. |
+| `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. `progress` is an optional measured value from 0 to 10,000 basis points for that source revision. `layout` is `archeion` or `publisher`. Missing and null optional fields represent no saved value. |
 
 Book IDs come from the archive's identity owner and are case-sensitive. They
 never serve as filesystem paths. The position field embeds Branch B's encoding
@@ -262,6 +262,27 @@ positions against the current publication before use and retain unresolved
 positions as durable data. Preferences are bounded at 1 MiB. Each reading
 record is bounded by the EPUB codec's 64 MiB payload limit plus 8 KiB for the
 record envelope and book identity.
+
+Reading versions 1 and 2 open with Archeion layout, unknown measured progress,
+and the committed position revision as the last accepted revision. Opening
+preserves their bytes until a successful edit. To write through
+`ReadingRecords`, the archive identity owner supplies its tracked book ID and
+path. The consumer opens through that authorization and admits its usable
+initial point before receiving a writing capability. Verify each candidate
+point against the publication and its semantic text projection before
+admission or acceptance. Last-opened history
+advances monotonically by the supplied timestamp. Per-book layout is an
+independent edit.
+
+Reserve each accepted position before deferring its publication. The archive
+store lock orders reservations across windows and processes. A reservation
+advances `accepted_position` while keeping the previous durable position and
+progress. Only the current reservation can set both values and advance
+`position` to match. A retry uses the original accepted update. A gap after
+restart means a newer update remained unsettled, so the previous value remains
+available along with the unsettled outcome. Resolve that saved point using
+the current EPUB and projection. If source reconciliation is unresolved,
+retain the point and keep its previous measurement out of current progress.
 
 The native defaults table in the migration functional specification supplies
 the schema defaults. The Rust preference model defines the stored snake-case

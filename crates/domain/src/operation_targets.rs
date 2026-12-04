@@ -29,7 +29,8 @@ use windows_sys::{
 };
 
 use crate::archive_storage::{
-    LAYOUT_V1, NATIVE_METADATA, is_archive_storage_name, open_layout, same_name,
+    LAYOUT_V1, NATIVE_METADATA, is_archive_storage_name, open_layout, open_owned_directory,
+    same_name,
     windows::{final_path, local_drive, open_at, open_volume, valid_prefix, verify_leaf},
 };
 
@@ -89,6 +90,21 @@ impl ArchiveTargets {
 
     pub fn inspect_epub(&self, path: &Path) -> io::Result<AuthorizedExisting> {
         self.inspect(path, Kind::Epub)
+    }
+
+    pub(crate) fn open_metadata(&self) -> io::Result<File> {
+        let directories = self.path.open(0)?;
+        if identity(&directories.current)? != self.identity {
+            return Err(changed_target());
+        }
+        open_owned_directory(&directories.current, NATIVE_METADATA, LAYOUT_V1)
+    }
+
+    pub(crate) fn reading_epub(
+        &self,
+        path: &Path,
+    ) -> io::Result<(ExistingTarget, AuthorizedExisting)> {
+        ExistingTarget::capture_open(self.location(path, Kind::Epub)?, Access::Read)
     }
 
     pub fn inspect_folder(&self, path: &Path) -> io::Result<AuthorizedExisting> {
@@ -173,16 +189,26 @@ impl ExistingTarget {
     }
 
     fn capture(location: Location, access: Access) -> io::Result<Self> {
+        Ok(Self::capture_open(location, access)?.0)
+    }
+
+    fn capture_open(location: Location, access: Access) -> io::Result<(Self, AuthorizedExisting)> {
         let directories = location.open_parents(0)?;
         let parents = directories.identities()?;
         let file = location.open_existing(&directories.current, access)?;
         let revision = revision(&file, location.kind, access)?;
-        Ok(Self {
-            location,
-            parents,
-            revision,
-            access,
-        })
+        Ok((
+            Self {
+                location,
+                parents,
+                revision,
+                access,
+            },
+            AuthorizedExisting {
+                file,
+                _directories: Some(directories),
+            },
+        ))
     }
 
     /// Recheck the actual directory chain and selected revision at execution time.
@@ -682,11 +708,20 @@ fn invalid_path() -> io::Error {
     )
 }
 
-fn changed_target() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "operation target changed after selection",
-    )
+/// A previously authorized filesystem target no longer matches its captured identity or revision.
+#[derive(Debug)]
+pub struct ChangedTarget;
+
+impl std::fmt::Display for ChangedTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("operation target changed after selection")
+    }
+}
+
+impl std::error::Error for ChangedTarget {}
+
+pub(crate) fn changed_target() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, ChangedTarget)
 }
 
 #[cfg(test)]

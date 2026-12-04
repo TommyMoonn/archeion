@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Publication, container::valid_entry_path, xml::MAX_XML_BYTES};
 
 pub use projection::TextProjection;
-pub use resolution::{Resolution, SourceTransition};
+pub use resolution::{Resolution, SourceTransition, VerifiedPoint};
 
 const VERSION: u16 = 1;
 /// Maximum UTF-8 JSON payload accepted by the v1 location codec.
