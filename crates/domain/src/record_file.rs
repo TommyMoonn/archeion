@@ -9,13 +9,17 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::archive_storage::{
-    open_marked_directory,
-    windows::{OpenMode, discard_staged, open_relative, rename_staged, verify_leaf},
+use crate::{
+    archive_storage::{
+        open_marked_directory,
+        windows::{OpenMode, discard_staged, open_relative, rename_staged, verify_leaf},
+    },
+    durable_commit::{Commit, Revision},
 };
 
 const STORE_VERSION: u64 = 2;
-const RECORD_VERSION: u64 = 1;
+const BASE_RECORD_VERSION: u64 = 1;
+const RECORD_VERSION: u64 = 2;
 const MAX_SCHEMA_BYTES: usize = 4096;
 const RECORD_STAGE: &str = "records.pending";
 const RECORD_DRAFT: &str = "records.interrupted";
@@ -74,11 +78,20 @@ struct Schema {
     record_version: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PriorRecord<T> {
+    #[serde(rename = "version")]
+    _version: u64,
+    data: T,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Record<T> {
+pub(crate) struct Record<T, R> {
     version: u64,
-    data: T,
+    pub(crate) data: T,
+    pub(crate) revisions: R,
 }
 
 #[derive(Debug)]
@@ -96,7 +109,7 @@ impl RecordDirectory {
         let initial = serde_json::to_vec(&Schema {
             version: STORE_VERSION,
             store: kind,
-            record_version: RECORD_VERSION,
+            record_version: BASE_RECORD_VERSION,
         })
         .map_err(invalid)?;
         let directory = open_marked_directory(parent, "records", SCHEMA, &initial)?;
@@ -122,36 +135,44 @@ impl RecordDirectory {
         Ok(())
     }
 
-    pub(crate) fn read<T: DeserializeOwned>(
+    pub(crate) fn read<T: DeserializeOwned, R: Default + DeserializeOwned>(
         &self,
         name: &str,
         max_bytes: usize,
-    ) -> io::Result<Option<T>> {
+    ) -> io::Result<Option<Record<T, R>>> {
         self.check_current()?;
         read_record(&self.directory, name, max_bytes)
     }
 
-    pub(crate) fn edit<T: DeserializeOwned + Serialize>(
+    pub(crate) fn edit<T, R>(
         &self,
         name: &str,
         max_bytes: usize,
-        change: impl FnOnce(Option<T>) -> io::Result<T>,
-    ) -> io::Result<()> {
+        change: impl FnOnce(Option<Record<T, R>>) -> io::Result<(T, R, Revision)>,
+    ) -> io::Result<Commit>
+    where
+        T: DeserializeOwned + Serialize,
+        R: Default + DeserializeOwned + Serialize,
+    {
         self.check_current()?;
         let _lock = lock(&self.directory)?;
         let current = self.read(name, max_bytes)?;
         let replace = current.is_some();
-        let data = change(current)?;
+        let (data, revisions, revision) = change(current)?;
         let bytes = serde_json::to_vec(&Record {
             version: RECORD_VERSION,
             data,
+            revisions,
         })
         .map_err(invalid)?;
         if bytes.len() > max_bytes {
             return Err(invalid("native record exceeds its size limit"));
         }
         retain_interrupted_record(&self.directory)?;
-        publish(&self.directory, RECORD_STAGE, name, &bytes, replace)
+        publish(&self.directory, RECORD_STAGE, name, &bytes, replace)?;
+        #[cfg(test)]
+        crate::storage_fault::stop_at(name, "record-active");
+        Ok(Commit::new(revision))
     }
 }
 
@@ -183,8 +204,12 @@ fn validate_schema(bytes: &[u8], kind: StoreKind) -> io::Result<()> {
     if schema.version != STORE_VERSION || schema.store != kind {
         return Err(invalid("native store schema does not match this store"));
     }
-    if schema.record_version != RECORD_VERSION {
-        return Err(unsupported("record", schema.record_version, RECORD_VERSION));
+    if schema.record_version != BASE_RECORD_VERSION {
+        return Err(unsupported(
+            "store record baseline",
+            schema.record_version,
+            BASE_RECORD_VERSION,
+        ));
     }
     Ok(())
 }
@@ -212,20 +237,27 @@ fn upgrade_schema(directory: &File, kind: StoreKind, prior: &[u8], next: &[u8]) 
     Ok(())
 }
 
-pub(crate) fn read_record<T: DeserializeOwned>(
+pub(crate) fn read_record<T: DeserializeOwned, R: Default + DeserializeOwned>(
     directory: &File,
     name: &str,
     max_bytes: usize,
-) -> io::Result<Option<T>> {
+) -> io::Result<Option<Record<T, R>>> {
     let Some(bytes) = read_bounded(directory, name, max_bytes)? else {
         return Ok(None);
     };
-    let stored = version(&bytes)?;
-    if stored != RECORD_VERSION {
-        return Err(unsupported("record", stored, RECORD_VERSION));
-    }
-    let record: Record<T> = serde_json::from_slice(&bytes).map_err(invalid)?;
-    Ok(Some(record.data))
+    let record = match version(&bytes)? {
+        BASE_RECORD_VERSION => {
+            let prior: PriorRecord<T> = serde_json::from_slice(&bytes).map_err(invalid)?;
+            Record {
+                version: BASE_RECORD_VERSION,
+                data: prior.data,
+                revisions: R::default(),
+            }
+        }
+        RECORD_VERSION => serde_json::from_slice(&bytes).map_err(invalid)?,
+        stored => return Err(unsupported("record", stored, RECORD_VERSION)),
+    };
+    Ok(Some(record))
 }
 
 fn version(bytes: &[u8]) -> io::Result<u64> {
@@ -251,7 +283,7 @@ fn retain_interrupted_record(directory: &File) -> io::Result<()> {
     let Some(stage) = open_abandoned_stage(directory, RECORD_STAGE)? else {
         return Ok(());
     };
-    // A prior process may have flushed authored changes to this file. Keep
+    // A prior writer may have flushed authored changes to this file. Keep
     // its bytes available for inspection without acknowledging the edit.
     rename_staged(&stage, directory, RECORD_DRAFT, false).map_err(|error| {
         if error.kind() == io::ErrorKind::AlreadyExists {
@@ -285,24 +317,30 @@ fn publish(
     replace: bool,
 ) -> io::Result<()> {
     let mut staged = open_relative(directory, OsStr::new(stage), OpenMode::StageFile)?;
-    let result = staged
-        .write_all(bytes)
-        .and_then(|()| staged.sync_all())
-        .and_then(|()| {
-            #[cfg(test)]
-            crate::storage_fault::stop_at(name, "file-ready");
-            rename_staged(&staged, directory, name, replace)
-        });
-    if let Err(error) = result {
-        if let Err(cleanup) = discard_staged(&staged) {
-            return Err(io::Error::new(
-                error.kind(),
-                format!("record commit failed ({error}) and staging cleanup failed ({cleanup})"),
-            ));
-        }
-        return Err(error);
+    if let Err(error) = staged.write_all(bytes).and_then(|()| staged.sync_all()) {
+        return Err(cleanup_failed_stage(&staged, error));
     }
-    Ok(())
+    #[cfg(test)]
+    crate::storage_fault::stop_at(name, "file-ready");
+    rename_staged(&staged, directory, name, replace).map_err(|error| {
+        if stage == RECORD_STAGE {
+            // The active record is unchanged. Leave the flushed draft for
+            // inspection or retention by a later writer under the store lock.
+            error
+        } else {
+            cleanup_failed_stage(&staged, error)
+        }
+    })
+}
+
+fn cleanup_failed_stage(staged: &File, error: io::Error) -> io::Error {
+    match discard_staged(staged) {
+        Ok(()) => error,
+        Err(cleanup) => io::Error::new(
+            error.kind(),
+            format!("record commit failed ({error}) and staging cleanup failed ({cleanup})"),
+        ),
+    }
 }
 
 fn unsupported(scope: &'static str, stored: u64, supported: u64) -> io::Error {

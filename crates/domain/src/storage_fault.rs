@@ -204,3 +204,31 @@ fn interrupted_records_remain_recoverable_without_overwriting_the_current_record
     assert_eq!(fs::read(&pending).unwrap(), next_draft);
     assert_eq!(reopened.read().unwrap(), loaded);
 }
+
+#[test]
+fn exit_after_record_activation_keeps_the_value_and_refuses_the_older_revision() {
+    let fixture = tempfile::tempdir().unwrap();
+    let store = open(fixture.path());
+    let snapshot = store.snapshot().unwrap();
+    assert!(snapshot.values().confirm_destructive_actions);
+
+    interrupt(fixture.path(), "preferences.json", "record-active");
+
+    let reopened = open(fixture.path());
+    assert!(!reopened.read().unwrap().confirm_destructive_actions);
+    let error = snapshot
+        .update(PreferenceChange::ConfirmDestructiveActions(true))
+        .unwrap_err();
+    assert!(
+        error
+            .get_ref()
+            .unwrap()
+            .is::<crate::durable_commit::StaleRevision>()
+    );
+    snapshot
+        .update(PreferenceChange::AutomaticUpdateChecks(false))
+        .unwrap();
+    let current = reopened.read().unwrap();
+    assert!(!current.confirm_destructive_actions);
+    assert!(!current.automatic_update_checks);
+}

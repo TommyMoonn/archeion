@@ -10,6 +10,7 @@ use std::{
 
 use domain::{
     UnsupportedSchemaVersion,
+    durable_commit::StaleRevision,
     preferences::{Installation, PreferenceChange, PreferencesStore},
     reading_records::ReadingRecords,
 };
@@ -30,9 +31,16 @@ fn reading_position_and_open_time_survive_independent_edits_and_archive_move() {
     let book = "archive book/identity";
     assert!(original.read(book).unwrap().is_none());
     let position = point(book, "ch1".into());
-    original.set_position(book, &position).unwrap();
-    other_handle.set_last_opened(book, 2026).unwrap();
-    original.set_last_opened("other book", 73).unwrap();
+    let old_position = original.snapshot(book).unwrap();
+    let other_field = other_handle.snapshot(book).unwrap();
+    let other_book = original.snapshot("other book").unwrap();
+    other_field.set_position(&position).unwrap();
+    old_position.set_last_opened(2026).unwrap();
+    other_book.set_last_opened(73).unwrap();
+    let stale = old_position
+        .set_position(&point(book, "outdated".into()))
+        .unwrap_err();
+    assert!(stale.get_ref().unwrap().is::<StaleRevision>());
     assert!(other_handle.set_position("other book", &position).is_err());
     drop((original, other_handle));
 
@@ -117,11 +125,32 @@ fn preferences_merge_fields_and_isolate_native_installations() {
     let development = PreferencesStore::open(root, Installation::Development).unwrap();
     assert!(installed.read().unwrap().automatic_update_checks);
     assert!(installed.read().unwrap().confirm_destructive_actions);
-    installed
+    let earlier = installed.snapshot().unwrap();
+    let independent = other.snapshot().unwrap();
+    let first = installed
         .update(PreferenceChange::AutomaticUpdateChecks(false))
         .unwrap();
-    other
+    let second = other
+        .update(PreferenceChange::AutomaticUpdateChecks(true))
+        .unwrap();
+    assert!(second.revision() > first.revision());
+    let path = preferences_dir(root).join("preferences.json");
+    let accepted = fs::read(&path).unwrap();
+    let stale = earlier
+        .update(PreferenceChange::AutomaticUpdateChecks(false))
+        .unwrap_err();
+    let conflict = stale
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<StaleRevision>()
+        .unwrap();
+    assert_eq!(conflict.current, second.revision());
+    assert_eq!(fs::read(path).unwrap(), accepted);
+    independent
         .update(PreferenceChange::ConfirmDestructiveActions(false))
+        .unwrap();
+    installed
+        .update(PreferenceChange::AutomaticUpdateChecks(false))
         .unwrap();
     drop((installed, other));
 
@@ -143,9 +172,9 @@ fn unsupported_and_corrupt_records_are_preserved() {
     let file = preferences_dir(fixture.path()).join("preferences.json");
     for (bytes, kind, expected_version) in [
         (
-            br#"{"version":2,"future_payload":[1,2]}"#.as_slice(),
+            br#"{"version":3,"future_payload":[1,2]}"#.as_slice(),
             ErrorKind::Unsupported,
-            Some(2),
+            Some(3),
         ),
         (
             br#"{"version":0,"old_payload":true}"#,
@@ -162,6 +191,11 @@ fn unsupported_and_corrupt_records_are_preserved() {
             ErrorKind::InvalidData,
             None,
         ),
+        (
+            br#"{"version":2,"data":{"automatic_update_checks":true,"confirm_destructive_actions":true},"revisions":{"automatic_update_checks":1}}"#,
+            ErrorKind::InvalidData,
+            None,
+        ),
     ] {
         fs::write(&file, bytes).unwrap();
         let error = store.read().unwrap_err();
@@ -171,7 +205,7 @@ fn unsupported_and_corrupt_records_are_preserved() {
             .and_then(|err| err.downcast_ref::<UnsupportedSchemaVersion>());
         assert_eq!(
             version.map(|version| (version.stored, version.supported)),
-            expected_version.map(|stored| (stored, 1))
+            expected_version.map(|stored| (stored, 2))
         );
         assert_eq!(
             store
@@ -276,7 +310,16 @@ fn reading_upgrade_preserves_records_and_prefers_current_over_recovery() {
                 .starts_with("reading-")
         })
         .unwrap();
-    let original = fs::read(&reading_file).unwrap();
+    let original = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "data": {
+            "book_id": "book",
+            "last_opened_at_ms": 271,
+            "position": serde_json::from_slice::<serde_json::Value>(&chapter.encode().unwrap()).unwrap()
+        }
+    }))
+    .unwrap();
+    fs::write(&reading_file, &original).unwrap();
     let schema = directory.join("schema.json");
     let current = fs::read(&schema).unwrap();
     let prior = b"{ \"version\": 1 }\n";
@@ -307,10 +350,9 @@ fn reading_upgrade_preserves_records_and_prefers_current_over_recovery() {
         .unwrap();
     let reopened = ReadingRecords::open(root).unwrap();
     reopened.set_last_opened("book", 314).unwrap();
-    assert_eq!(
-        reopened.read("book").unwrap().unwrap().last_opened_at_ms,
-        Some(314)
-    );
+    let edited = reopened.read("book").unwrap().unwrap();
+    assert_eq!(edited.last_opened_at_ms, Some(314));
+    assert_eq!(edited.position, restored.position);
     drop(deny);
     assert_eq!(fs::read(&recovery).unwrap(), prior);
 }
@@ -363,23 +405,77 @@ fn locked_destination_keeps_the_previous_commit_and_permits_a_retry() {
         .unwrap();
     let path = preferences_dir(fixture.path()).join("preferences.json");
     let original = fs::read(&path).unwrap();
+    let snapshot = store.snapshot().unwrap();
     let lock = fs::OpenOptions::new()
         .read(true)
         .share_mode(1)
         .open(&path)
         .unwrap();
     assert!(
-        store
+        snapshot
             .update(PreferenceChange::ConfirmDestructiveActions(false))
             .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), original);
+    let pending = path.with_file_name("records.pending");
+    let retained = path.with_file_name("records.interrupted");
+    let draft = fs::read(&pending).unwrap();
+    let decoded: serde_json::Value = serde_json::from_slice(&draft).unwrap();
+    assert_eq!(decoded["data"]["confirm_destructive_actions"], false);
     drop(lock);
-    store
+    let other = PreferencesStore::open(fixture.path(), Installation::Installed).unwrap();
+    assert!(other.read().unwrap().confirm_destructive_actions);
+    other
+        .update(PreferenceChange::AutomaticUpdateChecks(true))
+        .unwrap();
+    assert_eq!(fs::read(&retained).unwrap(), draft);
+    assert!(!pending.exists());
+    snapshot
         .update(PreferenceChange::ConfirmDestructiveActions(false))
         .unwrap();
     assert!(!store.read().unwrap().confirm_destructive_actions);
-    assert!(!store.read().unwrap().automatic_update_checks);
+    assert!(store.read().unwrap().automatic_update_checks);
+}
+
+#[test]
+fn failed_refresh_retains_acknowledgment_and_the_reopened_commit() {
+    let fixture = tempdir().unwrap();
+    let store = PreferencesStore::open(fixture.path(), Installation::Installed).unwrap();
+    let pending = store.snapshot().unwrap();
+    let commit = pending
+        .update(PreferenceChange::AutomaticUpdateChecks(false))
+        .unwrap();
+    let accepted_revision = commit.revision();
+    let outcome = commit.refresh(|| {
+        let path = preferences_dir(fixture.path()).join("preferences.json");
+        let _lock = fs::OpenOptions::new().read(true).share_mode(0).open(path)?;
+        store.read()
+    });
+    assert_eq!(outcome.refreshed.unwrap_err().raw_os_error(), Some(32));
+    assert_eq!(outcome.commit.revision(), accepted_revision);
+    let reopened = PreferencesStore::open(fixture.path(), Installation::Installed).unwrap();
+    assert!(!reopened.read().unwrap().automatic_update_checks);
+    assert!(reopened.read().unwrap().confirm_destructive_actions);
+}
+
+#[test]
+fn v1_preferences_remain_unchanged_until_a_scoped_commit() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let store = PreferencesStore::open(root, Installation::Installed).unwrap();
+    let file = preferences_dir(root).join("preferences.json");
+    let v1 = br#"{"version":1,"data":{"automatic_update_checks":false,"confirm_destructive_actions":false}}"#;
+    fs::write(&file, v1).unwrap();
+    let original = store.snapshot().unwrap();
+    assert!(!original.values().automatic_update_checks);
+    assert!(!original.values().confirm_destructive_actions);
+    assert_eq!(fs::read(&file).unwrap(), v1);
+    original
+        .update(PreferenceChange::AutomaticUpdateChecks(true))
+        .unwrap();
+    let reopened = PreferencesStore::open(root, Installation::Installed).unwrap();
+    assert!(reopened.read().unwrap().automatic_update_checks);
+    assert!(!reopened.read().unwrap().confirm_destructive_actions);
 }
 
 #[test]

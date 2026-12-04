@@ -9,7 +9,8 @@ use crate::{
         DEVELOPMENT_APPLICATION_ID, NATIVE_APPLICATION_ID, open_owned_directory,
         windows::{OpenMode, open_archive, open_relative, resolved_path, verify_leaf},
     },
-    record_file::{RecordDirectory, StoreKind, read_record},
+    durable_commit::{Commit, Revision},
+    record_file::{Record, RecordDirectory, StoreKind, read_record},
 };
 
 const LAYOUT: &[u8] = b"archeion-native-app-data:1\n";
@@ -47,9 +48,44 @@ impl Default for Preferences {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
 pub enum PreferenceChange {
     AutomaticUpdateChecks(bool),
     ConfirmDestructiveActions(bool),
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Revisions {
+    automatic_update_checks: Revision,
+    confirm_destructive_actions: Revision,
+}
+
+impl Revisions {
+    fn field(&mut self, change: PreferenceChange) -> &mut Revision {
+        match change {
+            PreferenceChange::AutomaticUpdateChecks(_) => &mut self.automatic_update_checks,
+            PreferenceChange::ConfirmDestructiveActions(_) => &mut self.confirm_destructive_actions,
+        }
+    }
+}
+
+/// Values and preconditions from one read of the owning installation.
+pub struct PreferenceSnapshot<'a> {
+    store: &'a PreferencesStore,
+    values: Preferences,
+    revisions: Revisions,
+}
+
+impl PreferenceSnapshot<'_> {
+    pub fn values(&self) -> Preferences {
+        self.values
+    }
+
+    pub fn update(&self, change: PreferenceChange) -> io::Result<Commit> {
+        let mut revisions = self.revisions;
+        self.store.edit(change, Some(*revisions.field(change)))
+    }
 }
 
 #[derive(Debug)]
@@ -80,23 +116,39 @@ impl PreferencesStore {
         let data = open_owned_directory(&app, "data", LAYOUT)?;
         Ok(Self {
             directory: RecordDirectory::open(&data, StoreKind::Preferences, |directory| {
-                read_record::<Preferences>(directory, PREFERENCES, MAX_PREFERENCES_BYTES)
+                read_record::<Preferences, Revisions>(directory, PREFERENCES, MAX_PREFERENCES_BYTES)
                     .map(|_| ())
             })?,
         })
     }
 
     pub fn read(&self) -> io::Result<Preferences> {
-        Ok(self
-            .directory
-            .read(PREFERENCES, MAX_PREFERENCES_BYTES)?
-            .unwrap_or_default())
+        Ok(self.snapshot()?.values())
     }
 
-    pub fn update(&self, change: PreferenceChange) -> io::Result<()> {
+    pub fn snapshot(&self) -> io::Result<PreferenceSnapshot<'_>> {
+        let current = self.directory.read(PREFERENCES, MAX_PREFERENCES_BYTES)?;
+        let (values, revisions) = preferences_and_revisions(current);
+        Ok(PreferenceSnapshot {
+            store: self,
+            values,
+            revisions,
+        })
+    }
+
+    /// Set an explicit value against the latest record. Use a snapshot for
+    /// decisions based on previously displayed values or queued work.
+    pub fn update(&self, change: PreferenceChange) -> io::Result<Commit> {
+        self.edit(change, None)
+    }
+
+    fn edit(&self, change: PreferenceChange, expected: Option<Revision>) -> io::Result<Commit> {
         self.directory
             .edit(PREFERENCES, MAX_PREFERENCES_BYTES, |current| {
-                let mut preferences: Preferences = current.unwrap_or_default();
+                let (mut preferences, mut revisions) = preferences_and_revisions(current);
+                let field = revisions.field(change);
+                *field = field.advance(expected)?;
+                let revision = *field;
                 match change {
                     PreferenceChange::AutomaticUpdateChecks(value) => {
                         preferences.automatic_update_checks = value;
@@ -105,7 +157,13 @@ impl PreferencesStore {
                         preferences.confirm_destructive_actions = value;
                     }
                 }
-                Ok(preferences)
+                Ok((preferences, revisions, revision))
             })
     }
+}
+
+fn preferences_and_revisions(
+    current: Option<Record<Preferences, Revisions>>,
+) -> (Preferences, Revisions) {
+    current.map_or_else(Default::default, |record| (record.data, record.revisions))
 }

@@ -171,8 +171,14 @@ indexed or multi-record transactions.
 
 Both durable roots use a `records/` directory. Its `schema.json` selects store
 version 2 independently of the parent directory's `layout` marker. It identifies
-the store as `preferences` or `reading` and declares record version 1. Each JSON
-record carries its own `version` and `data`.
+the store as `preferences` or `reading` and declares record baseline 1. Each JSON
+record carries its own `version` and `data`. Version 2 adds a required
+`revisions` object with one unsigned counter per writable field
+(`automatic_update_checks`, `confirm_destructive_actions`, `last_opened`, or
+`position`, as applicable). Version 1 and missing records start each counter
+at zero. A version 1 record is rewritten only by a successful field commit.
+This transition preserves the same data fields and leaves the original
+authoritative until the replacement succeeds.
 
 | File under `records/` | Owner and data |
 | --- | --- |
@@ -196,14 +202,26 @@ installations use independent locks. The writer flushes an exclusively created
 Keeping the target open without delete sharing makes replacement fail with the
 previous record intact. Successful writes acknowledge the completed replacement.
 
-If the writer is interrupted before the rename, the previous record is still
-authoritative. The next writer checks the active schema and target under the
-store lock before moving an interrupted `records.pending` file to
-`records.interrupted` without replacement. If interruption occurs after the
-rename to the active record, reopening reads the committed replacement. A
-staged record never supplies a default or a saved value. The proof covers process
-interruption on local Windows storage. SMB behavior and recovery after power or
-media loss require separate evidence.
+Use a store snapshot for edits based on previously read values and for work
+deferred by a consumer. A snapshot binds the mutation to its installation or
+archive and book. Under the lock, the writer compares the targeted field's
+revision, merges the edit into the latest record, and advances only that field.
+A stale field conflicts even if intervening edits restored its original value.
+Other fields and other books do not invalidate the snapshot. A failed attempt
+does not advance a revision. The acknowledgment carries the committed revision.
+If a follow-up refresh fails, the caller receives the refresh error with the
+acknowledgment and can retry the read. Immediate setters apply an explicit
+value against the latest record under the same lock.
+
+If the writer exits before the rename, the previous record stays authoritative.
+A failed record rename also keeps the previous record and leaves the flushed
+draft available. The next writer checks the active schema and target under the
+store lock before moving a leftover `records.pending` file to
+`records.interrupted` without replacement.
+If interruption occurs after the rename to the active record, reopening reads
+the committed replacement. A staged record never supplies a default or a saved
+value. The proof covers process interruption on local Windows storage. SMB
+behavior and recovery after power or media loss require separate evidence.
 
 Missing records in a valid store have the defaults or absence described above.
 Preferences opening validates the single preferences record. Reading records
@@ -227,10 +245,10 @@ A conflicting recovery copy or a missing active marker requires inspection.
 
 Keep one emergency recovery marker for the version 1 transition in each
 upgraded store for as long as that store exists. It contains only the previous
-schema marker. A later format change must define its own recovery source and
-retention before replacing any durable record. Inactive, recognized
+schema marker. The per-record addition of revision counters uses the ordinary
+staged write and interrupted-draft retention policy. Inactive, recognized
 initialization stages can be resumed while the final path is absent. Retain one
-interrupted record draft for inspection. If another interruption leaves a
+record draft for inspection. If another failed or interrupted write leaves a
 second draft, the next write reports a conflict and preserves both files for
 explicit recovery. Ordinary reads still use the committed record. Emergency
 recovery lives under `records/`, separate from retained EPUB writeback copies
