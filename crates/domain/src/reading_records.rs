@@ -10,11 +10,20 @@ use sha2::{Digest, Sha256};
 use crate::{
     archive_storage::ArchiveStorage,
     durable_commit::{Commit, Revision},
-    record_file::{Record, RecordDirectory, StoreKind},
+    record_file::{Record, RecordData, RecordDirectory, StoreKind},
 };
 
 // Leave room for the escaped book identity, timestamp and record envelope.
 const MAX_READING_BYTES: usize = MAX_ENCODED_BYTES + 8 * 1024;
+
+/// Publication layout choice for reflowable books. Fixed layout uses publisher positioning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookLayout {
+    #[default]
+    Archeion,
+    Publisher,
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ReadingRecord {
@@ -35,6 +44,10 @@ struct ReadingData {
 struct Revisions {
     last_opened: Revision,
     position: Revision,
+}
+
+impl RecordData for ReadingData {
+    type Revisions = Revisions;
 }
 
 enum Change {

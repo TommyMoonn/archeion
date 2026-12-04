@@ -550,7 +550,7 @@ fn split_names(units: &[u16], directory: bool) -> io::Result<Vec<OsString>> {
     Ok(names)
 }
 
-fn validate_name(name: &OsStr) -> io::Result<()> {
+pub(crate) fn validate_name(name: &OsStr) -> io::Result<()> {
     let units = wide(name);
     if units.is_empty()
         || units.len() > 255

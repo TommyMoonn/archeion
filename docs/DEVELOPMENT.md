@@ -240,17 +240,18 @@ indexed or multi-record transactions.
 Both durable roots use a `records/` directory. Its `schema.json` selects store
 version 2 independently of the parent directory's `layout` marker. It identifies
 the store as `preferences` or `reading` and declares record baseline 1. Each JSON
-record carries its own `version` and `data`. Version 2 adds a required
-`revisions` object with one unsigned counter per writable field
-(`automatic_update_checks`, `confirm_destructive_actions`, `last_opened`, or
-`position`, as applicable). Version 1 and missing records start each counter
-at zero. A version 1 record is rewritten only by a successful field commit.
-This transition preserves the same data fields and leaves the original
-authoritative until the replacement succeeds.
+record carries its own `version` and `data`. Since record version 2,
+`revisions` contains a required unsigned counter for each writable field.
+Reading records still write version 2. Preferences write version 3, which adds
+the native preference fields. Version 1 starts counters at zero. Native
+preference records at versions 1 and 2 still require their two saved booleans,
+and version 2 requires both counters. The reader supplies defaults and zero
+counters only for the newly introduced fields. The original bytes stay active
+until the next successful commit.
 
 | File under `records/` | Owner and data |
 | --- | --- |
-| `preferences.json` | One per native installation. The required booleans `automatic_update_checks` and `confirm_destructive_actions` both default to true when the record is absent. |
+| `preferences.json` | One per native installation. Version 3 groups General, Window, Appearance, Library, Import, Storage, and Reader fields for reset purposes. Books, Folders, and Series have independent view, sort, and card size fields. |
 | `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. Missing and null optional fields represent no saved value. |
 
 Book IDs come from the archive's identity owner and are case-sensitive. They
@@ -260,6 +261,25 @@ positions against the current publication before use and retain unresolved
 positions as durable data. Preferences are bounded at 1 MiB. Each reading
 record is bounded by the EPUB codec's 64 MiB payload limit plus 8 KiB for the
 record envelope and book identity.
+
+The native defaults table in the migration functional specification supplies
+the schema defaults. The Rust preference model defines the stored snake-case
+fields and permitted choices. All current fields are required except optional
+`window_placement`, which is absent or null until valid physical-pixel bounds
+are saved with placement enabled. Window reset or disabling placement clears
+the bounds. General reset applies to startup, updates, destructive confirmations
+and Reader route restoration. Library details width is 280–480 logical pixels.
+Reader size is a whole value from 14 to 28; line height is stored in whole
+tenths from 14 to 20. Font labels are trimmed, nonblank, free of control
+characters and at most 256 Unicode scalars. Library filters store independent
+normalized selections. Unknown fields, invalid values and unsupported
+versions fail validation with the active bytes preserved.
+
+The preference record stores selected theme, fonts, and icon family. Catalog
+availability and system appearance resolve effective choices in memory and
+never modify the saved selection. Reader typography is independent of
+application fonts. Per-book layout belongs to its book's reading record.
+Version 3 has no shortcut override fields; command defaults apply.
 
 Open stores through validated Windows directory handles. For each mutation,
 the writer acquires an exclusive `records.lock` handle in the owning store,
@@ -275,8 +295,10 @@ deferred by a consumer. A snapshot binds the mutation to its installation or
 archive and book. Under the lock, the writer compares the targeted field's
 revision, merges the edit into the latest record, and advances only that field.
 A stale field conflicts even if intervening edits restored its original value.
-Other fields and other books do not invalidate the snapshot. A failed attempt
-does not advance a revision. The acknowledgment carries the committed revision.
+Other fields and other books do not invalidate the snapshot. A guarded group
+reset checks every field it will reset and assigns them one revision greater
+than the highest previous field revision in that group. A failed attempt does
+not advance a revision. The acknowledgment carries the committed revision.
 If a follow-up refresh fails, the caller receives the refresh error with the
 acknowledgment and can retry the read. Immediate setters apply an explicit
 value against the latest record under the same lock.

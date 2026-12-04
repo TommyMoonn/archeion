@@ -2,7 +2,7 @@
 
 use std::{ffi::OsStr, io, path::Path};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::{
     archive_storage::{
@@ -10,8 +10,14 @@ use crate::{
         windows::{OpenMode, open_archive, open_relative, resolved_path, verify_leaf},
     },
     durable_commit::{Commit, Revision},
-    record_file::{Record, RecordDirectory, StoreKind, read_record},
+    record_file::{
+        Record, RecordData, RecordDirectory, StoreKind, decode_record, read_record, version,
+    },
 };
+
+mod model;
+use model::Revisions;
+pub use model::*;
 
 const LAYOUT: &[u8] = b"archeion-native-app-data:1\n";
 const PREFERENCES: &str = "preferences.json";
@@ -32,41 +38,47 @@ impl Installation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Preferences {
-    pub automatic_update_checks: bool,
-    pub confirm_destructive_actions: bool,
+struct PriorPreferences {
+    automatic_update_checks: bool,
+    confirm_destructive_actions: bool,
 }
 
-impl Default for Preferences {
-    fn default() -> Self {
-        Self {
-            automatic_update_checks: true,
-            confirm_destructive_actions: true,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum PreferenceChange {
-    AutomaticUpdateChecks(bool),
-    ConfirmDestructiveActions(bool),
-}
-
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Revisions {
+struct PriorRevisions {
     automatic_update_checks: Revision,
     confirm_destructive_actions: Revision,
 }
 
-impl Revisions {
-    fn field(&mut self, change: PreferenceChange) -> &mut Revision {
-        match change {
-            PreferenceChange::AutomaticUpdateChecks(_) => &mut self.automatic_update_checks,
-            PreferenceChange::ConfirmDestructiveActions(_) => &mut self.confirm_destructive_actions,
+impl RecordData for Preferences {
+    type Revisions = Revisions;
+    const VERSION: u64 = 3;
+
+    fn decode(bytes: &[u8]) -> io::Result<Record<Self, Revisions>> {
+        if matches!(version(bytes)?, 1 | 2) {
+            let prior: Record<PriorPreferences, PriorRevisions> = decode_record(bytes, 2)?;
+            return Ok(Record {
+                version: prior.version,
+                data: Self {
+                    automatic_update_checks: prior.data.automatic_update_checks,
+                    confirm_destructive_actions: prior.data.confirm_destructive_actions,
+                    ..Self::default()
+                },
+                revisions: Revisions {
+                    automatic_update_checks: prior.revisions.automatic_update_checks,
+                    confirm_destructive_actions: prior.revisions.confirm_destructive_actions,
+                    ..Revisions::default()
+                },
+            });
         }
+        let record: Record<Self, Revisions> = decode_record(bytes, Self::VERSION)?;
+        record
+            .data
+            .validate()
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
+        Ok(record)
     }
 }
 
@@ -78,13 +90,12 @@ pub struct PreferenceSnapshot<'a> {
 }
 
 impl PreferenceSnapshot<'_> {
-    pub fn values(&self) -> Preferences {
-        self.values
+    pub fn values(&self) -> &Preferences {
+        &self.values
     }
 
     pub fn update(&self, change: PreferenceChange) -> io::Result<Commit> {
-        let mut revisions = self.revisions;
-        self.store.edit(change, Some(*revisions.field(change)))
+        self.store.edit(change, Some(&self.revisions))
     }
 }
 
@@ -116,14 +127,14 @@ impl PreferencesStore {
         let data = open_owned_directory(&app, "data", LAYOUT)?;
         Ok(Self {
             directory: RecordDirectory::open(&data, StoreKind::Preferences, |directory| {
-                read_record::<Preferences, Revisions>(directory, PREFERENCES, MAX_PREFERENCES_BYTES)
+                read_record::<Preferences>(directory, PREFERENCES, MAX_PREFERENCES_BYTES)
                     .map(|_| ())
             })?,
         })
     }
 
     pub fn read(&self) -> io::Result<Preferences> {
-        Ok(self.snapshot()?.values())
+        Ok(self.snapshot()?.values)
     }
 
     pub fn snapshot(&self) -> io::Result<PreferenceSnapshot<'_>> {
@@ -142,21 +153,14 @@ impl PreferencesStore {
         self.edit(change, None)
     }
 
-    fn edit(&self, change: PreferenceChange, expected: Option<Revision>) -> io::Result<Commit> {
+    fn edit(&self, change: PreferenceChange, expected: Option<&Revisions>) -> io::Result<Commit> {
         self.directory
             .edit(PREFERENCES, MAX_PREFERENCES_BYTES, |current| {
                 let (mut preferences, mut revisions) = preferences_and_revisions(current);
-                let field = revisions.field(change);
-                *field = field.advance(expected)?;
-                let revision = *field;
-                match change {
-                    PreferenceChange::AutomaticUpdateChecks(value) => {
-                        preferences.automatic_update_checks = value;
-                    }
-                    PreferenceChange::ConfirmDestructiveActions(value) => {
-                        preferences.confirm_destructive_actions = value;
-                    }
-                }
+                let revision = preferences.apply(change, &mut revisions, expected)?;
+                preferences
+                    .validate()
+                    .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
                 Ok((preferences, revisions, revision))
             })
     }

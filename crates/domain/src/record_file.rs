@@ -19,7 +19,6 @@ use crate::{
 
 const STORE_VERSION: u64 = 2;
 const BASE_RECORD_VERSION: u64 = 1;
-const RECORD_VERSION: u64 = 2;
 const MAX_SCHEMA_BYTES: usize = 4096;
 const RECORD_STAGE: &str = "records.pending";
 const RECORD_DRAFT: &str = "records.interrupted";
@@ -89,9 +88,18 @@ struct PriorRecord<T> {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Record<T, R> {
-    version: u64,
+    pub(crate) version: u64,
     pub(crate) data: T,
     pub(crate) revisions: R,
+}
+
+pub(crate) trait RecordData: DeserializeOwned + Serialize {
+    type Revisions: Default + DeserializeOwned + Serialize;
+    const VERSION: u64 = 2;
+
+    fn decode(bytes: &[u8]) -> io::Result<Record<Self, Self::Revisions>> {
+        decode_record(bytes, Self::VERSION)
+    }
 }
 
 #[derive(Debug)]
@@ -135,32 +143,28 @@ impl RecordDirectory {
         Ok(())
     }
 
-    pub(crate) fn read<T: DeserializeOwned, R: Default + DeserializeOwned>(
+    pub(crate) fn read<T: RecordData>(
         &self,
         name: &str,
         max_bytes: usize,
-    ) -> io::Result<Option<Record<T, R>>> {
+    ) -> io::Result<Option<Record<T, T::Revisions>>> {
         self.check_current()?;
         read_record(&self.directory, name, max_bytes)
     }
 
-    pub(crate) fn edit<T, R>(
+    pub(crate) fn edit<T: RecordData>(
         &self,
         name: &str,
         max_bytes: usize,
-        change: impl FnOnce(Option<Record<T, R>>) -> io::Result<(T, R, Revision)>,
-    ) -> io::Result<Commit>
-    where
-        T: DeserializeOwned + Serialize,
-        R: Default + DeserializeOwned + Serialize,
-    {
+        change: impl FnOnce(Option<Record<T, T::Revisions>>) -> io::Result<(T, T::Revisions, Revision)>,
+    ) -> io::Result<Commit> {
         self.check_current()?;
         let _lock = lock(&self.directory)?;
         let current = self.read(name, max_bytes)?;
         let replace = current.is_some();
         let (data, revisions, revision) = change(current)?;
         let bytes = serde_json::to_vec(&Record {
-            version: RECORD_VERSION,
+            version: T::VERSION,
             data,
             revisions,
         })
@@ -237,30 +241,36 @@ fn upgrade_schema(directory: &File, kind: StoreKind, prior: &[u8], next: &[u8]) 
     Ok(())
 }
 
-pub(crate) fn read_record<T: DeserializeOwned, R: Default + DeserializeOwned>(
+pub(crate) fn read_record<T: RecordData>(
     directory: &File,
     name: &str,
     max_bytes: usize,
-) -> io::Result<Option<Record<T, R>>> {
-    let Some(bytes) = read_bounded(directory, name, max_bytes)? else {
-        return Ok(None);
-    };
-    let record = match version(&bytes)? {
+) -> io::Result<Option<Record<T, T::Revisions>>> {
+    read_bounded(directory, name, max_bytes)?
+        .as_deref()
+        .map(T::decode)
+        .transpose()
+}
+
+pub(crate) fn decode_record<T: DeserializeOwned, R: Default + DeserializeOwned>(
+    bytes: &[u8],
+    supported: u64,
+) -> io::Result<Record<T, R>> {
+    match version(bytes)? {
         BASE_RECORD_VERSION => {
-            let prior: PriorRecord<T> = serde_json::from_slice(&bytes).map_err(invalid)?;
-            Record {
+            let prior: PriorRecord<T> = serde_json::from_slice(bytes).map_err(invalid)?;
+            Ok(Record {
                 version: BASE_RECORD_VERSION,
                 data: prior.data,
                 revisions: R::default(),
-            }
+            })
         }
-        RECORD_VERSION => serde_json::from_slice(&bytes).map_err(invalid)?,
-        stored => return Err(unsupported("record", stored, RECORD_VERSION)),
-    };
-    Ok(Some(record))
+        stored if stored == supported => serde_json::from_slice(bytes).map_err(invalid),
+        stored => Err(unsupported("record", stored, supported)),
+    }
 }
 
-fn version(bytes: &[u8]) -> io::Result<u64> {
+pub(crate) fn version(bytes: &[u8]) -> io::Result<u64> {
     let value: Version = serde_json::from_slice(bytes).map_err(invalid)?;
     Ok(value.version)
 }
