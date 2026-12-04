@@ -12,12 +12,12 @@ use zip::{
     unstable::read::ZipIterable,
 };
 
-use crate::{local_file, xml};
+use crate::{ReferenceProblem, local_file, protection, xml};
 
 pub const MAX_LOCAL_EPUB_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_ENTRIES: usize = 32_768;
 const MAX_INDEX_BYTES_READ: u64 = 32 * 1024 * 1024;
-const MAX_RESOURCE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_RESOURCE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RESOURCE_WORK: u64 = 1024 * 1024 * 1024;
 const CONTAINER_PATH: &str = "META-INF/container.xml";
 
@@ -25,6 +25,7 @@ const CONTAINER_PATH: &str = "META-INF/container.xml";
 pub struct Container {
     file: File,
     entries: HashMap<String, OwnedZipFileEntry>,
+    protection: HashMap<String, ReferenceProblem>,
     remaining_work: u64,
 }
 
@@ -41,15 +42,46 @@ impl Container {
             entries.contains_key(CONTAINER_PATH),
             "Missing EPUB container.xml"
         );
-        Ok(Self {
+        let mut container = Self {
             file,
             entries,
+            protection: HashMap::new(),
             remaining_work: MAX_RESOURCE_WORK,
-        })
+        };
+        if container.entries.contains_key(protection::PATH) {
+            let source = container.read_xml(protection::PATH)?;
+            container.protection =
+                protection::inventory(&source).context("Invalid EPUB encryption inventory")?;
+        }
+        Ok(container)
     }
 
     pub fn container_xml(&mut self) -> Result<String> {
         self.read_xml(CONTAINER_PATH)
+    }
+
+    pub(crate) fn member_availability(
+        &self,
+        path: &str,
+        limit: u64,
+    ) -> Result<(), ReferenceProblem> {
+        let entry = self.entries.get(path).ok_or(ReferenceProblem::Missing)?;
+        if entry.encrypted() {
+            return Err(ReferenceProblem::Encrypted);
+        }
+        if let Some(problem) = self.protection.get(path) {
+            return Err(*problem);
+        }
+        if entry.size() > limit {
+            return Err(ReferenceProblem::ResourceTooLarge);
+        }
+        if !matches!(
+            entry.compression(),
+            zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+        ) {
+            return Err(ReferenceProblem::UnsupportedCompression);
+        }
+        Ok(())
     }
 
     /// Read the original decompressed member bytes under the container's shared work ceiling.
@@ -64,19 +96,18 @@ impl Container {
 
     fn read(&mut self, path: &str, limit: u64) -> Result<Vec<u8>> {
         ensure!(valid_entry_path(path), "Unsafe EPUB entry path: {path}");
-        let entry = self
-            .entries
-            .get(path)
-            .with_context(|| format!("Missing EPUB entry: {path}"))?;
+        self.member_availability(path, limit).map_err(|problem| {
+            let detail = match problem {
+                ReferenceProblem::Missing => "Missing EPUB entry",
+                ReferenceProblem::Encrypted => "Encrypted EPUB entry is unsupported",
+                ReferenceProblem::ObfuscatedFont => "Obfuscated EPUB font is unsupported",
+                ReferenceProblem::ResourceTooLarge => "EPUB entry exceeds its decoded byte limit",
+                _ => "Unsupported EPUB compression",
+            };
+            anyhow::anyhow!("{detail}: {path}")
+        })?;
+        let entry = &self.entries[path];
         let declared = entry.size();
-        ensure!(
-            declared <= limit,
-            "EPUB entry exceeds its decoded byte limit: {path}"
-        );
-        ensure!(
-            !entry.encrypted(),
-            "Encrypted EPUB entry is unsupported: {path}"
-        );
         let compressed = entry.compressed_size();
         ensure!(
             compressed.saturating_add(declared) <= self.remaining_work,
@@ -194,7 +225,7 @@ impl Seek for IndexReader<'_> {
     }
 }
 
-fn valid_entry_path(path: &str) -> bool {
+pub(crate) fn valid_entry_path(path: &str) -> bool {
     path.split('/').all(|segment| {
         !matches!(segment, "" | "." | "..")
             && !segment.contains([':', '\\'])
@@ -211,12 +242,7 @@ pub fn resolve(base: &str, href: &str) -> Option<String> {
     if raw.is_empty() {
         return Some(base.to_owned());
     }
-    let mut escapes = raw.split('%').skip(1);
-    if escapes.any(|part| {
-        !part.as_bytes().get(..2).is_some_and(|hex| {
-            hex.iter().all(u8::is_ascii_hexdigit) && !hex.eq_ignore_ascii_case(b"2f")
-        })
-    }) {
+    if !valid_escapes(raw, true) {
         return None;
     }
     let raw = percent_decode_str(raw).decode_utf8().ok()?;
@@ -235,6 +261,15 @@ pub fn resolve(base: &str, href: &str) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+pub(crate) fn valid_escapes(value: &str, reject_separator: bool) -> bool {
+    !value.split('%').skip(1).any(|part| {
+        !part.as_bytes().get(..2).is_some_and(|hex| {
+            hex.iter().all(u8::is_ascii_hexdigit)
+                && !(reject_separator && hex.eq_ignore_ascii_case(b"2f"))
+        })
+    })
 }
 
 #[cfg(test)]

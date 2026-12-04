@@ -1,0 +1,390 @@
+use anyhow::{Context, Result, ensure};
+use roxmltree::Node;
+use std::{collections::HashMap, path::Path};
+
+use crate::{
+    Container, Navigation, NavigationEntry, ReferenceProblem,
+    container::{MAX_RESOURCE_BYTES, valid_entry_path},
+    navigation::{self, NavigationIssue},
+    parse_xml,
+    xml::MAX_XML_BYTES,
+};
+
+const OCF: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
+const OPF: &str = "http://www.idpf.org/2007/opf";
+const NCX_TYPE: &str = "application/x-dtbncx+xml";
+const MAX_MANIFEST_ITEMS: usize = 32_768;
+const MAX_SPINE_ITEMS: usize = 1_024;
+const MAX_FALLBACKS: usize = 64;
+const MAX_MANIFEST_PATH_BYTES: usize = 16 * 1024 * 1024;
+const MAX_READING_REFERENCE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ManifestItem {
+    pub id: String,
+    pub href: String,
+    pub media_type: String,
+    pub properties: Vec<String>,
+    pub fallback: Option<String>,
+    local_path: Result<String, ReferenceProblem>,
+}
+
+impl ManifestItem {
+    /// Archive member identity, including a safe declared member that is absent.
+    pub fn local_path(&self) -> Result<&str, ReferenceProblem> {
+        self.local_path.as_deref().map_err(|problem| *problem)
+    }
+
+    fn is_reading_document(&self) -> bool {
+        ["application/xhtml+xml", "text/html", "image/svg+xml"]
+            .iter()
+            .any(|media_type| self.media_type.eq_ignore_ascii_case(media_type))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SpineItem {
+    pub idref: String,
+    pub linear: bool,
+    /// ID of the readable representation, which may be an authored fallback.
+    pub reading_resource: Result<String, ReferenceProblem>,
+}
+
+/// A single publication model for Reader and Library inspection.
+pub struct Publication {
+    container: Container,
+    package_path: String,
+    manifest: Vec<ManifestItem>,
+    by_id: HashMap<String, usize>,
+    by_path: HashMap<String, usize>,
+    spine: Vec<SpineItem>,
+    ncx_id: Option<String>,
+    guide: Result<Vec<NavigationEntry>, NavigationIssue>,
+}
+
+impl Publication {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut container = Container::open(path)?;
+        let package_path = package_path(&container.container_xml()?)?;
+        let source = container.read_xml(&package_path)?;
+        let document = parse_xml(&source).context("Malformed EPUB package XML")?;
+        let root = document.root_element();
+        ensure!(named(root, OPF, "package"), "Missing EPUB package element");
+        let manifest = required_child(root, OPF, "manifest")?;
+        let spine = required_child(root, OPF, "spine")?;
+
+        let mut publication = Self {
+            container,
+            package_path,
+            manifest: Vec::new(),
+            by_id: HashMap::new(),
+            by_path: HashMap::new(),
+            spine: Vec::new(),
+            ncx_id: spine.attribute("toc").map(str::to_owned),
+            guide: Ok(Vec::new()),
+        };
+        publication.load_manifest(manifest)?;
+        publication.load_spine(spine)?;
+        if let Some(guide) = root.children().find(|node| named(*node, OPF, "guide")) {
+            publication.guide =
+                navigation::guide(guide, &publication.package_path, OPF, |target| {
+                    publication.guide_availability(target)
+                })
+                .map_err(|error| NavigationIssue {
+                    source: publication.package_path.clone(),
+                    detail: format!("{error:#}"),
+                });
+        }
+        Ok(publication)
+    }
+
+    pub fn package_path(&self) -> &str {
+        &self.package_path
+    }
+
+    pub fn manifest(&self) -> &[ManifestItem] {
+        &self.manifest
+    }
+
+    pub fn resource(&self, id: &str) -> Option<&ManifestItem> {
+        self.by_id.get(id).map(|&index| &self.manifest[index])
+    }
+
+    pub fn resource_at(&self, path: &str) -> Option<&ManifestItem> {
+        self.by_path.get(path).map(|&index| &self.manifest[index])
+    }
+
+    /// All declared occurrences in publisher order. Filter by linear for primary reading.
+    pub fn spine(&self) -> &[SpineItem] {
+        &self.spine
+    }
+
+    /// Load optional publisher lists independently of opening the reading order.
+    pub fn navigation(&mut self) -> Navigation {
+        let nav = self
+            .manifest
+            .iter()
+            .find(|item| item.properties.iter().any(|property| property == "nav"));
+        let ncx = if let Some(id) = &self.ncx_id {
+            self.resource(id)
+                .filter(|entry| entry.media_type.eq_ignore_ascii_case(NCX_TYPE))
+        } else {
+            self.manifest
+                .iter()
+                .find(|item| item.media_type.eq_ignore_ascii_case(NCX_TYPE))
+        };
+        let nav = nav.map(|item| (item.href.clone(), item.local_path.clone()));
+        let ncx = ncx.map(|item| (item.href.clone(), item.local_path.clone()));
+
+        let mut result = Navigation::default();
+        if let Some((href, path)) = nav {
+            self.load_navigation(&mut result, href, path, false);
+        }
+        if !navigation::has_local_target(&result.contents) {
+            if let Some((href, path)) = ncx {
+                self.load_navigation(&mut result, href, path, true);
+            } else if let Some(id) = &self.ncx_id {
+                result.issues.push(NavigationIssue {
+                    source: id.clone(),
+                    detail: "The spine's declared NCX ID does not identify an NCX manifest item"
+                        .into(),
+                });
+            }
+        }
+        if result.landmarks.is_empty() {
+            match &self.guide {
+                Ok(guide) => result.landmarks.clone_from(guide),
+                Err(issue) => result.issues.push(issue.clone()),
+            }
+        }
+        result
+    }
+
+    fn load_manifest(&mut self, manifest: Node<'_, '_>) -> Result<()> {
+        let mut path_bytes = 0;
+        for item in manifest.children().filter(|node| named(*node, OPF, "item")) {
+            ensure!(
+                self.manifest.len() < MAX_MANIFEST_ITEMS,
+                "Too many EPUB manifest items"
+            );
+            let id = required_attr(item, "id")?;
+            let href = required_attr(item, "href")?;
+            let media_type = required_attr(item, "media-type")?;
+            path_bytes += self.package_path.len() + href.len();
+            ensure!(
+                path_bytes <= MAX_MANIFEST_PATH_BYTES,
+                "EPUB manifest path work limit reached"
+            );
+            let local_path = navigation::local_reference(&self.package_path, href);
+            let index = self.manifest.len();
+            ensure!(
+                self.by_id.insert(id.to_owned(), index).is_none(),
+                "Duplicate EPUB manifest ID: {id}"
+            );
+            if let Ok(path) = &local_path {
+                ensure!(
+                    self.by_path.insert(path.clone(), index).is_none(),
+                    "Ambiguous EPUB manifest resource: {path}"
+                );
+            }
+            self.manifest.push(ManifestItem {
+                id: id.to_owned(),
+                href: href.to_owned(),
+                media_type: media_type.to_owned(),
+                properties: item
+                    .attribute("properties")
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect(),
+                fallback: item.attribute("fallback").map(str::to_owned),
+                local_path,
+            });
+        }
+        Ok(())
+    }
+
+    fn load_spine(&mut self, spine: Node<'_, '_>) -> Result<()> {
+        let mut remaining_bytes = MAX_READING_REFERENCE_BYTES;
+        for item in spine.children().filter(|node| named(*node, OPF, "itemref")) {
+            ensure!(
+                self.spine.len() < MAX_SPINE_ITEMS,
+                "Too many EPUB spine items"
+            );
+            let idref = required_attr(item, "idref")?;
+            let resource = self
+                .resource(idref)
+                .with_context(|| format!("Unknown EPUB spine ID: {idref}"))?;
+            let linear = match item.attribute("linear") {
+                Some("no") => false,
+                Some("yes") | None => true,
+                Some(_) => anyhow::bail!("Invalid linear attribute on EPUB spine item: {idref}"),
+            };
+            let reading_resource = self
+                .reading_resource(resource, &mut remaining_bytes)
+                .and_then(|id| {
+                    charge_reading_work(&mut remaining_bytes, id.len())?;
+                    Ok(id.to_owned())
+                });
+            if reading_resource == Err(ReferenceProblem::WorkLimit) {
+                anyhow::bail!("EPUB spine reference work limit reached");
+            }
+            let entry = SpineItem {
+                idref: idref.to_owned(),
+                linear,
+                reading_resource,
+            };
+            self.spine.push(entry);
+        }
+        ensure!(
+            self.spine
+                .iter()
+                .any(|item| item.linear && item.reading_resource.is_ok()),
+            "EPUB has no usable primary reading item"
+        );
+        Ok(())
+    }
+
+    fn reading_resource<'a>(
+        &'a self,
+        mut resource: &'a ManifestItem,
+        remaining_bytes: &mut usize,
+    ) -> Result<&'a str, ReferenceProblem> {
+        for _ in 0..MAX_FALLBACKS {
+            if resource.is_reading_document() {
+                let path = resource.local_path()?;
+                charge_reading_work(remaining_bytes, path.len())?;
+                self.container.member_availability(path, MAX_XML_BYTES)?;
+                return Ok(&resource.id);
+            }
+            let Some(fallback) = &resource.fallback else {
+                return Err(ReferenceProblem::UnsupportedMediaType);
+            };
+            charge_reading_work(remaining_bytes, fallback.len())?;
+            resource = self
+                .resource(fallback)
+                .ok_or(ReferenceProblem::InvalidFallback)?;
+        }
+        Err(ReferenceProblem::InvalidFallback)
+    }
+
+    fn load_navigation(
+        &mut self,
+        result: &mut Navigation,
+        href: String,
+        path: Result<String, ReferenceProblem>,
+        ncx: bool,
+    ) {
+        let attempt = (|| -> Result<Navigation> {
+            let path = path
+                .map_err(|problem| anyhow::anyhow!("Invalid navigation resource: {problem:?}"))?;
+            let source = self.container.read_xml(&path)?;
+            let mut remaining_bytes = MAX_READING_REFERENCE_BYTES;
+            let availability = |target: &str| {
+                let resource = self
+                    .resource_at(target)
+                    .ok_or(ReferenceProblem::Undeclared)?;
+                self.reading_resource(resource, &mut remaining_bytes)
+                    .map(|_| ())
+            };
+            navigation::parse(&source, &path, ncx, availability)
+        })();
+        match attempt {
+            Ok(list) => {
+                if result.contents.is_empty() {
+                    result.contents = list.contents;
+                } else if ncx && navigation::has_local_target(&list.contents) {
+                    result.broken_preferred_contents =
+                        std::mem::replace(&mut result.contents, list.contents);
+                }
+                if result.landmarks.is_empty() {
+                    result.landmarks = list.landmarks;
+                }
+                if result.pages.is_empty() {
+                    result.pages = list.pages;
+                }
+            }
+            Err(error) => result.issues.push(NavigationIssue {
+                source: href,
+                detail: format!("{error:#}"),
+            }),
+        }
+    }
+    fn guide_availability(&self, target: &str) -> Result<(), ReferenceProblem> {
+        let resource = self
+            .resource_at(target)
+            .ok_or(ReferenceProblem::Undeclared)?;
+        let limit = if resource.is_reading_document()
+            || resource.media_type.eq_ignore_ascii_case(NCX_TYPE)
+        {
+            MAX_XML_BYTES
+        } else {
+            MAX_RESOURCE_BYTES
+        };
+        self.container.member_availability(target, limit)
+    }
+}
+
+fn charge_reading_work(remaining_bytes: &mut usize, bytes: usize) -> Result<(), ReferenceProblem> {
+    *remaining_bytes = remaining_bytes
+        .checked_sub(bytes)
+        .ok_or(ReferenceProblem::WorkLimit)?;
+    Ok(())
+}
+
+fn package_path(source: &str) -> Result<String> {
+    let document = parse_xml(source).context("Malformed EPUB container XML")?;
+    let root = document.root_element();
+    ensure!(
+        named(root, OCF, "container"),
+        "Missing EPUB container element"
+    );
+    let rootfiles = required_child(root, OCF, "rootfiles")?;
+    let rootfile = rootfiles
+        .children()
+        .find(|node| {
+            named(*node, OCF, "rootfile")
+                && node.attribute("media-type").is_none_or(|media_type| {
+                    media_type.eq_ignore_ascii_case("application/oebps-package+xml")
+                })
+        })
+        .context("Missing EPUB package rootfile")?;
+    let path = required_attr(rootfile, "full-path")?;
+    ensure!(valid_entry_path(path), "Unsafe EPUB package path: {path}");
+    Ok(path.to_owned())
+}
+
+pub(crate) fn named(node: Node<'_, '_>, namespace: &str, name: &str) -> bool {
+    node.is_element()
+        && node.tag_name().name() == name
+        && node
+            .tag_name()
+            .namespace()
+            .is_none_or(|uri| uri == namespace)
+}
+
+fn required_child<'a, 'input>(
+    parent: Node<'a, 'input>,
+    namespace: &str,
+    name: &str,
+) -> Result<Node<'a, 'input>> {
+    let mut matching = parent
+        .children()
+        .filter(|node| named(*node, namespace, name));
+    let child = matching
+        .next()
+        .with_context(|| format!("Missing EPUB {name} element"))?;
+    ensure!(matching.next().is_none(), "Duplicate EPUB {name} element");
+    Ok(child)
+}
+
+fn required_attr<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Result<&'a str> {
+    node.attribute(name)
+        .filter(|value| !value.trim().is_empty())
+        .with_context(|| {
+            format!(
+                "Missing EPUB {name} attribute on {}",
+                node.tag_name().name()
+            )
+        })
+}
