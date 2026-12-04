@@ -60,10 +60,40 @@ pub struct ReadingRecord {
     /// This measurement belongs to the position's source revision.
     pub progress: Option<BookProgress>,
     pub layout: BookLayout,
+    pub is_favorite: bool,
+    pub manually_marked_read: bool,
     unsettled_position: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadingStatus {
+    Unread,
+    InProgress(BookProgress),
+    Completed,
+}
+
+impl ReadingStatus {
+    pub fn displayed_progress(self) -> Option<BookProgress> {
+        match self {
+            Self::Unread => None,
+            Self::InProgress(progress) => Some(progress),
+            Self::Completed => Some(BookProgress(10_000)),
+        }
+    }
+}
+
 impl ReadingRecord {
+    /// Use measured progress only after resolving its saved source. The
+    /// manual flag applies independently of source reconciliation.
+    pub fn status(&self, progress_for_current_source: Option<BookProgress>) -> ReadingStatus {
+        match progress_for_current_source {
+            _ if self.manually_marked_read => ReadingStatus::Completed,
+            Some(BookProgress(9950..)) => ReadingStatus::Completed,
+            Some(progress @ BookProgress(1..)) => ReadingStatus::InProgress(progress),
+            _ => ReadingStatus::Unread,
+        }
+    }
+
     /// An accepted update has not published its position. The fields above
     /// still describe the last durable value, including after a restart.
     pub fn has_unsettled_position(&self) -> bool {
@@ -79,11 +109,41 @@ struct ReadingData {
     position: Option<Box<RawValue>>,
     progress: Option<BookProgress>,
     layout: BookLayout,
+    is_favorite: bool,
+    manually_marked_read: bool,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Revisions {
+    last_opened: Revision,
+    position: Revision,
+    accepted_position: Revision,
+    layout: Revision,
+    favorite: Revision,
+}
+
+impl Revisions {
+    fn supersede_position(&mut self) -> io::Result<Revision> {
+        self.accepted_position = self.accepted_position.advance(None)?;
+        self.position = self.accepted_position;
+        Ok(self.position)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct V3Data {
+    book_id: String,
+    last_opened_at_ms: Option<u64>,
+    position: Option<Box<RawValue>>,
+    progress: Option<BookProgress>,
+    layout: BookLayout,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct V3Revisions {
     last_opened: Revision,
     position: Revision,
     accepted_position: Revision,
@@ -107,7 +167,7 @@ struct PriorRevisions {
 
 impl RecordData for ReadingData {
     type Revisions = Revisions;
-    const VERSION: u64 = 3;
+    const VERSION: u64 = 4;
 
     fn decode(bytes: &[u8]) -> io::Result<Record<Self, Revisions>> {
         let record = match version(bytes)? {
@@ -121,12 +181,37 @@ impl RecordData for ReadingData {
                         position: prior.data.position,
                         progress: None,
                         layout: BookLayout::default(),
+                        is_favorite: false,
+                        manually_marked_read: false,
                     },
                     revisions: Revisions {
                         last_opened: prior.revisions.last_opened,
                         position: prior.revisions.position,
                         accepted_position: prior.revisions.position,
                         layout: Revision::default(),
+                        favorite: Revision::default(),
+                    },
+                }
+            }
+            3 => {
+                let prior: Record<V3Data, V3Revisions> = decode_record(bytes, 3)?;
+                Record {
+                    version: prior.version,
+                    data: Self {
+                        book_id: prior.data.book_id,
+                        last_opened_at_ms: prior.data.last_opened_at_ms,
+                        position: prior.data.position,
+                        progress: prior.data.progress,
+                        layout: prior.data.layout,
+                        is_favorite: false,
+                        manually_marked_read: false,
+                    },
+                    revisions: Revisions {
+                        last_opened: prior.revisions.last_opened,
+                        position: prior.revisions.position,
+                        accepted_position: prior.revisions.accepted_position,
+                        layout: prior.revisions.layout,
+                        favorite: Revision::default(),
                     },
                 }
             }
@@ -160,6 +245,8 @@ impl ReadingData {
             position,
             progress: self.progress,
             layout: self.layout,
+            is_favorite: self.is_favorite,
+            manually_marked_read: self.manually_marked_read,
             unsettled_position: revisions.position < revisions.accepted_position,
         })
     }
@@ -192,6 +279,42 @@ impl ReadingRecords {
         current
             .map(|current| current.data.unpack(book_id, current.revisions))
             .transpose()
+    }
+
+    /// Update the archive identity owner's tracked book.
+    pub fn set_favorite(&self, book_id: &str, is_favorite: bool) -> io::Result<Commit> {
+        self.edit(book_id, |data, revisions| {
+            revisions.favorite = revisions.favorite.advance(None)?;
+            data.is_favorite = is_favorite;
+            Ok(revisions.favorite)
+        })
+    }
+
+    /// Set or undo explicit completion without changing the last saved point
+    /// or measurement. The edit is accepted when it publishes under the lock.
+    pub fn set_manual_completion(&self, book_id: &str, completed: bool) -> io::Result<Commit> {
+        self.edit(book_id, |data, revisions| {
+            data.manually_marked_read = completed;
+            revisions.supersede_position()
+        })
+    }
+
+    /// Clear the saved point, measurement and manual completion in one edit.
+    pub fn clear_progress(&self, book_id: &str) -> io::Result<Commit> {
+        self.edit(book_id, |data, revisions| {
+            data.position = None;
+            data.progress = None;
+            data.manually_marked_read = false;
+            revisions.supersede_position()
+        })
+    }
+
+    fn edit(
+        &self,
+        book_id: &str,
+        change: impl FnOnce(&mut ReadingData, &mut Revisions) -> io::Result<Revision>,
+    ) -> io::Result<Commit> {
+        edit_record(&self.directory, &record_name(book_id)?, book_id, change)
     }
 
     /// Open the archive identity owner's tracked book on its authorized handle.
@@ -256,30 +379,7 @@ impl ReadingSession {
         // Retain the authorized EPUB and its parent handles through publication
         // so a replacement cannot invalidate the check between read and rename.
         let _source = self.target.authorize()?;
-        self.directory.edit(
-            &self.name,
-            MAX_READING_BYTES,
-            |current: Option<Record<ReadingData, Revisions>>| {
-                let (mut data, mut revisions) = match current {
-                    Some(current) => {
-                        current.data.unpack(&self.book_id, current.revisions)?;
-                        (current.data, current.revisions)
-                    }
-                    None => (
-                        ReadingData {
-                            book_id: self.book_id.clone(),
-                            last_opened_at_ms: None,
-                            position: None,
-                            progress: None,
-                            layout: BookLayout::default(),
-                        },
-                        Revisions::default(),
-                    ),
-                };
-                let revision = change(&mut data, &mut revisions)?;
-                Ok((data, revisions, revision))
-            },
-        )
+        edit_record(&self.directory, &self.name, &self.book_id, change)
     }
     pub fn record_opened(&self, epoch_millis: u64) -> io::Result<Commit> {
         self.edit(|data, revisions| {
@@ -324,6 +424,40 @@ impl ReadingSession {
             progress,
         })
     }
+}
+
+fn edit_record(
+    directory: &RecordDirectory,
+    name: &str,
+    book_id: &str,
+    change: impl FnOnce(&mut ReadingData, &mut Revisions) -> io::Result<Revision>,
+) -> io::Result<Commit> {
+    directory.edit(
+        name,
+        MAX_READING_BYTES,
+        |current: Option<Record<ReadingData, Revisions>>| {
+            let (mut data, mut revisions) = match current {
+                Some(current) => {
+                    current.data.unpack(book_id, current.revisions)?;
+                    (current.data, current.revisions)
+                }
+                None => (
+                    ReadingData {
+                        book_id: book_id.to_owned(),
+                        last_opened_at_ms: None,
+                        position: None,
+                        progress: None,
+                        layout: BookLayout::default(),
+                        is_favorite: false,
+                        manually_marked_read: false,
+                    },
+                    Revisions::default(),
+                ),
+            };
+            let revision = change(&mut data, &mut revisions)?;
+            Ok((data, revisions, revision))
+        },
+    )
 }
 
 /// An accepted logical mutation bound to the issuing session. Retry this

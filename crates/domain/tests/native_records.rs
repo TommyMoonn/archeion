@@ -15,7 +15,9 @@ use domain::{
     durable_commit::StaleRevision,
     operation_targets::ChangedTarget,
     preferences::{Installation, PreferenceChange, PreferencesStore},
-    reading_records::{BookLayout, BookProgress, ReadingRecords, ReadingSession},
+    reading_records::{
+        BookLayout, BookProgress, ReadingRecord, ReadingRecords, ReadingSession, ReadingStatus,
+    },
 };
 use epub::{
     Publication,
@@ -374,6 +376,361 @@ fn reading_file(root: &Path) -> PathBuf {
 }
 
 #[test]
+fn reading_status_uses_measured_progress_and_independent_manual_completion() {
+    let mut record = ReadingRecord::default();
+    assert!(!record.is_favorite);
+    assert!(!record.manually_marked_read);
+    assert_eq!(record.status(None), ReadingStatus::Unread);
+    for (measured, display) in [
+        (0, None),
+        (1, Some(1)),
+        (9949, Some(9949)),
+        (9950, Some(10000)),
+    ] {
+        let progress = BookProgress::try_from(measured).unwrap();
+        let expected = match display {
+            None => ReadingStatus::Unread,
+            Some(10000) => ReadingStatus::Completed,
+            Some(_) => ReadingStatus::InProgress(progress),
+        };
+        assert_eq!(record.status(Some(progress)), expected);
+        assert_eq!(
+            expected
+                .displayed_progress()
+                .map(BookProgress::basis_points),
+            display
+        );
+    }
+    record.manually_marked_read = true;
+    assert_eq!(record.status(None), ReadingStatus::Completed);
+    assert!(record.position.is_none());
+}
+
+#[test]
+fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() {
+    const ROOT: &str = "ARCHEION_TEST_EXPLICIT_READING_ROOT";
+    const ACTION: &str = "ARCHEION_TEST_EXPLICIT_READING_ACTION";
+    const EXIT: i32 = 84;
+    const BOOK: &str = "book";
+    if let Some(root) = env::var_os(ROOT) {
+        let store = ReadingRecords::open(Path::new(&root)).unwrap();
+        match env::var(ACTION).unwrap().as_str() {
+            "complete" => store.set_manual_completion(BOOK, true).unwrap(),
+            "reset" => store.clear_progress(BOOK).unwrap(),
+            action => panic!("unknown child action {action}"),
+        };
+        process::exit(EXIT);
+    }
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let mut publication = fixture_book(root);
+    let store = ReadingRecords::open(root).unwrap();
+    let reader = ready(&store, BOOK);
+    let original = point(&mut publication, BOOK, 9);
+    let later = point(&mut publication, BOOK, 16);
+    let progress = BookProgress::try_from(9949).unwrap();
+    let full_progress = BookProgress::try_from(9950).unwrap();
+    let annotations = root.join(".archeion/annotations.json");
+    fs::create_dir(annotations.parent().unwrap()).unwrap();
+    let annotation_bytes = br#"{"version":1,"books":{"book":{"annotations":[{"id":"bookmark","type":"bookmark","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}}}"#;
+    fs::write(&annotations, annotation_bytes).unwrap();
+    reader.record_opened(42).unwrap();
+    reader.set_layout(BookLayout::Publisher).unwrap();
+    reader
+        .accept_position(&original, Some(progress))
+        .unwrap()
+        .commit()
+        .unwrap();
+    store.set_favorite("another book", true).unwrap();
+
+    let run_child = |action| {
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "explicit_reading_edits_survive_process_exit_and_supersede_queued_positions",
+            ])
+            .env(ROOT, root)
+            .env(ACTION, action)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        // SAFETY: The child owns the live process handle throughout the wait.
+        let wait = unsafe { WaitForSingleObject(child.as_raw_handle(), 10_000) };
+        if wait != WAIT_OBJECT_0 {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("explicit reading writer did not exit within 10 seconds ({wait})");
+        }
+        assert_eq!(child.wait().unwrap().code(), Some(EXIT));
+    };
+    let assert_stale = |error: std::io::Error| {
+        assert!(error.get_ref().unwrap().is::<StaleRevision>());
+    };
+
+    let queued = reader.accept_position(&later, Some(full_progress)).unwrap();
+    store.set_favorite(BOOK, true).unwrap();
+    assert!(store.read(BOOK).unwrap().unwrap().has_unsettled_position());
+    run_child("complete");
+    assert_stale(queued.commit().unwrap_err());
+    let reopened = ReadingRecords::open(root).unwrap();
+    let complete = reopened.read(BOOK).unwrap().unwrap();
+    assert!(complete.is_favorite && complete.manually_marked_read);
+    assert!(!complete.has_unsettled_position());
+    assert_eq!(complete.position.as_ref(), Some(original.location()));
+    assert_eq!(complete.progress, Some(progress));
+    assert_eq!(complete.status(complete.progress), ReadingStatus::Completed);
+
+    let queued = reader.accept_position(&later, Some(full_progress)).unwrap();
+    reopened.set_manual_completion(BOOK, false).unwrap();
+    assert_stale(queued.commit().unwrap_err());
+    let undone = reopened.read(BOOK).unwrap().unwrap();
+    assert_eq!(undone.position, complete.position);
+    assert_eq!(
+        undone.status(undone.progress),
+        ReadingStatus::InProgress(progress)
+    );
+
+    reopened.set_manual_completion(BOOK, true).unwrap();
+    let current = reader.accept_position(&later, Some(full_progress)).unwrap();
+    reopened.set_favorite(BOOK, false).unwrap();
+    current.commit().unwrap();
+    let advanced = reopened.read(BOOK).unwrap().unwrap();
+    assert!(!advanced.is_favorite);
+    assert!(advanced.manually_marked_read);
+    assert_eq!(advanced.position.as_ref(), Some(later.location()));
+    assert_eq!(advanced.progress, Some(full_progress));
+    reopened.set_manual_completion(BOOK, false).unwrap();
+    let automatic = reopened.read(BOOK).unwrap().unwrap();
+    assert_eq!(
+        automatic.status(automatic.progress),
+        ReadingStatus::Completed
+    );
+
+    reopened.set_favorite(BOOK, true).unwrap();
+    reopened.set_manual_completion(BOOK, true).unwrap();
+    let queued = reader.accept_position(&original, Some(progress)).unwrap();
+    run_child("reset");
+    assert_stale(queued.commit().unwrap_err());
+    let restarted = ReadingRecords::open(root).unwrap();
+    let cleared = restarted.read(BOOK).unwrap().unwrap();
+    assert!(cleared.is_favorite);
+    assert!(!cleared.manually_marked_read);
+    assert!(!cleared.has_unsettled_position());
+    assert!(cleared.position.is_none());
+    assert!(cleared.progress.is_none());
+    assert_eq!(cleared.status(None), ReadingStatus::Unread);
+    assert_eq!(cleared.last_opened_at_ms, Some(42));
+    assert_eq!(cleared.layout, BookLayout::Publisher);
+    assert!(restarted.read("another book").unwrap().unwrap().is_favorite);
+    assert_eq!(fs::read(annotations).unwrap(), annotation_bytes);
+    assert_eq!(fs::read(root.join("book.epub")).unwrap(), ORIGINAL);
+}
+
+#[test]
+fn explicit_reading_edit_preserves_failed_queue_and_draft_until_successful_retry() {
+    for reset in [false, true] {
+        let fixture = tempdir().unwrap();
+        let root = fixture.path();
+        let mut publication = fixture_book(root);
+        let store = ReadingRecords::open(root).unwrap();
+        let reader = ready(&store, "book");
+        let original = point(&mut publication, "book", 9);
+        let later = point(&mut publication, "book", 16);
+        reader
+            .accept_position(&original, None)
+            .unwrap()
+            .commit()
+            .unwrap();
+        let queued = reader.accept_position(&later, None).unwrap();
+        let path = reading_file(root);
+        let pending = path.with_file_name("records.pending");
+        let interrupted = path.with_file_name("records.interrupted");
+        let previous = fs::read(&path).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let action = |store: &ReadingRecords| {
+            if reset {
+                store.clear_progress("book")
+            } else {
+                store.set_manual_completion("book", true)
+            }
+        };
+        assert!(action(&store).is_err());
+        let action_draft = fs::read(&pending).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        let reopened = ReadingRecords::open(root).unwrap();
+        let unchanged = reopened.read("book").unwrap().unwrap();
+        assert_eq!(unchanged.position.as_ref(), Some(original.location()));
+        assert!(unchanged.has_unsettled_position());
+        assert!(!unchanged.manually_marked_read);
+        assert!(queued.commit().is_err());
+        let queue_draft = fs::read(&pending).unwrap();
+        assert_eq!(fs::read(&interrupted).unwrap(), action_draft);
+        assert_ne!(queue_draft, action_draft);
+        drop(lock);
+
+        // The owner must recover or remove the previous interrupted draft
+        // before either writer can displace the second draft.
+        assert!(action(&reopened).is_err());
+        assert_eq!(fs::read(&interrupted).unwrap(), action_draft);
+        assert_eq!(fs::read(&pending).unwrap(), queue_draft);
+        fs::rename(&interrupted, path.with_file_name("saved-draft.json")).unwrap();
+        action(&reopened).unwrap();
+        assert_eq!(fs::read(interrupted).unwrap(), queue_draft);
+        assert!(
+            queued
+                .commit()
+                .unwrap_err()
+                .get_ref()
+                .unwrap()
+                .is::<StaleRevision>()
+        );
+        let committed = ReadingRecords::open(root)
+            .unwrap()
+            .read("book")
+            .unwrap()
+            .unwrap();
+        assert_eq!(committed.manually_marked_read, !reset);
+        assert_eq!(
+            committed.position.as_ref(),
+            (!reset).then_some(original.location())
+        );
+        assert!(!committed.has_unsettled_position());
+    }
+}
+
+#[test]
+fn explicit_reading_edit_upgrades_only_the_successfully_edited_prior_record() {
+    for version in [1, 2, 3] {
+        let fixture = tempdir().unwrap();
+        let root = fixture.path();
+        let mut publication = fixture_book(root);
+        let store = ReadingRecords::open(root).unwrap();
+        let position = point(&mut publication, "book", 9);
+        store.set_favorite("book", true).unwrap();
+        let path = reading_file(root);
+        let schema_path = path.with_file_name("schema.json");
+        let schema = fs::read(&schema_path).unwrap();
+        let mut prior = serde_json::json!({
+            "version": version,
+            "data": {
+                "book_id": "book",
+                "last_opened_at_ms": 271,
+                "position": serde_json::from_slice::<serde_json::Value>(
+                    &position.location().encode().unwrap()
+                ).unwrap()
+            }
+        });
+        if version >= 2 {
+            prior["revisions"] = serde_json::json!({ "last_opened": 7, "position": 4 });
+        }
+        if version == 3 {
+            prior["revisions"]["accepted_position"] = 5.into();
+            prior["revisions"]["layout"] = 2.into();
+            prior["data"]["progress"] = 3400.into();
+            prior["data"]["layout"] = "publisher".into();
+        }
+        let bytes = serde_json::to_vec_pretty(&prior).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let reopened = ReadingRecords::open(root).unwrap();
+        let previous = reopened.read("book").unwrap().unwrap();
+        assert!(!previous.is_favorite && !previous.manually_marked_read);
+        assert_eq!(previous.has_unsettled_position(), version == 3);
+        assert_eq!(previous.position.as_ref(), Some(position.location()));
+        assert_eq!(previous.last_opened_at_ms, Some(271));
+        assert_eq!(
+            previous.progress.map(BookProgress::basis_points),
+            (version == 3).then_some(3400)
+        );
+        assert_eq!(
+            previous.layout,
+            if version == 3 {
+                BookLayout::Publisher
+            } else {
+                BookLayout::Archeion
+            }
+        );
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        assert!(reopened.set_manual_completion("book", true).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let draft = fs::read(path.with_file_name("records.pending")).unwrap();
+        drop(lock);
+
+        reopened.set_manual_completion("book", true).unwrap();
+        let upgraded = reopened.read("book").unwrap().unwrap();
+        assert!(upgraded.manually_marked_read);
+        assert!(!upgraded.has_unsettled_position());
+        assert_eq!(upgraded.position, previous.position);
+        assert_eq!(upgraded.progress, previous.progress);
+        assert_eq!(upgraded.layout, previous.layout);
+        assert_eq!(upgraded.last_opened_at_ms, previous.last_opened_at_ms);
+        assert_eq!(
+            fs::read(path.with_file_name("records.interrupted")).unwrap(),
+            draft
+        );
+        assert_eq!(fs::read(schema_path).unwrap(), schema);
+        let active: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(active["version"], 4);
+        let latest = [1, 5, 6][version - 1];
+        assert_eq!(active["revisions"]["position"], latest);
+        assert_eq!(active["revisions"]["accepted_position"], latest);
+    }
+}
+
+#[test]
+fn explicit_reading_edits_reject_invalid_current_and_unknown_records() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let store = ReadingRecords::open(root).unwrap();
+    store.set_favorite("book", true).unwrap();
+    let path = reading_file(root);
+    let current: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut invalid = current.clone();
+    invalid["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("is_favorite");
+    let mut invalid_flag = current.clone();
+    invalid_flag["data"]["manually_marked_read"] = "true".into();
+    let mut invalid_book = current.clone();
+    invalid_book["data"]["book_id"] = "other book".into();
+    let mut invalid_order = current.clone();
+    invalid_order["revisions"]["position"] = 1.into();
+    let mut invalid_version = current;
+    invalid_version["version"] = 5.into();
+
+    for record in [
+        invalid,
+        invalid_flag,
+        invalid_book,
+        invalid_order,
+        invalid_version,
+    ] {
+        let bytes = serde_json::to_vec_pretty(&record).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let error = store.read("book").unwrap_err();
+        if record["version"] == 5 {
+            assert_eq!(error.kind(), ErrorKind::Unsupported);
+            assert!(error.get_ref().unwrap().is::<UnsupportedSchemaVersion>());
+        } else {
+            assert_eq!(error.kind(), ErrorKind::InvalidData);
+        }
+        assert!(store.set_favorite("book", false).is_err());
+        assert!(store.set_manual_completion("book", true).is_err());
+        assert!(store.clear_progress("book").is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(!path.with_file_name("records.pending").exists());
+    }
+}
+
+#[test]
 fn position_order_survives_a_competing_process_exit() {
     const ROOT: &str = "ARCHEION_TEST_READING_CHILD_ROOT";
     const PUBLISH: &str = "ARCHEION_TEST_READING_CHILD_PUBLISH";
@@ -702,7 +1059,7 @@ fn reading_upgrade_preserves_records_and_prefers_current_over_recovery() {
     assert!(!edited.has_unsettled_position());
     let upgraded: serde_json::Value =
         serde_json::from_slice(&fs::read(&reading_file).unwrap()).unwrap();
-    assert_eq!(upgraded["version"], 3);
+    assert_eq!(upgraded["version"], 4);
     assert_eq!(upgraded["revisions"]["position"], 4);
     assert_eq!(upgraded["revisions"]["accepted_position"], 4);
     drop(deny);
