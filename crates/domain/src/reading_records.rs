@@ -1,13 +1,16 @@
 //! Reading records belong to an archive and an independently assigned book ID.
 
-use std::{fs::File, io, path::Path};
+use std::{io, path::Path};
 
 use epub::location::{Address, Location, MAX_ENCODED_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
-use crate::{archive_storage::ArchiveStorage, record_file};
+use crate::{
+    archive_storage::ArchiveStorage,
+    record_file::{RecordDirectory, StoreKind},
+};
 
 // Leave room for the escaped book identity, timestamp and record envelope.
 const MAX_READING_BYTES: usize = MAX_ENCODED_BYTES + 8 * 1024;
@@ -49,21 +52,20 @@ impl ReadingData {
 
 #[derive(Debug)]
 pub struct ReadingRecords {
-    directory: File,
+    directory: RecordDirectory,
 }
 
 impl ReadingRecords {
     pub fn open(archive_root: &Path) -> io::Result<Self> {
         let (_, metadata) = ArchiveStorage::open_metadata(archive_root)?;
         Ok(Self {
-            directory: record_file::open(&metadata)?,
+            directory: RecordDirectory::open(&metadata, StoreKind::Reading, |_| Ok(()))?,
         })
     }
 
     pub fn read(&self, book_id: &str) -> io::Result<Option<ReadingRecord>> {
         let name = record_name(book_id)?;
-        let data: Option<ReadingData> =
-            record_file::read(&self.directory, &name, MAX_READING_BYTES)?;
+        let data: Option<ReadingData> = self.directory.read(&name, MAX_READING_BYTES)?;
         data.map(|data| data.unpack(book_id)).transpose()
     }
 
@@ -81,11 +83,8 @@ impl ReadingRecords {
 
     fn edit(&self, book_id: &str, change: impl FnOnce(&mut ReadingData)) -> io::Result<()> {
         let name = record_name(book_id)?;
-        record_file::edit(
-            &self.directory,
-            &name,
-            MAX_READING_BYTES,
-            |current: Option<ReadingData>| {
+        self.directory
+            .edit(&name, MAX_READING_BYTES, |current: Option<ReadingData>| {
                 let mut data = ReadingData {
                     book_id: book_id.to_owned(),
                     last_opened_at_ms: None,
@@ -97,8 +96,7 @@ impl ReadingRecords {
                 }
                 change(&mut data);
                 Ok(data)
-            },
-        )
+            })
     }
 }
 

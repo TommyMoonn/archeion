@@ -10,10 +10,11 @@ use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 
 pub(crate) mod windows;
 
-use windows::{OpenMode, open_archive, open_relative, resolved_path};
+use windows::{OpenMode, open_archive, open_relative, resolved_path, verify_leaf};
 
 const LEGACY_METADATA: &str = ".archeion";
 const NATIVE_METADATA: &str = ".archeion-native";
+const NATIVE_INITIALIZING: &str = ".archeion-native.initializing";
 const LAYOUT_FILE: &str = "layout";
 const LAYOUT_V1: &[u8] = b"archeion-native-archive:1\n";
 
@@ -27,6 +28,7 @@ pub fn is_archive_storage_name(name: &OsStr) -> bool {
     [
         LEGACY_METADATA,
         NATIVE_METADATA,
+        NATIVE_INITIALIZING,
         LEGACY_APPLICATION_ID,
         NATIVE_APPLICATION_ID,
         DEVELOPMENT_APPLICATION_ID,
@@ -63,7 +65,7 @@ impl ArchiveStorage {
     pub(crate) fn open_metadata(root: &Path) -> io::Result<(PathBuf, File)> {
         let archive = open_archive(root)?;
         let root = resolved_path(&archive)?;
-        let native = open_owned_directory(&archive, OsStr::new(NATIVE_METADATA), LAYOUT_V1)?;
+        let native = open_owned_directory(&archive, NATIVE_METADATA, LAYOUT_V1)?;
         Ok((root, native))
     }
 
@@ -76,23 +78,70 @@ impl ArchiveStorage {
     }
 }
 
-pub(crate) fn open_owned_directory(parent: &File, name: &OsStr, layout: &[u8]) -> io::Result<File> {
-    match open_relative(parent, name, OpenMode::Directory) {
+pub(crate) fn open_owned_directory(parent: &File, name: &str, layout: &[u8]) -> io::Result<File> {
+    let directory = open_marked_directory(parent, name, LAYOUT_FILE, layout)?;
+    read_layout(&directory, layout)?;
+    Ok(directory)
+}
+
+pub(crate) fn open_marked_directory(
+    parent: &File,
+    name: &str,
+    marker: &str,
+    initial_bytes: &[u8],
+) -> io::Result<File> {
+    match open_relative(parent, OsStr::new(name), OpenMode::Directory) {
         Ok(directory) => {
-            windows::verify_leaf(&directory, name)?;
-            read_layout(&directory, layout)?;
-            Ok(directory)
+            verify_leaf(&directory, OsStr::new(name))?;
+            return Ok(directory);
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let directory = open_relative(parent, name, OpenMode::CreateDirectory)?;
-            let mut marker =
-                open_relative(&directory, OsStr::new(LAYOUT_FILE), OpenMode::CreateFile)?;
-            marker.write_all(layout)?;
-            marker.sync_all()?;
-            Ok(directory)
-        }
-        Err(error) => Err(error),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
+
+    let staging_name = format!("{name}.initializing");
+    let stage = open_relative(parent, OsStr::new(&staging_name), OpenMode::StageDirectory)?;
+    verify_leaf(&stage, OsStr::new(&staging_name))?;
+    windows::validate_stage_contents(&stage, marker)?;
+    complete_initial_marker(&stage, marker, initial_bytes)?;
+    #[cfg(test)]
+    crate::storage_fault::stop_at(name, "directory-ready");
+    // No replacement: a different initializer or an existing foreign store wins.
+    windows::rename_staged(&stage, parent, name, false)?;
+    drop(stage);
+    #[cfg(test)]
+    crate::storage_fault::stop_at(name, "directory-active");
+    let directory = open_relative(parent, OsStr::new(name), OpenMode::Directory)?;
+    verify_leaf(&directory, OsStr::new(name))?;
+    Ok(directory)
+}
+
+fn complete_initial_marker(stage: &File, marker: &str, initial_bytes: &[u8]) -> io::Result<()> {
+    let name = OsStr::new(marker);
+    match open_relative(stage, name, OpenMode::OpenStageFile) {
+        Ok(file) => {
+            verify_leaf(&file, name)?;
+            let mut bytes = Vec::new();
+            (&file)
+                .take(initial_bytes.len() as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            if !initial_bytes.starts_with(&bytes) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unrecognized native initialization marker",
+                ));
+            }
+            // The prior process may have exited before flushing even a complete marker.
+            windows::discard_staged(&file)?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut file = open_relative(stage, name, OpenMode::CreateFile)?;
+    #[cfg(test)]
+    crate::storage_fault::stop_at(marker, "marker-created");
+    file.write_all(initial_bytes)?;
+    file.sync_all()
 }
 
 fn read_layout(native: &File, expected: &[u8]) -> io::Result<()> {

@@ -1,6 +1,6 @@
 //! Application-wide durable preferences scoped to a native installation.
 
-use std::{ffi::OsStr, fs::File, io, path::Path};
+use std::{ffi::OsStr, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +9,7 @@ use crate::{
         DEVELOPMENT_APPLICATION_ID, NATIVE_APPLICATION_ID, open_owned_directory,
         windows::{OpenMode, open_archive, open_relative, resolved_path, verify_leaf},
     },
-    record_file,
+    record_file::{RecordDirectory, StoreKind, read_record},
 };
 
 const LAYOUT: &[u8] = b"archeion-native-app-data:1\n";
@@ -54,7 +54,7 @@ pub enum PreferenceChange {
 
 #[derive(Debug)]
 pub struct PreferencesStore {
-    directory: File,
+    directory: RecordDirectory,
 }
 
 #[cfg(test)]
@@ -77,25 +77,25 @@ impl PreferencesStore {
             }
             Err(error) => return Err(error),
         };
-        let data = open_owned_directory(&app, OsStr::new("data"), LAYOUT)?;
+        let data = open_owned_directory(&app, "data", LAYOUT)?;
         Ok(Self {
-            directory: record_file::open(&data)?,
+            directory: RecordDirectory::open(&data, StoreKind::Preferences, |directory| {
+                read_record::<Preferences>(directory, PREFERENCES, MAX_PREFERENCES_BYTES)
+                    .map(|_| ())
+            })?,
         })
     }
 
     pub fn read(&self) -> io::Result<Preferences> {
-        Ok(
-            record_file::read(&self.directory, PREFERENCES, MAX_PREFERENCES_BYTES)?
-                .unwrap_or_default(),
-        )
+        Ok(self
+            .directory
+            .read(PREFERENCES, MAX_PREFERENCES_BYTES)?
+            .unwrap_or_default())
     }
 
     pub fn update(&self, change: PreferenceChange) -> io::Result<()> {
-        record_file::edit(
-            &self.directory,
-            PREFERENCES,
-            MAX_PREFERENCES_BYTES,
-            |current| {
+        self.directory
+            .edit(PREFERENCES, MAX_PREFERENCES_BYTES, |current| {
                 let mut preferences: Preferences = current.unwrap_or_default();
                 match change {
                     PreferenceChange::AutomaticUpdateChecks(value) => {
@@ -106,7 +106,6 @@ impl PreferencesStore {
                     }
                 }
                 Ok(preferences)
-            },
-        )
+            })
     }
 }

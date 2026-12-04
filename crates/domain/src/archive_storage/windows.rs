@@ -15,15 +15,16 @@ use windows_sys::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
-            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_IF,
-            FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT, FileRenameInformation,
-            NtCreateFile, NtSetInformationFile,
+            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NAMES_INFORMATION, FILE_NON_DIRECTORY_FILE,
+            FILE_OPEN, FILE_OPEN_IF, FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT,
+            FileNamesInformation, FileRenameInformation, NtCreateFile, NtQueryDirectoryFile,
+            NtSetInformationFile,
         },
     },
     Win32::{
         Foundation::{
             HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
-            STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
+            STATUS_NO_MORE_FILES, STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
         },
         Storage::FileSystem::{
             DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
@@ -153,6 +154,8 @@ pub(crate) enum OpenMode {
     CreateFile,
     LockFile,
     StageFile,
+    OpenStageFile,
+    StageDirectory,
 }
 
 pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::Result<File> {
@@ -166,11 +169,17 @@ pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
         OpenMode::CreateFile => (FILE_WRITE_DATA, 0, FILE_NON_DIRECTORY_FILE),
         OpenMode::LockFile => (FILE_READ_DATA, 0, FILE_NON_DIRECTORY_FILE),
         OpenMode::StageFile => (FILE_WRITE_DATA | DELETE, 0, FILE_NON_DIRECTORY_FILE),
+        OpenMode::OpenStageFile => (FILE_READ_DATA | DELETE, 0, FILE_NON_DIRECTORY_FILE),
+        OpenMode::StageDirectory => (
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | DELETE,
+            0,
+            FILE_DIRECTORY_FILE,
+        ),
     };
     let disposition = match mode {
-        OpenMode::Directory | OpenMode::File => FILE_OPEN,
+        OpenMode::Directory | OpenMode::File | OpenMode::OpenStageFile => FILE_OPEN,
         OpenMode::CreateDirectory | OpenMode::CreateFile | OpenMode::StageFile => FILE_CREATE,
-        OpenMode::LockFile => FILE_OPEN_IF,
+        OpenMode::LockFile | OpenMode::StageDirectory => FILE_OPEN_IF,
     };
     let mut name: Vec<u16> = name.encode_wide().collect();
     let length = u16::try_from(name.len() * size_of::<u16>()).map_err(|_| invalid_root())?;
@@ -211,6 +220,65 @@ pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
     }
     // SAFETY: The successful call transferred ownership of a live file handle.
     Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+pub(crate) fn validate_stage_contents(directory: &File, marker: &str) -> io::Result<()> {
+    #[repr(C)]
+    struct Entry {
+        next: u32,
+        index: u32,
+        bytes: u32,
+        name: [u16; 256],
+    }
+    const _: () = assert!(
+        std::mem::offset_of!(Entry, name) == std::mem::offset_of!(FILE_NAMES_INFORMATION, FileName)
+    );
+    const DOT: u16 = b'.' as u16;
+    let mut entry: Entry = Entry {
+        next: 0,
+        index: 0,
+        bytes: 0,
+        name: [0; 256],
+    };
+    let mut status_block = IO_STATUS_BLOCK::default();
+    let marker: Vec<u16> = OsStr::new(marker).encode_wide().collect();
+    // At most the two dot entries, the marker and the end-of-directory result.
+    for _ in 0..4 {
+        // SAFETY: The synchronous call writes at most the aligned, live Entry
+        // buffer. Request one name at a time on this exclusively opened handle.
+        let status = unsafe {
+            NtQueryDirectoryFile(
+                directory.as_raw_handle(),
+                ptr::null_mut(),
+                None,
+                ptr::null(),
+                &mut status_block,
+                std::ptr::from_mut(&mut entry).cast(),
+                size_of::<Entry>() as u32,
+                FileNamesInformation,
+                true,
+                ptr::null(),
+                false,
+            )
+        };
+        if status == STATUS_NO_MORE_FILES {
+            return Ok(());
+        }
+        check_status(status)?;
+        let bytes = entry.bytes as usize;
+        let units = bytes / size_of::<u16>();
+        if !bytes.is_multiple_of(size_of::<u16>())
+            || bytes + std::mem::offset_of!(Entry, name) > status_block.Information
+            || !matches!(entry.name.get(..units), Some([DOT] | [DOT, DOT]))
+                && entry.name.get(..units) != Some(marker.as_slice())
+        {
+            break;
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "unrecognized files in the native initialization stage",
+    ))
 }
 
 fn check_status(status: i32) -> io::Result<()> {

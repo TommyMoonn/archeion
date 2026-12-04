@@ -151,8 +151,9 @@ Select an existing filesystem directory. Native storage initialization
 requires the selected directory and its ancestors to be accessible and rejects
 reparse points along the selected path or at
 the native metadata boundary, and refuses an existing metadata directory with
-a missing or unsupported layout marker. The two archive metadata names and
-the native and Tauri application identity names are reserved. Book discovery
+a missing or unsupported layout marker. The two archive metadata names,
+`.archeion-native.initializing`, and the native and Tauri application identity
+names are reserved. Book discovery
 skips subtrees with these names, including backups and recovery copies.
 EPUBs remain in the selected archive.
 
@@ -169,8 +170,9 @@ authorization boundary. Reassess the choice if measured workloads require
 indexed or multi-record transactions.
 
 Both durable roots use a `records/` directory. Its `schema.json` selects store
-version 1 independently of the parent directory's `layout` marker. Each JSON
-record also carries its own `version` and `data`. Version 1 defines these records.
+version 2 independently of the parent directory's `layout` marker. It identifies
+the store as `preferences` or `reading` and declares record version 1. Each JSON
+record carries its own `version` and `data`.
 
 | File under `records/` | Owner and data |
 | --- | --- |
@@ -195,17 +197,44 @@ Keeping the target open without delete sharing makes replacement fail with the
 previous record intact. Successful writes acknowledge the completed replacement.
 
 If the writer is interrupted before the rename, the previous record is still
-authoritative. A leftover stage blocks another write until recovery identifies
-and handles it. If interruption occurs after the rename, reopening reads the
-committed replacement. The proof covers local Windows storage. SMB behavior
-and recovery after power or media loss require separate evidence.
+authoritative. The next writer checks the active schema and target under the
+store lock before moving an interrupted `records.pending` file to
+`records.interrupted` without replacement. If interruption occurs after the
+rename to the active record, reopening reads the committed replacement. A
+staged record never supplies a default or a saved value. The proof covers process
+interruption on local Windows storage. SMB behavior and recovery after power or
+media loss require separate evidence.
 
 Missing records in a valid store have the defaults or absence described above.
-An existing `records/` directory with a missing or malformed schema marker is
-invalid. Unsupported store or record versions are refused before replacement.
-An upgrade must preserve its recoverable source, validate the converted
-records and switch the active version only after validation. Recovery,
-interrupted initialization and version transitions build on this format in C.3.
+Preferences opening validates the single preferences record. Reading records
+are validated per book when accessed. A missing or malformed active marker
+fails opening, and an inaccessible file returns the OS error. Unsupported
+versions are refused before replacement. An existing active directory must
+have its expected marker. Clean initialization writes and flushes the marker
+inside a reserved `*.initializing` sibling, then renames the directory without
+replacement. A restart can complete a recognized stage. Unexpected stage
+entries and unrecognized marker bytes are preserved for inspection.
+
+Store version 1 is upgraded under the same lock used for record edits. The
+upgrade validates the source and replacement schema, saves the exact old
+marker as `schema.v1.recovery.json`, then activates the new marker with a
+flushed atomic replacement. Schema writes use `schema.pending`, leaving any
+staged record available for recovery. Version 1 record bytes remain in place and use
+the same validation. This marker-only conversion requires no reading-history
+scan. Reopening a valid current store uses its active marker and records.
+Reopening the old version reuses an identical recovery copy if present.
+A conflicting recovery copy or a missing active marker requires inspection.
+
+Keep one emergency recovery marker for the version 1 transition in each
+upgraded store for as long as that store exists. It contains only the previous
+schema marker. A later format change must define its own recovery source and
+retention before replacing any durable record. Inactive, recognized
+initialization stages can be resumed while the final path is absent. Retain one
+interrupted record draft for inspection. If another interruption leaves a
+second draft, the next write reports a conflict and preserves both files for
+explicit recovery. Ordinary reads still use the committed record. Emergency
+recovery lives under `records/`, separate from retained EPUB writeback copies
+and cache cleanup.
 
 ## Tauri reference and website requirements
 

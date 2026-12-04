@@ -8,3 +8,7 @@ pub mod preferences;
 pub mod reading_records;
 #[cfg(windows)]
 mod record_file;
+#[cfg(windows)]
+pub use record_file::UnsupportedSchemaVersion;
+#[cfg(all(test, windows))]
+mod storage_fault;

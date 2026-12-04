@@ -9,6 +9,7 @@ use std::{
 };
 
 use domain::{
+    UnsupportedSchemaVersion,
     preferences::{Installation, PreferenceChange, PreferencesStore},
     reading_records::ReadingRecords,
 };
@@ -140,26 +141,38 @@ fn unsupported_and_corrupt_records_are_preserved() {
     let fixture = tempdir().unwrap();
     let store = PreferencesStore::open(fixture.path(), Installation::Installed).unwrap();
     let file = preferences_dir(fixture.path()).join("preferences.json");
-    for (bytes, kind) in [
+    for (bytes, kind, expected_version) in [
         (
             br#"{"version":2,"future_payload":[1,2]}"#.as_slice(),
             ErrorKind::Unsupported,
+            Some(2),
         ),
         (
             br#"{"version":0,"old_payload":true}"#,
             ErrorKind::Unsupported,
+            Some(0),
         ),
         (
             br#"{"version":1,"data":{"confirm_destructive_actions":true}}"#,
             ErrorKind::InvalidData,
+            None,
         ),
         (
             br#"{"version":1,"version":2,"data":{}}"#,
             ErrorKind::InvalidData,
+            None,
         ),
     ] {
         fs::write(&file, bytes).unwrap();
-        assert_eq!(store.read().unwrap_err().kind(), kind);
+        let error = store.read().unwrap_err();
+        assert_eq!(error.kind(), kind);
+        let version = error
+            .get_ref()
+            .and_then(|err| err.downcast_ref::<UnsupportedSchemaVersion>());
+        assert_eq!(
+            version.map(|version| (version.stored, version.supported)),
+            expected_version.map(|stored| (stored, 1))
+        );
         assert_eq!(
             store
                 .update(PreferenceChange::AutomaticUpdateChecks(false))
@@ -178,7 +191,7 @@ fn newer_store_refuses_even_previously_open_handles_and_missing_records() {
     let records = ReadingRecords::open(fixture.path()).unwrap();
     let directory = fixture.path().join(".archeion-native/records");
     let schema = directory.join("schema.json");
-    let newer = br#"{"version":2,"future_configuration":true}"#;
+    let newer = br#"{"version":3,"future_configuration":true}"#;
     fs::write(&schema, newer).unwrap();
     assert_eq!(
         ReadingRecords::open(fixture.path()).unwrap_err().kind(),
@@ -201,6 +214,144 @@ fn newer_store_refuses_even_previously_open_handles_and_missing_records() {
             .to_string_lossy()
             .starts_with("reading-")
     }));
+}
+
+#[test]
+fn preference_open_distinguishes_absence_corruption_and_inaccessibility() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let dir = preferences_dir(root);
+    let path = dir.join("preferences.json");
+    let absent = PreferencesStore::open(root, Installation::Installed).unwrap();
+    assert!(absent.read().unwrap().automatic_update_checks);
+    assert!(!path.exists());
+
+    let schema = dir.join("schema.json");
+    for malformed in [b"not json".as_slice(), br#"{"version":1,"future":true}"#] {
+        fs::write(&schema, malformed).unwrap();
+        let error = PreferencesStore::open(root, Installation::Installed).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert_eq!(fs::read(&schema).unwrap(), malformed);
+    }
+    let old = br#"{"version":1}"#;
+    fs::write(&schema, old).unwrap();
+    fs::write(&path, b"corrupt preferences").unwrap();
+    assert_eq!(
+        PreferencesStore::open(root, Installation::Installed)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidData
+    );
+    let deny = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let error = PreferencesStore::open(root, Installation::Installed).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(32));
+    drop(deny);
+    assert_eq!(fs::read(&path).unwrap(), b"corrupt preferences");
+    assert_eq!(fs::read(&schema).unwrap(), old);
+    assert!(!dir.join("schema.v1.recovery.json").exists());
+}
+
+#[test]
+fn reading_upgrade_preserves_records_and_prefers_current_over_recovery() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let records = ReadingRecords::open(root).unwrap();
+    let chapter = point("book", "ch1".into());
+    records.set_position("book", &chapter).unwrap();
+    records.set_last_opened("book", 271).unwrap();
+    drop(records);
+
+    let directory = root.join(".archeion-native/records");
+    let reading_file = fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("reading-")
+        })
+        .unwrap();
+    let original = fs::read(&reading_file).unwrap();
+    let schema = directory.join("schema.json");
+    let current = fs::read(&schema).unwrap();
+    let prior = b"{ \"version\": 1 }\n";
+    let recovery = directory.join("schema.v1.recovery.json");
+    fs::write(&schema, prior).unwrap();
+    fs::write(&recovery, b"unrelated recovery artifact").unwrap();
+    assert_eq!(
+        ReadingRecords::open(root).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    assert_eq!(fs::read(&schema).unwrap(), prior);
+    assert_eq!(fs::read(&recovery).unwrap(), b"unrelated recovery artifact");
+
+    fs::write(&recovery, prior).unwrap();
+    let upgraded = ReadingRecords::open(root).unwrap();
+    assert_eq!(fs::read(&schema).unwrap(), current);
+    assert_eq!(fs::read(&recovery).unwrap(), prior);
+    let restored = upgraded.read("book").unwrap().unwrap();
+    assert_eq!(restored.position, Some(chapter));
+    assert_eq!(restored.last_opened_at_ms, Some(271));
+    assert_eq!(fs::read(&reading_file).unwrap(), original);
+
+    // An inaccessible obsolete copy cannot override valid current data.
+    let deny = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&recovery)
+        .unwrap();
+    let reopened = ReadingRecords::open(root).unwrap();
+    reopened.set_last_opened("book", 314).unwrap();
+    assert_eq!(
+        reopened.read("book").unwrap().unwrap().last_opened_at_ms,
+        Some(314)
+    );
+    drop(deny);
+    assert_eq!(fs::read(&recovery).unwrap(), prior);
+}
+
+#[test]
+fn initialization_refuses_unrecognized_active_and_staged_directories() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let layout = root.join(".archeion-native");
+    let stage = root.join(".archeion-native.initializing");
+    fs::create_dir(&stage).unwrap();
+    let foreign = stage.join("original.epub");
+    fs::write(&foreign, b"foreign bytes").unwrap();
+    assert_eq!(
+        ReadingRecords::open(root).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    assert!(!layout.exists());
+    assert_eq!(fs::read(&foreign).unwrap(), b"foreign bytes");
+
+    fs::remove_file(foreign).unwrap();
+    fs::write(stage.join("layout"), b"archeion-native-arch").unwrap();
+    assert!(
+        ReadingRecords::open(root)
+            .unwrap()
+            .read("book")
+            .unwrap()
+            .is_none()
+    );
+    assert!(!stage.exists());
+
+    let file = layout.join("records/schema.json");
+    let unrelated = layout.join("records/other.json");
+    fs::write(&unrelated, b"preserve me").unwrap();
+    fs::remove_file(&file).unwrap();
+    assert_eq!(
+        ReadingRecords::open(root).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    assert!(!file.exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"preserve me");
 }
 
 #[test]

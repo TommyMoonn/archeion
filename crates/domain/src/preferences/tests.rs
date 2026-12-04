@@ -23,18 +23,15 @@ fn a_competing_process_cannot_write_a_locked_store() {
 
     let fixture = tempfile::tempdir().unwrap();
     let store = PreferencesStore::open(fixture.path(), Installation::Installed).unwrap();
-    record_file::edit(
-        &store.directory,
-        PREFERENCES,
-        MAX_PREFERENCES_BYTES,
-        |current| {
+    store
+        .directory
+        .edit(PREFERENCES, MAX_PREFERENCES_BYTES, |current| {
             run_competing_writer(fixture.path());
             let mut preferences: Preferences = current.unwrap_or_default();
             preferences.automatic_update_checks = false;
             Ok(preferences)
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
 
     let current = store.read().unwrap();
     assert!(!current.automatic_update_checks);

@@ -2,24 +2,76 @@
 
 use std::{
     ffi::OsStr,
+    fmt,
     fs::File,
     io::{self, Read, Write},
 };
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::archive_storage::windows::{
-    OpenMode, discard_staged, open_relative, rename_staged, verify_leaf,
+use crate::archive_storage::{
+    open_marked_directory,
+    windows::{OpenMode, discard_staged, open_relative, rename_staged, verify_leaf},
 };
 
-const VERSION: u64 = 1;
+const STORE_VERSION: u64 = 2;
+const RECORD_VERSION: u64 = 1;
 const MAX_SCHEMA_BYTES: usize = 4096;
-const STAGE: &str = "records.pending";
+const RECORD_STAGE: &str = "records.pending";
+const RECORD_DRAFT: &str = "records.interrupted";
+const SCHEMA_STAGE: &str = "schema.pending";
 const SCHEMA: &str = "schema.json";
+const RECOVERY: &str = "schema.v1.recovery.json";
 
-#[derive(Deserialize, Serialize)]
+/// A store marker or record envelope is outside the supported schema versions.
+#[derive(Debug)]
+pub struct UnsupportedSchemaVersion {
+    pub stored: u64,
+    pub supported: u64,
+    scope: &'static str,
+}
+
+impl fmt::Display for UnsupportedSchemaVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let age = if self.stored < self.supported {
+            "older"
+        } else {
+            "newer"
+        };
+        write!(
+            f,
+            "unsupported {age} native {} schema {}",
+            self.scope, self.stored
+        )
+    }
+}
+
+impl std::error::Error for UnsupportedSchemaVersion {}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StoreKind {
+    Preferences,
+    Reading,
+}
+
+#[derive(Deserialize)]
 struct Version {
     version: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PriorSchema {
+    version: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Schema {
+    version: u64,
+    store: StoreKind,
+    record_version: u64,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -29,57 +81,156 @@ struct Record<T> {
     data: T,
 }
 
-pub(crate) fn open(parent: &File) -> io::Result<File> {
-    let name = OsStr::new("records");
-    let directory = match open_relative(parent, name, OpenMode::Directory) {
-        Ok(directory) => {
-            verify_leaf(&directory, name)?;
-            directory
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let directory = open_relative(parent, name, OpenMode::CreateDirectory)?;
-            let mut marker = open_relative(&directory, OsStr::new(SCHEMA), OpenMode::CreateFile)?;
-            let bytes = serde_json::to_vec(&Version { version: VERSION }).map_err(invalid)?;
-            marker.write_all(&bytes)?;
-            marker.sync_all()?;
-            drop(marker);
-            directory
-        }
-        Err(error) => return Err(error),
-    };
-    check_schema(&directory)?;
-    Ok(directory)
+#[derive(Debug)]
+pub(crate) struct RecordDirectory {
+    directory: File,
+    kind: StoreKind,
 }
 
-pub(crate) fn read<T: DeserializeOwned>(
+impl RecordDirectory {
+    pub(crate) fn open(
+        parent: &File,
+        kind: StoreKind,
+        validate: impl Fn(&File) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let initial = serde_json::to_vec(&Schema {
+            version: STORE_VERSION,
+            store: kind,
+            record_version: RECORD_VERSION,
+        })
+        .map_err(invalid)?;
+        let directory = open_marked_directory(parent, "records", SCHEMA, &initial)?;
+
+        if prior_schema(&directory, kind)?.is_some() {
+            let _lock = lock(&directory)?;
+            // Another process may have upgraded while this opener was inspecting the marker.
+            let prior = prior_schema(&directory, kind)?;
+            validate(&directory)?;
+            if let Some(prior) = prior {
+                upgrade_schema(&directory, kind, &prior, &initial)?;
+            }
+        } else {
+            validate(&directory)?;
+        }
+        Ok(Self { directory, kind })
+    }
+
+    fn check_current(&self) -> io::Result<()> {
+        if prior_schema(&self.directory, self.kind)?.is_some() {
+            return Err(unsupported("store", 1, STORE_VERSION));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read<T: DeserializeOwned>(
+        &self,
+        name: &str,
+        max_bytes: usize,
+    ) -> io::Result<Option<T>> {
+        self.check_current()?;
+        read_record(&self.directory, name, max_bytes)
+    }
+
+    pub(crate) fn edit<T: DeserializeOwned + Serialize>(
+        &self,
+        name: &str,
+        max_bytes: usize,
+        change: impl FnOnce(Option<T>) -> io::Result<T>,
+    ) -> io::Result<()> {
+        self.check_current()?;
+        let _lock = lock(&self.directory)?;
+        let current = self.read(name, max_bytes)?;
+        let replace = current.is_some();
+        let data = change(current)?;
+        let bytes = serde_json::to_vec(&Record {
+            version: RECORD_VERSION,
+            data,
+        })
+        .map_err(invalid)?;
+        if bytes.len() > max_bytes {
+            return Err(invalid("native record exceeds its size limit"));
+        }
+        retain_interrupted_record(&self.directory)?;
+        publish(&self.directory, RECORD_STAGE, name, &bytes, replace)
+    }
+}
+
+fn lock(directory: &File) -> io::Result<File> {
+    open_relative(directory, OsStr::new("records.lock"), OpenMode::LockFile)
+}
+
+fn prior_schema(directory: &File, kind: StoreKind) -> io::Result<Option<Vec<u8>>> {
+    let bytes = read_bounded(directory, SCHEMA, MAX_SCHEMA_BYTES)?
+        .ok_or_else(|| invalid("missing native store schema marker"))?;
+    match version(&bytes)? {
+        1 => {
+            let prior: PriorSchema = serde_json::from_slice(&bytes).map_err(invalid)?;
+            if prior.version != 1 {
+                return Err(invalid("invalid previous native store schema"));
+            }
+            Ok(Some(bytes))
+        }
+        STORE_VERSION => {
+            validate_schema(&bytes, kind)?;
+            Ok(None)
+        }
+        other => Err(unsupported("store", other, STORE_VERSION)),
+    }
+}
+
+fn validate_schema(bytes: &[u8], kind: StoreKind) -> io::Result<()> {
+    let schema: Schema = serde_json::from_slice(bytes).map_err(invalid)?;
+    if schema.version != STORE_VERSION || schema.store != kind {
+        return Err(invalid("native store schema does not match this store"));
+    }
+    if schema.record_version != RECORD_VERSION {
+        return Err(unsupported("record", schema.record_version, RECORD_VERSION));
+    }
+    Ok(())
+}
+
+fn upgrade_schema(directory: &File, kind: StoreKind, prior: &[u8], next: &[u8]) -> io::Result<()> {
+    // Only the store marker changes. The v1 record envelopes remain active byte for byte.
+    validate_schema(next, kind)?;
+    let recovery = read_bounded(directory, RECOVERY, MAX_SCHEMA_BYTES)?;
+    if recovery.as_deref().is_some_and(|copy| copy != prior) {
+        return Err(invalid(
+            "native schema recovery copy differs from the active source",
+        ));
+    }
+    if let Some(stage) = open_abandoned_stage(directory, SCHEMA_STAGE)? {
+        discard_staged(&stage)?;
+    }
+    if recovery.is_none() {
+        publish(directory, SCHEMA_STAGE, RECOVERY, prior, false)?;
+    }
+    #[cfg(test)]
+    crate::storage_fault::stop_at(SCHEMA, "recovery-ready");
+    publish(directory, SCHEMA_STAGE, SCHEMA, next, true)?;
+    #[cfg(test)]
+    crate::storage_fault::stop_at(SCHEMA, "schema-active");
+    Ok(())
+}
+
+pub(crate) fn read_record<T: DeserializeOwned>(
     directory: &File,
     name: &str,
     max_bytes: usize,
 ) -> io::Result<Option<T>> {
-    check_schema(directory)?;
     let Some(bytes) = read_bounded(directory, name, max_bytes)? else {
         return Ok(None);
     };
-    check_version(&bytes)?;
+    let stored = version(&bytes)?;
+    if stored != RECORD_VERSION {
+        return Err(unsupported("record", stored, RECORD_VERSION));
+    }
     let record: Record<T> = serde_json::from_slice(&bytes).map_err(invalid)?;
     Ok(Some(record.data))
 }
 
-fn check_schema(directory: &File) -> io::Result<()> {
-    let bytes = read_bounded(directory, SCHEMA, MAX_SCHEMA_BYTES)?
-        .ok_or_else(|| invalid("missing native store schema marker"))?;
-    check_version(&bytes)
-}
-
-fn check_version(bytes: &[u8]) -> io::Result<()> {
-    let Version { version } = serde_json::from_slice(bytes).map_err(invalid)?;
-    if version == VERSION {
-        return Ok(());
-    }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!("unsupported native record schema {version}"),
-    ))
+fn version(bytes: &[u8]) -> io::Result<u64> {
+    let value: Version = serde_json::from_slice(bytes).map_err(invalid)?;
+    Ok(value.version)
 }
 
 fn read_bounded(directory: &File, name: &str, max_bytes: usize) -> io::Result<Option<Vec<u8>>> {
@@ -96,31 +247,52 @@ fn read_bounded(directory: &File, name: &str, max_bytes: usize) -> io::Result<Op
     Ok(Some(bytes))
 }
 
-pub(crate) fn edit<T: DeserializeOwned + Serialize>(
-    directory: &File,
-    name: &str,
-    max_bytes: usize,
-    change: impl FnOnce(Option<T>) -> io::Result<T>,
-) -> io::Result<()> {
-    check_schema(directory)?;
-    let _lock = open_relative(directory, OsStr::new("records.lock"), OpenMode::LockFile)?;
-    let current = read(directory, name, max_bytes)?;
-    let replace = current.is_some();
-    let data = change(current)?;
-    let bytes = serde_json::to_vec(&Record {
-        version: VERSION,
-        data,
+fn retain_interrupted_record(directory: &File) -> io::Result<()> {
+    let Some(stage) = open_abandoned_stage(directory, RECORD_STAGE)? else {
+        return Ok(());
+    };
+    // A prior process may have flushed authored changes to this file. Keep
+    // its bytes available for inspection without acknowledging the edit.
+    rename_staged(&stage, directory, RECORD_DRAFT, false).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            io::Error::new(
+                error.kind(),
+                "an interrupted record draft already exists; both drafts were preserved",
+            )
+        } else {
+            error
+        }
     })
-    .map_err(invalid)?;
-    if bytes.len() > max_bytes {
-        return Err(invalid("native record exceeds its size limit"));
-    }
+}
 
-    let mut staged = open_relative(directory, OsStr::new(STAGE), OpenMode::StageFile)?;
+fn open_abandoned_stage(directory: &File, name: &str) -> io::Result<Option<File>> {
+    let name = OsStr::new(name);
+    match open_relative(directory, name, OpenMode::OpenStageFile) {
+        Ok(stage) => {
+            verify_leaf(&stage, name)?;
+            Ok(Some(stage))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn publish(
+    directory: &File,
+    stage: &str,
+    name: &str,
+    bytes: &[u8],
+    replace: bool,
+) -> io::Result<()> {
+    let mut staged = open_relative(directory, OsStr::new(stage), OpenMode::StageFile)?;
     let result = staged
-        .write_all(&bytes)
+        .write_all(bytes)
         .and_then(|()| staged.sync_all())
-        .and_then(|()| rename_staged(&staged, directory, name, replace));
+        .and_then(|()| {
+            #[cfg(test)]
+            crate::storage_fault::stop_at(name, "file-ready");
+            rename_staged(&staged, directory, name, replace)
+        });
     if let Err(error) = result {
         if let Err(cleanup) = discard_staged(&staged) {
             return Err(io::Error::new(
@@ -131,6 +303,17 @@ pub(crate) fn edit<T: DeserializeOwned + Serialize>(
         return Err(error);
     }
     Ok(())
+}
+
+fn unsupported(scope: &'static str, stored: u64, supported: u64) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        UnsupportedSchemaVersion {
+            scope,
+            stored,
+            supported,
+        },
+    )
 }
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {

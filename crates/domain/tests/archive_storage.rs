@@ -37,6 +37,8 @@ fn initializes_beside_preserved_legacy_books_and_recovery() {
         b"native recovery",
     )
     .unwrap();
+    let initializing = root.join(".ARCHEION-NATIVE.INITIALIZING");
+    fs::create_dir(&initializing).unwrap();
     assert_eq!(
         ArchiveStorage::open_or_initialize(root).unwrap().metadata(),
         paths.metadata()
@@ -55,6 +57,7 @@ fn initializes_beside_preserved_legacy_books_and_recovery() {
     fs::write(legacy_app.join("settings.json"), b"legacy preferences").unwrap();
     for reserved in [
         paths.metadata().join("recovery"),
+        initializing,
         root.join(".archeion/backups"),
         legacy_app.clone(),
     ] {
