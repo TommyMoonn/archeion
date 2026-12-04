@@ -16,8 +16,13 @@ use crate::{
 };
 
 mod model;
-use model::Revisions;
+mod shortcuts;
 pub use model::*;
+use model::{Revisions, V3Preferences, V3Revisions};
+pub use shortcuts::{
+    ShortcutBinding, ShortcutChange, ShortcutCommand, ShortcutContext, ShortcutOverride,
+    ShortcutOverrides, ShortcutScope, ShortcutValidationError,
+};
 
 const LAYOUT: &[u8] = b"archeion-native-app-data:1\n";
 const PREFERENCES: &str = "preferences.json";
@@ -54,30 +59,41 @@ struct PriorRevisions {
 
 impl RecordData for Preferences {
     type Revisions = Revisions;
-    const VERSION: u64 = 3;
+    const VERSION: u64 = 4;
 
     fn decode(bytes: &[u8]) -> io::Result<Record<Self, Revisions>> {
-        if matches!(version(bytes)?, 1 | 2) {
-            let prior: Record<PriorPreferences, PriorRevisions> = decode_record(bytes, 2)?;
-            return Ok(Record {
-                version: prior.version,
-                data: Self {
-                    automatic_update_checks: prior.data.automatic_update_checks,
-                    confirm_destructive_actions: prior.data.confirm_destructive_actions,
-                    ..Self::default()
-                },
-                revisions: Revisions {
-                    automatic_update_checks: prior.revisions.automatic_update_checks,
-                    confirm_destructive_actions: prior.revisions.confirm_destructive_actions,
-                    ..Revisions::default()
-                },
-            });
-        }
-        let record: Record<Self, Revisions> = decode_record(bytes, Self::VERSION)?;
+        let record: Record<Self, Revisions> = match version(bytes)? {
+            1 | 2 => {
+                let prior: Record<PriorPreferences, PriorRevisions> = decode_record(bytes, 2)?;
+                Record {
+                    version: prior.version,
+                    data: Self {
+                        automatic_update_checks: prior.data.automatic_update_checks,
+                        confirm_destructive_actions: prior.data.confirm_destructive_actions,
+                        ..Self::default()
+                    },
+                    revisions: Revisions {
+                        automatic_update_checks: prior.revisions.automatic_update_checks,
+                        confirm_destructive_actions: prior.revisions.confirm_destructive_actions,
+                        ..Revisions::default()
+                    },
+                }
+            }
+            3 => {
+                let prior: Record<V3Preferences, V3Revisions> = decode_record(bytes, 3)?;
+                Record {
+                    version: prior.version,
+                    data: prior.data.into(),
+                    revisions: prior.revisions.into(),
+                }
+            }
+            _ => decode_record(bytes, Self::VERSION)?,
+        };
         record
             .data
             .validate()
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
+        record.data.shortcut_overrides.validate_saved()?;
         Ok(record)
     }
 }

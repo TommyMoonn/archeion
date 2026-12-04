@@ -13,7 +13,7 @@ fn record_path(root: &Path) -> std::path::PathBuf {
 }
 
 // Independently transcribed from the Native defaults table, LIB-012/LAY-021 and
-// the unset window bounds. Layout and shortcut defaults have separate owners.
+// the unset window bounds and absence of shortcut overrides.
 fn native_defaults() -> Value {
     serde_json::from_str(
         r#"{
@@ -34,7 +34,8 @@ fn native_defaults() -> Value {
         "import_mode": "copy", "filename_conflict": "keep_both",
         "scan_on_startup": true, "live_watcher": true, "keep_epub_writeback_backup": false,
         "reader_font": "book_serif", "reader_font_size": 18, "reader_line_height_tenths": 16,
-        "reader_width": "comfortable", "reader_mode": "paged", "progress_placement": "top"
+        "reader_width": "comfortable", "reader_mode": "paged", "progress_placement": "top",
+        "shortcut_overrides": {}
     }"#,
     )
     .unwrap()
@@ -128,7 +129,7 @@ fn active_schema_never_substitutes_defaults_for_unknown_or_invalid_data() {
         ("reader_font_size", json!(18.5)),
         ("theme", json!({"builtin": "sepia"})),
         ("reader_theme", json!("dark")),
-        ("shortcut_overrides", json!({})),
+        ("shortcut_overrides", json!(null)),
     ] {
         let mut corrupt = valid.clone();
         corrupt["data"][key] = value;
@@ -311,8 +312,8 @@ fn normative_defaults_and_each_scoped_reset_survive_reopening() {
     }
 
     let envelope: Value = serde_json::from_slice(&fs::read(record_path(root)).unwrap()).unwrap();
-    assert_eq!(envelope["version"], 3);
-    assert_eq!(envelope["data"], defaults); // No shortcut overrides or Reader theme record.
+    assert_eq!(envelope["version"], 4);
+    assert_eq!(envelope["data"], defaults);
 }
 
 #[test]
@@ -689,4 +690,634 @@ fn invalid_input_and_stale_window_work_cannot_replace_accepted_data() {
         .unwrap_err();
     assert!(stale.get_ref().unwrap().is::<StaleRevision>());
     assert_eq!(open(root).read().unwrap().window_placement, None);
+}
+
+fn chord(key: &str, ctrl: bool, shift: bool) -> ShortcutBinding {
+    ShortcutBinding {
+        key: key.into(),
+        ctrl,
+        shift,
+        alt: false,
+        windows: false,
+    }
+}
+
+#[test]
+fn all_eight_commands_follow_cmd_005_and_round_trip_each_state() {
+    use PreferenceChange::Shortcut;
+    use ShortcutCommand::*;
+    use ShortcutContext::*;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let store = open(root);
+    // The Reader column denotes a temporary Reader. Managed sessions add the
+    // annotation and bookmark commands while retaining ordinary Reader commands.
+    let table = [
+        (
+            OpenQuickActions,
+            "system.quick-actions",
+            chord("p", true, true),
+            [true; 5],
+        ),
+        (
+            OpenSettings,
+            "system.open-settings",
+            chord(",", true, false),
+            [true; 5],
+        ),
+        (
+            FocusSearch,
+            "surface.focus-search",
+            chord("f", true, false),
+            [true; 5],
+        ),
+        (
+            ToggleSidebar,
+            "library.toggle-sidebar",
+            chord("b", true, false),
+            [true, true, false, false, false],
+        ),
+        (
+            ToggleBookNavigation,
+            "reader.open-toc",
+            chord("t", false, false),
+            [false, false, true, true, false],
+        ),
+        (
+            ToggleAnnotations,
+            "reader.open-annotations",
+            chord("a", false, false),
+            [false, false, false, true, false],
+        ),
+        (
+            ToggleBookmark,
+            "reader.toggle-bookmark",
+            chord("b", false, false),
+            [false, false, false, true, false],
+        ),
+        (
+            ToggleReaderSettings,
+            "reader.open-reading-settings",
+            chord("s", false, false),
+            [false, false, true, true, false],
+        ),
+    ];
+    assert_eq!(ShortcutCommand::ALL, table.each_ref().map(|row| row.0));
+    assert_eq!(OpenQuickActions.scope(), ShortcutScope::SupportedWindows);
+    assert_eq!(OpenSettings.scope(), ShortcutScope::SupportedWindows);
+    assert_ne!(FocusSearch.scope(), ShortcutScope::SupportedWindows);
+
+    for (index, (command, id, binding, allowed)) in table.iter().enumerate() {
+        assert_eq!(serde_json::to_value(command).unwrap(), *id);
+        assert_eq!(command.default_binding(), *binding);
+        assert_eq!(
+            [Library, Folders, Reader, ManagedReader, Settings]
+                .map(|context| command.scope().allows(context)),
+            *allowed
+        );
+        assert_eq!(
+            store
+                .read()
+                .unwrap()
+                .shortcut_overrides
+                .effective_binding(*command),
+            Some(binding.clone())
+        );
+        let replacement = chord(&index.to_string(), true, false);
+        store
+            .update(Shortcut(ShortcutChange::Bind(
+                *command,
+                replacement.clone(),
+            )))
+            .unwrap();
+        let reopened = open(root).read().unwrap();
+        assert_eq!(
+            reopened.shortcut_overrides.state(*command),
+            &ShortcutOverride::Binding(replacement.clone())
+        );
+        assert_eq!(
+            reopened.shortcut_overrides.effective_binding(*command),
+            Some(replacement)
+        );
+    }
+    for (command, id, default, _) in table {
+        store
+            .update(Shortcut(ShortcutChange::Clear(command)))
+            .unwrap();
+        let reopened = open(root).read().unwrap();
+        assert_eq!(
+            reopened.shortcut_overrides.state(command),
+            &ShortcutOverride::Cleared
+        );
+        assert_eq!(reopened.shortcut_overrides.effective_binding(command), None);
+        assert_eq!(saved(root)["shortcut_overrides"][id], "cleared");
+        store
+            .update(Shortcut(ShortcutChange::Reset(command)))
+            .unwrap();
+        let reopened = open(root).read().unwrap();
+        assert_eq!(
+            reopened.shortcut_overrides.effective_binding(command),
+            Some(default)
+        );
+        assert!(saved(root)["shortcut_overrides"].get(id).is_none());
+    }
+    let default = OpenSettings.default_binding();
+    store
+        .update(Shortcut(ShortcutChange::Bind(OpenSettings, default)))
+        .unwrap();
+    assert_eq!(saved(root)["shortcut_overrides"], json!({}));
+}
+
+#[test]
+fn reserved_invalid_and_conflicting_mutations_preserve_active_bytes() {
+    use PreferenceChange::Shortcut;
+    use ShortcutCommand::*;
+    use ShortcutValidationError::*;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let store = open(root);
+    store.update(PreferenceChange::ReaderFontSize(25)).unwrap();
+    let path = record_path(root);
+    let before = fs::read(&path).unwrap();
+    let candidates = [
+        (OpenQuickActions, chord("k", false, false), ControlRequired),
+        (
+            ToggleBookNavigation,
+            chord(";", false, false),
+            ReaderLetterOrDigitRequired,
+        ),
+        (OpenQuickActions, chord("dead", true, false), InvalidKey),
+        (OpenQuickActions, chord("é", true, false), InvalidKey),
+        (OpenQuickActions, chord("k\n", true, false), InvalidKey),
+        (
+            OpenQuickActions,
+            chord("TAB", true, false),
+            FixedInteraction,
+        ),
+        (
+            ToggleBookNavigation,
+            chord("space", false, true),
+            FixedInteraction,
+        ),
+        (
+            OpenQuickActions,
+            chord("delete", true, false),
+            FixedInteraction,
+        ),
+        (
+            OpenQuickActions,
+            chord("ESC", false, false),
+            FixedInteraction,
+        ),
+        (
+            OpenQuickActions,
+            chord("f2", false, false),
+            FixedInteraction,
+        ),
+        (
+            OpenQuickActions,
+            chord("f10", false, true),
+            FixedInteraction,
+        ),
+        (
+            OpenQuickActions,
+            chord("arrowleft", false, false),
+            FixedInteraction,
+        ),
+        (
+            ToggleSidebar,
+            chord("arrowright", false, false),
+            FixedInteraction,
+        ),
+        (
+            ToggleSidebar,
+            chord("pageup", false, false),
+            FixedInteraction,
+        ),
+        (
+            ToggleSidebar,
+            chord("pagedown", false, false),
+            FixedInteraction,
+        ),
+        (
+            ToggleSidebar,
+            chord("enter", false, false),
+            FixedInteraction,
+        ),
+        (ToggleSidebar, chord("home", false, false), FixedInteraction),
+        (ToggleSidebar, chord("end", false, false), FixedInteraction),
+        (
+            ToggleSidebar,
+            chord("contextmenu", false, false),
+            FixedInteraction,
+        ),
+        (
+            ToggleSidebar,
+            ShortcutBinding {
+                alt: true,
+                ..chord("left", false, false)
+            },
+            FixedInteraction,
+        ),
+        (
+            OpenQuickActions,
+            chord("f4", false, false),
+            ReservedSystemOrAssistive,
+        ),
+        (
+            OpenQuickActions,
+            chord("t", true, false),
+            ReservedSystemOrAssistive,
+        ),
+        (
+            OpenQuickActions,
+            ShortcutBinding {
+                alt: true,
+                ..chord("k", true, false)
+            },
+            ReservedSystemOrAssistive,
+        ),
+        (
+            OpenQuickActions,
+            ShortcutBinding {
+                windows: true,
+                ..chord("u", false, false)
+            },
+            ReservedSystemOrAssistive,
+        ),
+        (OpenQuickActions, chord("c", true, false), ReservedEditing),
+        (OpenQuickActions, chord("z", true, true), ReservedEditing),
+        (OpenQuickActions, chord("v", true, true), ReservedEditing),
+        (
+            OpenQuickActions,
+            chord("insert", false, true),
+            ReservedEditing,
+        ),
+        (
+            OpenQuickActions,
+            chord("backspace", true, false),
+            ReservedEditing,
+        ),
+        (
+            OpenQuickActions,
+            chord("F", true, false),
+            Conflict {
+                command: OpenQuickActions,
+                other: FocusSearch,
+            },
+        ),
+        (
+            ToggleBookNavigation,
+            chord("A", false, false),
+            Conflict {
+                command: ToggleBookNavigation,
+                other: ToggleAnnotations,
+            },
+        ),
+    ];
+    let snapshot = store.snapshot().unwrap();
+    for (command, binding, expected) in candidates {
+        assert_eq!(
+            snapshot
+                .values()
+                .shortcut_overrides
+                .validate_binding(command, binding.clone()),
+            Err(expected)
+        );
+        let error = snapshot
+            .update(Shortcut(ShortcutChange::Bind(command, binding)))
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(error.get_ref().unwrap().downcast_ref(), Some(&expected));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!path.with_file_name("records.pending").exists());
+    }
+}
+
+#[test]
+fn shared_chords_are_contextual_and_revalidated_under_the_lock() {
+    use PreferenceChange::Shortcut;
+    use ShortcutChange::{Bind, Clear, Reset, ResetAll};
+    use ShortcutCommand::*;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let first = open(root);
+    let second = open(root);
+    let old = first.snapshot().unwrap();
+    let ctrl_k = chord("k", true, false);
+    old.update(Shortcut(Bind(ToggleSidebar, chord("K", true, false))))
+        .unwrap();
+    old.update(Shortcut(Bind(ToggleBookNavigation, ctrl_k.clone())))
+        .unwrap();
+    let restored = second.read().unwrap();
+    for command in [ToggleSidebar, ToggleBookNavigation] {
+        assert_eq!(
+            restored.shortcut_overrides.effective_binding(command),
+            Some(ctrl_k.clone())
+        );
+    }
+    assert_eq!(
+        old.values()
+            .shortcut_overrides
+            .validate_binding(OpenSettings, ctrl_k.clone()),
+        Ok(ctrl_k.clone())
+    );
+    let error = old
+        .update(Shortcut(Bind(OpenSettings, ctrl_k)))
+        .unwrap_err();
+    assert_eq!(
+        error.get_ref().unwrap().downcast_ref(),
+        Some(&ShortcutValidationError::Conflict {
+            command: OpenSettings,
+            other: ToggleSidebar
+        })
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("Open Settings conflicts with Toggle sidebar")
+    );
+    assert!(
+        old.update(Shortcut(Clear(ToggleSidebar)))
+            .unwrap_err()
+            .get_ref()
+            .unwrap()
+            .is::<StaleRevision>()
+    );
+    assert!(
+        old.update(Shortcut(ResetAll))
+            .unwrap_err()
+            .get_ref()
+            .unwrap()
+            .is::<StaleRevision>()
+    );
+
+    second.update(Shortcut(Clear(ToggleAnnotations))).unwrap();
+    second
+        .update(Shortcut(Bind(
+            ToggleBookNavigation,
+            chord("a", false, false),
+        )))
+        .unwrap();
+    let reset = second
+        .update(Shortcut(Reset(ToggleAnnotations)))
+        .unwrap_err();
+    assert_eq!(
+        reset.get_ref().unwrap().downcast_ref(),
+        Some(&ShortcutValidationError::Conflict {
+            command: ToggleAnnotations,
+            other: ToggleBookNavigation,
+        })
+    );
+    assert_eq!(
+        second
+            .read()
+            .unwrap()
+            .shortcut_overrides
+            .state(ToggleAnnotations),
+        &ShortcutOverride::Cleared
+    );
+
+    let pending = first.snapshot().unwrap();
+    second.update(PreferenceChange::ReaderFontSize(25)).unwrap();
+    pending.update(Shortcut(ResetAll)).unwrap();
+    assert!(
+        pending
+            .update(Shortcut(Clear(OpenQuickActions)))
+            .unwrap_err()
+            .get_ref()
+            .unwrap()
+            .is::<StaleRevision>()
+    );
+    let committed = open(root).read().unwrap();
+    assert_eq!(committed.reader_font_size, 25);
+    assert_eq!(committed.shortcut_overrides, ShortcutOverrides::default());
+    assert_eq!(saved(root)["shortcut_overrides"], json!({}));
+}
+
+#[test]
+fn shifted_windows_key_aliases_cannot_create_overlapping_bindings() {
+    use PreferenceChange::Shortcut;
+    use ShortcutChange::Bind;
+    use ShortcutCommand::{OpenQuickActions, OpenSettings};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let store = open(root);
+    for (base, shifted) in [("2", "@"), ("=", "+"), ("\\", "|"), ("'", "\""), (",", "<")] {
+        let canonical = chord(base, true, true);
+        store
+            .update(Shortcut(Bind(
+                OpenQuickActions,
+                chord(shifted, true, false),
+            )))
+            .unwrap();
+        let reopened = open(root);
+        assert_eq!(
+            reopened
+                .read()
+                .unwrap()
+                .shortcut_overrides
+                .effective_binding(OpenQuickActions),
+            Some(canonical.clone())
+        );
+        for candidate in [
+            canonical,
+            chord(shifted, true, false),
+            chord(shifted, true, true),
+        ] {
+            let error = reopened
+                .update(Shortcut(Bind(OpenSettings, candidate)))
+                .unwrap_err();
+            assert_eq!(
+                error.get_ref().unwrap().downcast_ref(),
+                Some(&ShortcutValidationError::Conflict {
+                    command: OpenSettings,
+                    other: OpenQuickActions,
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn version_three_defaults_to_no_overrides_and_keeps_its_existing_revisions() {
+    use PreferenceChange::{ReaderFontSize, Shortcut};
+    use ShortcutCommand::FocusSearch;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    open(root);
+    let path = record_path(root);
+    let mut data = native_defaults();
+    data.as_object_mut().unwrap().remove("shortcut_overrides");
+    data["reader_font_size"] = json!(23);
+    let revisions: serde_json::Map<String, Value> = data
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|key| {
+            (
+                key.clone(),
+                json!(if key == "reader_font_size" { 19 } else { 0 }),
+            )
+        })
+        .collect();
+    let prior = json!({ "version": 3, "data": data, "revisions": revisions });
+    let bytes = serde_json::to_vec_pretty(&prior).unwrap();
+    for part in ["data", "revisions"] {
+        let mut invalid = prior.clone();
+        invalid[part]["shortcut_overrides"] = json!({});
+        fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert_eq!(
+            PreferencesStore::open(root, Installation::Installed)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+    }
+    fs::write(&path, &bytes).unwrap();
+    let store = open(root);
+    let old = store.snapshot().unwrap();
+    assert_eq!(old.values().reader_font_size, 23);
+    assert_eq!(
+        old.values().shortcut_overrides,
+        ShortcutOverrides::default()
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    store
+        .update(Shortcut(ShortcutChange::Clear(FocusSearch)))
+        .unwrap();
+    let commit = old.update(ReaderFontSize(26)).unwrap();
+    assert_eq!(serde_json::to_value(commit.revision()).unwrap(), 20);
+    assert_eq!(open(root).read().unwrap().reader_font_size, 26);
+    assert_eq!(
+        open(root)
+            .read()
+            .unwrap()
+            .shortcut_overrides
+            .effective_binding(FocusSearch),
+        None
+    );
+    let active: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(active["version"], 4);
+}
+
+#[test]
+fn invalid_shortcut_payloads_and_revisions_are_preserved_as_invalid_data() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let store = open(root);
+    store
+        .update(PreferenceChange::RestoreLastReader(true))
+        .unwrap();
+    let path = record_path(root);
+    let valid = fs::read_to_string(&path).unwrap();
+    let empty = r#""shortcut_overrides":{}"#;
+    assert!(valid.contains(empty));
+    for payload in [
+        r#"{"reader.next-page":"cleared"}"#,
+        r#"{"reader.open-toc":"default"}"#,
+        r#"{"reader.open-toc":null}"#,
+        r#"{"reader.open-toc":"cleared","reader.open-toc":"cleared"}"#,
+        r#"{"reader.open-toc":{"binding":{"key":"a","ctrl":false,"shift":false,"alt":false,"windows":false}}}"#,
+        r#"{"reader.open-toc":{"binding":{"key":"Q","ctrl":false,"shift":false,"alt":false,"windows":false}}}"#,
+        r#"{"reader.open-toc":{"binding":{"key":"q","ctrl":false,"shift":false,"alt":false,"windows":true}}}"#,
+        r#"{"reader.open-toc":{"binding":{"key":"q","ctrl":false,"shift":false,"alt":false,"windows":false,"extra":true}}}"#,
+        r#"{"system.quick-actions":{"binding":{"key":"2","ctrl":true,"shift":true,"alt":false,"windows":false}},"system.open-settings":{"binding":{"key":"@","ctrl":true,"shift":false,"alt":false,"windows":false}}}"#,
+        r#"{"system.open-settings":{"binding":{"key":"é","ctrl":true,"shift":false,"alt":false,"windows":false}}}"#,
+    ] {
+        let bytes = valid.replacen(empty, &format!(r#""shortcut_overrides":{payload}"#), 1);
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            PreferencesStore::open(root, Installation::Installed)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData,
+            "{payload}"
+        );
+        assert_eq!(
+            store
+                .update(PreferenceChange::Shortcut(ShortcutChange::ResetAll))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+    }
+
+    let mut invalid: Value = serde_json::from_str(&valid).unwrap();
+    invalid["revisions"]["shortcut_overrides"]
+        .as_object_mut()
+        .unwrap()
+        .remove("reader.open-toc");
+    let bytes = serde_json::to_vec(&invalid).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(store.read().unwrap_err().kind(), ErrorKind::InvalidData);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert!(!path.with_file_name("records.pending").exists());
+}
+
+#[test]
+fn failed_shortcut_reset_preserves_the_committed_record_and_recovery_draft() {
+    use PreferenceChange::Shortcut;
+    use ShortcutChange::{Bind, Clear, ResetAll};
+    use ShortcutCommand::{OpenSettings, ToggleSidebar};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let store = open(root);
+    store.update(Shortcut(Clear(OpenSettings))).unwrap();
+    let sidebar = chord("k", true, true);
+    store
+        .update(Shortcut(Bind(ToggleSidebar, sidebar.clone())))
+        .unwrap();
+    let preferences = store.snapshot().unwrap();
+    let path = record_path(root);
+    let before = fs::read(&path).unwrap();
+    let block = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    let error = preferences.update(Shortcut(ResetAll)).unwrap_err();
+    assert!(matches!(error.raw_os_error(), Some(5 | 32)), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let pending = path.with_file_name("records.pending");
+    let draft = fs::read(&pending).unwrap();
+    let decoded: Value = serde_json::from_slice(&draft).unwrap();
+    assert_eq!(decoded["data"]["shortcut_overrides"], json!({}));
+    drop(block);
+    let reopened = open(root);
+    let current = reopened.read().unwrap();
+    assert_eq!(
+        current.shortcut_overrides.effective_binding(OpenSettings),
+        None
+    );
+    assert_eq!(
+        current.shortcut_overrides.effective_binding(ToggleSidebar),
+        Some(sidebar)
+    );
+
+    reopened
+        .update(PreferenceChange::Reset(PreferenceGroup::General))
+        .unwrap();
+    assert_eq!(
+        reopened.read().unwrap().shortcut_overrides,
+        current.shortcut_overrides
+    );
+    preferences.update(Shortcut(ResetAll)).unwrap();
+    assert_eq!(
+        fs::read(path.with_file_name("records.interrupted")).unwrap(),
+        draft
+    );
+    assert!(!pending.exists());
+    assert_eq!(
+        open(root).read().unwrap().shortcut_overrides,
+        ShortcutOverrides::default()
+    );
 }

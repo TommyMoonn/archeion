@@ -242,8 +242,9 @@ version 2 independently of the parent directory's `layout` marker. It identifies
 the store as `preferences` or `reading` and declares record baseline 1. Each JSON
 record carries its own `version` and `data`. Since record version 2,
 `revisions` contains a required unsigned counter for each writable field.
-Reading records still write version 2. Preferences write version 3, which adds
-the native preference fields. Version 1 starts counters at zero. Native
+Reading records still write version 2. Preferences write version 4. Version 3
+added the native preference fields, and version 4 adds shortcut overrides and
+their counters. Version 1 starts counters at zero. Native
 preference records at versions 1 and 2 still require their two saved booleans,
 and version 2 requires both counters. The reader supplies defaults and zero
 counters only for the newly introduced fields. The original bytes stay active
@@ -251,7 +252,7 @@ until the next successful commit.
 
 | File under `records/` | Owner and data |
 | --- | --- |
-| `preferences.json` | One per native installation. Version 3 groups General, Window, Appearance, Library, Import, Storage, and Reader fields for reset purposes. Books, Folders, and Series have independent view, sort, and card size fields. |
+| `preferences.json` | One per native installation. General, Window, Appearance, Library, Import, Storage, Reader, and shortcut resets have separate scopes. Books, Folders, and Series have independent view, sort, and card size fields. |
 | `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. Missing and null optional fields represent no saved value. |
 
 Book IDs come from the archive's identity owner and are case-sensitive. They
@@ -274,6 +275,27 @@ tenths from 14 to 20. Font labels are trimmed, nonblank, free of control
 characters and at most 256 Unicode scalars. Library filters store independent
 normalized selections. Unknown fields, invalid values and unsupported
 versions fail validation with the active bytes preserved.
+
+Version 4 requires a `shortcut_overrides` object keyed by the eight configurable
+CMD-005 command IDs. An absent command uses its default, `"cleared"` unassigns
+it, and a `binding` stores a lowercase key with Ctrl, Shift, Alt, and Windows
+modifier flags. Printable keys use Windows US key equivalents. A
+shifted symbol such as `@` is stored as `2` with Shift. Capture and dispatch
+must map the active keyboard layout to and from those key equivalents. The
+domain accepts only valid, nonreserved chords and checks
+for conflicts in overlapping contexts. A command's own default is stored by
+omitting its override. Shortcuts have a matching revision object with a
+required counter per command. Versions 1–3 supply absent overrides and zero
+shortcut counters in memory. Opening them preserves the original record until a
+successful write.
+
+Use the committed `Preferences::shortcut_overrides` and `ShortcutCommand`
+inventory for Settings and contextual action dispatch. Validate a proposed
+binding against the current snapshot for feedback. A scoped edit checks the
+latest committed record under the same lock as the write. If another command
+uses a shortcut's default in an overlapping context, single reset returns a
+conflict until that binding is moved or cleared. Reset all removes all
+overrides and advances their counters together.
 
 The preference record stores selected theme, fonts, and icon family. Catalog
 availability and system appearance resolve effective choices in memory and

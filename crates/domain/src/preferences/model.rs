@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::durable_commit::Revision;
 
+use super::shortcuts::{ShortcutChange, ShortcutOverrides, ShortcutRevisions};
+
 macro_rules! choices {
     ($($name:ident { $($variant:ident),+ }),+ $(,)?) => {$(
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -84,17 +86,37 @@ macro_rules! preference_fields {
         #[serde(deny_unknown_fields)]
         pub struct Preferences {
             $($(pub $field: $ty,)+)+
+            pub shortcut_overrides: ShortcutOverrides,
         }
 
         impl Default for Preferences {
             fn default() -> Self {
-                Self { $($($field: $default,)+)+ }
+                Self {
+                    $($($field: $default,)+)+
+                    shortcut_overrides: ShortcutOverrides::default(),
+                }
+            }
+        }
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(super) struct V3Preferences {
+            $($($field: $ty,)+)+
+        }
+
+        impl From<V3Preferences> for Preferences {
+            fn from(prior: V3Preferences) -> Self {
+                Self {
+                    $($($field: prior.$field,)+)+
+                    shortcut_overrides: ShortcutOverrides::default(),
+                }
             }
         }
 
         #[derive(Clone, Debug)]
         pub enum PreferenceChange {
             $($($variant($ty),)+)+
+            Shortcut(ShortcutChange),
             Reset(PreferenceGroup),
         }
 
@@ -107,6 +129,22 @@ macro_rules! preference_fields {
         #[serde(deny_unknown_fields)]
         pub(crate) struct Revisions {
             $($(pub(super) $field: Revision,)+)+
+            pub(super) shortcut_overrides: ShortcutRevisions,
+        }
+
+        #[derive(Default, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(super) struct V3Revisions {
+            $($($field: Revision,)+)+
+        }
+
+        impl From<V3Revisions> for Revisions {
+            fn from(prior: V3Revisions) -> Self {
+                Self {
+                    $($($field: prior.$field,)+)+
+                    shortcut_overrides: ShortcutRevisions::default(),
+                }
+            }
         }
 
         impl Preferences {
@@ -129,6 +167,11 @@ macro_rules! preference_fields {
                         revisions.$field = revision;
                         Ok(revision)
                     },)+)+
+                    PreferenceChange::Shortcut(change) => self.shortcut_overrides.apply(
+                        change,
+                        &mut revisions.shortcut_overrides,
+                        expected.map(|old| old.shortcut_overrides),
+                    ),
                     PreferenceChange::Reset(group) => match group {
                         $(PreferenceGroup::$group => {
                             let revision = [$(
