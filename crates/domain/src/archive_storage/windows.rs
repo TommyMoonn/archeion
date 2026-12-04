@@ -1,0 +1,233 @@
+use std::{
+    ffi::{OsStr, OsString},
+    fs::{File, OpenOptions},
+    io,
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{MetadataExt, OpenOptionsExt},
+        io::{AsRawHandle, FromRawHandle},
+    },
+    path::{Component, Path, PathBuf, Prefix},
+    ptr,
+};
+
+use windows_sys::{
+    Wdk::{
+        Foundation::OBJECT_ATTRIBUTES,
+        Storage::FileSystem::{
+            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+            FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+        },
+    },
+    Win32::{
+        Foundation::{
+            OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
+            STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
+        },
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED,
+            FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+            FILE_WRITE_DATA, GetDriveTypeW, GetFinalPathNameByHandleW, SYNCHRONIZE,
+            VOLUME_NAME_DOS,
+        },
+        System::IO::IO_STATUS_BLOCK,
+    },
+};
+
+use super::is_archive_storage_name;
+
+pub(super) fn open_archive(path: &Path) -> io::Result<File> {
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return Err(invalid_root());
+    };
+    if parts.next() != Some(Component::RootDir) || !valid_prefix(prefix.kind()) {
+        return Err(invalid_root());
+    }
+
+    let mut volume = PathBuf::from(prefix.as_os_str());
+    volume.push(r"\");
+    let volume = OpenOptions::new()
+        .access_mode(FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(volume)?;
+    let metadata = volume.metadata()?;
+    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid_root());
+    }
+    let mut relative = OsString::new();
+    for part in parts {
+        let Component::Normal(name) = part else {
+            return Err(invalid_root());
+        };
+        if is_archive_storage_name(name)
+            || name
+                .encode_wide()
+                .any(|unit| unit < 32 || matches!(unit, 47 | 58 | 92))
+        {
+            return Err(invalid_root());
+        }
+        if !relative.is_empty() {
+            relative.push(r"\");
+        }
+        relative.push(name);
+    }
+    if relative.is_empty() {
+        Ok(volume)
+    } else {
+        open_relative(&volume, &relative, OpenMode::Directory)
+    }
+}
+
+fn valid_prefix(prefix: Prefix<'_>) -> bool {
+    match prefix {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            let drive = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+            // SAFETY: The drive is a null-terminated UTF-16 root.
+            let kind = unsafe { GetDriveTypeW(drive.as_ptr()) };
+            // DRIVE_REMOVABLE, DRIVE_FIXED and DRIVE_REMOTE are filesystem drives.
+            matches!(kind, 2..=4)
+        }
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            !server.is_empty()
+                && server != "."
+                && !share.is_empty()
+                && !share.eq_ignore_ascii_case("pipe")
+                && !share.eq_ignore_ascii_case("mailslot")
+                && !is_archive_storage_name(share)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn resolved_path(archive: &File) -> io::Result<PathBuf> {
+    let mut buffer = vec![0; 32_768];
+    // SAFETY: The file owns a live handle and the buffer is writable for its stated length.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            archive.as_raw_handle(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+        )
+    } as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if length >= buffer.len() {
+        return Err(invalid_root());
+    }
+    let path = PathBuf::from(OsString::from_wide(&buffer[..length]));
+    if !path.is_absolute()
+        || path.components().any(|part| match part {
+            Component::Prefix(prefix) => !valid_prefix(prefix.kind()),
+            Component::Normal(name) => is_archive_storage_name(name),
+            _ => false,
+        })
+    {
+        return Err(invalid_root());
+    }
+    Ok(path)
+}
+
+pub(super) enum OpenMode {
+    Directory,
+    CreateDirectory,
+    File,
+    CreateFile,
+}
+
+pub(super) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::Result<File> {
+    let (access, share, kind) = match mode {
+        OpenMode::Directory | OpenMode::CreateDirectory => (
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_DIRECTORY_FILE,
+        ),
+        OpenMode::File => (FILE_READ_DATA, FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE),
+        OpenMode::CreateFile => (FILE_WRITE_DATA, 0, FILE_NON_DIRECTORY_FILE),
+    };
+    let disposition = match mode {
+        OpenMode::Directory | OpenMode::File => FILE_OPEN,
+        OpenMode::CreateDirectory | OpenMode::CreateFile => FILE_CREATE,
+    };
+    let mut name: Vec<u16> = name.encode_wide().collect();
+    let length = u16::try_from(name.len() * size_of::<u16>()).map_err(|_| invalid_root())?;
+    let name = UNICODE_STRING {
+        Length: length,
+        MaximumLength: length,
+        Buffer: name.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: parent.as_raw_handle(),
+        ObjectName: &name,
+        Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+        ..Default::default()
+    };
+    let mut handle = ptr::null_mut();
+    let mut status_block = IO_STATUS_BLOCK::default();
+    // SAFETY: All pointers remain valid for this synchronous call. The lookup is
+    // relative to the live parent handle and the kernel refuses reparse traversal.
+    let status = unsafe {
+        NtCreateFile(
+            &mut handle,
+            access | SYNCHRONIZE,
+            &attributes,
+            &mut status_block,
+            ptr::null(),
+            FILE_ATTRIBUTE_NORMAL,
+            share,
+            disposition,
+            kind | FILE_SYNCHRONOUS_IO_NONALERT,
+            ptr::null(),
+            0,
+        )
+    };
+    if status == STATUS_REPARSE_POINT_ENCOUNTERED {
+        return Err(invalid_root());
+    }
+    if status < 0 {
+        // SAFETY: This maps the returned NTSTATUS value to a Win32 error code.
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
+    }
+    if handle.is_null() {
+        return Err(invalid_root());
+    }
+    // SAFETY: The successful call transferred ownership of a live file handle.
+    Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+fn invalid_root() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "unsupported archive root")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE;
+
+    #[test]
+    fn relative_creation_follows_the_validated_directory_handle() {
+        let fixture = tempfile::tempdir().unwrap();
+        let selected = fixture.path().join("selected");
+        let moved = fixture.path().join("moved");
+        fs::create_dir(&selected).unwrap();
+        let handle = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&selected)
+            .unwrap();
+        fs::rename(&selected, &moved).unwrap();
+        fs::create_dir(&selected).unwrap();
+
+        open_relative(&handle, OsStr::new("sidecar"), OpenMode::CreateDirectory).unwrap();
+        assert!(moved.join("sidecar").is_dir());
+        assert!(!selected.join("sidecar").exists());
+    }
+}

@@ -131,6 +131,31 @@ new offline build. Record the source revision, lockfile and executable SHA-256,
 and installed tool and SDK versions for release-build verification. Signing and
 publication use the separate release workflow.
 
+### Native storage paths on Windows
+
+The native host resolves per-user paths through the Windows known folders.
+The installed identity is
+`com.archeion.native`. Development uses `com.archeion.native.dev`.
+
+| Location | Contents |
+| --- | --- |
+| Local AppData / installation identity / `data` | App-wide durable preferences, archive registry, custom themes and installed dictionary resources |
+| Local AppData / installation identity / `cache` | Rebuildable app-wide indexes and cache |
+| Local AppData / installation identity / `logs` | Diagnostics |
+| Local AppData / installation identity / `temp` | Transient work |
+| Roaming AppData / `com.archeion.desktop` | Preserved Tauri application data and settings |
+| Selected archive / `.archeion-native` | Native archive metadata, including durable records and recovery data, with a separate cache area for derived data |
+| Selected archive / `.archeion` | Preserved Tauri archive metadata and backups |
+
+Select an existing filesystem directory. Native storage initialization
+requires the selected directory and its ancestors to be accessible and rejects
+reparse points along the selected path or at
+the native metadata boundary, and refuses an existing metadata directory with
+a missing or unsupported layout marker. The two archive metadata names and
+the native and Tauri application identity names are reserved. Book discovery
+skips subtrees with these names, including backups and recovery copies.
+EPUBs remain in the selected archive.
+
 ## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:

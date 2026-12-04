@@ -135,9 +135,11 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 name = "archeion"
 version = "0.1.0"
 dependencies = [
+ "domain",
  "gpui",
  "gpui_platform",
  "views",
+ "windows-sys",
 ]
 
 [[package]]
@@ -989,6 +991,10 @@ dependencies = [
 [[package]]
 name = "domain"
 version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "windows-sys",
+]
 
 [[package]]
 name = "dunce"
