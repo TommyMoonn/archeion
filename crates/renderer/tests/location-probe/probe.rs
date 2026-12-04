@@ -1,19 +1,21 @@
 use anyhow::{Context as _, Result, ensure};
-use epub::Publication;
+use epub::{
+    Publication,
+    location::{
+        Address, Boundary, Endpoint, Location, RecoveryContext, Resolution, SourceTransition,
+        TextProjection,
+    },
+};
 use gpui::{
     App, AppContext, Bounds, Context, IntoElement, Pixels, Point, Render, Window, WindowBounds,
     WindowHandle, WindowOptions, div, list, point, prelude::*, px, rgb, size,
 };
 use renderer::{Book, Document, RenderStyle, Selection};
-use sha2::{Digest, Sha256};
 use std::{cell::Cell, fs, io::Write, path::Path, rc::Rc};
-use unicode_segmentation::UnicodeSegmentation;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-type Digest256 = [u8; 32];
 type Caret = (usize, usize);
 
-const VERSION: u16 = 1;
 const MEMBER: &str = "OPS/chapter.xhtml";
 const FIRST: &str = "Opening — Cafe\u{301} lanterns crossed the quiet harbor under a silver sky.";
 const SECOND: &str = "Second paragraph brings the sailors home.";
@@ -23,218 +25,142 @@ const SECOND_HIT_PREFIX: &str = "Second paragraph";
 const EXCERPT: &str =
     "Cafe\u{301} lanterns crossed the quiet harbor under a silver sky.\n\nSecond paragraph";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct DocumentKey {
-    package_member: String,
-    spine_id: String,
-    resource_id: String,
-    member: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Binding {
-    // A stand-in for an independently authorized managed book, never an EPUB field.
-    book: u8,
-    revision: Digest256,
-}
-
 struct Source {
-    binding: Binding,
-    documents: Vec<DocumentKey>,
+    publication: Publication,
+    identity: &'static str,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Anchor {
-    version: u16,
-    binding: Binding,
-    document: DocumentKey,
-    text_revision: Digest256,
-    start: u32,
-    end: u32,
-    excerpt: String,
-}
-
-enum Outcome {
-    Valid(Caret, Caret),
-    Unresolved,
-    Invalid,
-    Failed,
-}
-
-#[derive(Clone, Copy)]
-struct AuthorizedWriteback {
-    from: Binding,
-    to: Binding,
-}
-
-fn open(path: &Path, book: u8) -> Result<(Source, Book)> {
-    // Files in the probe's private temporary directory are immutable after creation.
-    let revision = Sha256::digest(fs::read(path)?).into();
+fn open(path: &Path, identity: &'static str) -> Result<(Source, Book)> {
     let mut publication = Publication::open(path)?;
-    let documents = publication
-        .spine()
-        .iter()
-        .filter(|item| item.linear)
-        .map(|item| {
-            let id = item
-                .reading_resource
-                .as_ref()
-                .map_err(|problem| anyhow::anyhow!("{problem:?}"))?;
-            let resource = publication.resource(id).context("Spine resource absent")?;
-            let member = resource
-                .local_path()
-                .map_err(|problem| anyhow::anyhow!("{problem:?}"))?;
-            Ok(DocumentKey {
-                package_member: publication.package_path().to_owned(),
-                spine_id: item.idref.clone(),
-                resource_id: id.clone(),
-                member: member.to_owned(),
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let book_model = Book::from_publication(&mut publication)?;
+    let book = Book::from_publication(&mut publication)?;
     Ok((
         Source {
-            binding: Binding { book, revision },
-            documents,
+            publication,
+            identity,
         },
-        book_model,
+        book,
     ))
 }
 
-struct TextProjection<'a> {
-    text: String,
+struct ProjectedRows<'a> {
+    projection: TextProjection,
     rows: Vec<(usize, usize, &'a str)>,
 }
 
-impl<'a> TextProjection<'a> {
-    fn new(document: &'a Document, chapter: usize) -> Option<Self> {
-        let mut text = String::new();
+impl<'a> ProjectedRows<'a> {
+    fn new(document: &'a Document, chapter: usize) -> Result<Self> {
+        let mut length = 0;
         let mut rows = Vec::new();
-        for block in 0..document.order().chapter_len(chapter)? {
-            let row = document.order().row(chapter, block)?;
-            if let Some(part) = document.text_at(row) {
+        let blocks = document
+            .order()
+            .chapter_len(chapter)
+            .context("Missing chapter projection")?;
+        for block in 0..blocks {
+            let row = document
+                .order()
+                .row(chapter, block)
+                .context("Missing chapter row")?;
+            if let Some(part) = document.text_at(row).filter(|part| !part.is_empty()) {
                 if !rows.is_empty() {
-                    text.push_str("\n\n");
+                    length += 2;
                 }
-                rows.push((row, text.len(), part));
-                text.push_str(part);
+                rows.push((row, length, part));
+                length += part.len();
             }
         }
-        Some(Self { text, rows })
+        let projection = TextProjection::from_blocks(rows.iter().map(|&(_, _, text)| text))?;
+        Ok(Self { projection, rows })
     }
 
-    fn byte_at_scalar(&self, index: u32) -> Option<usize> {
-        self.text
-            .char_indices()
-            .map(|(byte, _)| byte)
-            .chain([self.text.len()])
-            .nth(index as usize)
-    }
-
-    fn caret_at(&self, byte: usize) -> Option<Caret> {
+    fn caret_at(&self, endpoint: &Endpoint) -> Option<Caret> {
+        let byte = self.projection.byte_at(endpoint.boundary)?;
         self.rows.iter().find_map(|&(row, start, text)| {
             let within = byte.checked_sub(start)?;
-            is_boundary(text, within).then_some((row, within))
+            (within <= text.len()).then_some((row, within))
         })
     }
 
-    fn scalar_at(&self, (row, byte): Caret) -> Option<u32> {
+    fn offset_at(&self, (row, byte): Caret) -> Option<usize> {
         let &(_, start, text) = self.rows.iter().find(|&&(index, _, _)| index == row)?;
-        if !is_boundary(text, byte) {
-            return None;
-        }
-        self.text[..start + byte].chars().count().try_into().ok()
+        (byte <= text.len()).then(|| start + byte)
     }
 }
 
-fn is_boundary(text: &str, byte: usize) -> bool {
-    byte == text.len() || text.grapheme_indices(true).any(|(index, _)| index == byte)
-}
-
-fn capture(source: &Source, doc: &Document, start: Caret, end: Caret) -> Result<Anchor> {
+fn capture(source: &mut Source, doc: &Document, start: Caret, end: Caret) -> Result<Location> {
     let (chapter, _) = doc.order().locate(start.0).context("Unknown start row")?;
-    let view = TextProjection::new(doc, chapter).context("Missing text projection")?;
-    let document = source.documents[chapter].clone();
-    ensure!(
-        source
-            .documents
-            .iter()
-            .filter(|&key| key == &document)
-            .count()
-            == 1,
-        "Cannot capture an ambiguous document"
-    );
-    let from = view.scalar_at(start).context("Invalid start boundary")?;
-    let to = view.scalar_at(end).context("Invalid end boundary")?;
-    ensure!(from <= to, "Reversed probe range");
-    let excerpt =
-        view.text[view.byte_at_scalar(from).unwrap()..view.byte_at_scalar(to).unwrap()].to_owned();
-    Ok(Anchor {
-        version: VERSION,
-        binding: source.binding,
-        document,
-        text_revision: Sha256::digest(view.text.as_bytes()).into(),
-        start: from,
-        end: to,
-        excerpt,
-    })
+    let view = ProjectedRows::new(doc, chapter)?;
+    let document = source
+        .publication
+        .spine_document(chapter)
+        .map_err(|why| anyhow::anyhow!("{why:?}"))?;
+    let from = view
+        .offset_at(start)
+        .context("Start is outside the projection")?;
+    let to = view
+        .offset_at(end)
+        .context("End is outside the projection")?;
+    let endpoint = |byte| -> Result<Endpoint> {
+        Ok(Endpoint {
+            document: document.clone(),
+            text_revision: view.projection.revision(),
+            boundary: view
+                .projection
+                .boundary_at_byte(byte)
+                .context("Invalid grapheme boundary")?,
+        })
+    };
+    let address = if from == to {
+        Address::Point(endpoint(from)?)
+    } else {
+        Address::Range {
+            start: endpoint(from)?,
+            end: endpoint(to)?,
+            excerpt: view
+                .projection
+                .text()
+                .get(from..to)
+                .context("Invalid probe range")?
+                .to_owned(),
+        }
+    };
+    let location = Location::new(
+        source.identity,
+        source.publication.source_revision()?,
+        address,
+        RecoveryContext::default(),
+    )?;
+    Location::decode(&location.encode()?)
 }
 
-fn resolve(
-    anchor: &Anchor,
-    source: &Source,
-    doc: &Document,
-    writeback: Option<AuthorizedWriteback>,
-) -> Outcome {
-    if anchor.version != VERSION
-        || anchor.binding.book != source.binding.book
-        || anchor.start > anchor.end
-    {
-        return Outcome::Invalid;
-    }
-    let same_revision = anchor.binding == source.binding;
-    let confirmed_writeback =
-        writeback.is_some_and(|proof| proof.from == anchor.binding && proof.to == source.binding);
-    if !same_revision && !confirmed_writeback {
-        return Outcome::Unresolved;
-    }
-    let mut matches = source
-        .documents
-        .iter()
-        .enumerate()
-        .filter(|(_, key)| *key == &anchor.document);
-    let (Some((chapter, _)), None) = (matches.next(), matches.next()) else {
-        return Outcome::Unresolved;
-    };
-    let Some(view) = TextProjection::new(doc, chapter) else {
-        return Outcome::Failed;
-    };
-    let text_revision: Digest256 = Sha256::digest(view.text.as_bytes()).into();
-    if anchor.text_revision != text_revision {
-        return if same_revision
-            || (anchor.start < anchor.end
-                && !anchor.excerpt.is_empty()
-                && !view.text.contains(&anchor.excerpt))
-        {
-            Outcome::Invalid
-        } else {
-            Outcome::Unresolved
-        };
-    }
-    let (Some(start), Some(end)) = (
-        view.byte_at_scalar(anchor.start),
-        view.byte_at_scalar(anchor.end),
-    ) else {
-        return Outcome::Invalid;
-    };
-    if view.text.get(start..end) != Some(&anchor.excerpt) {
-        return Outcome::Invalid;
-    }
-    match (view.caret_at(start), view.caret_at(end)) {
-        (Some(start), Some(end)) => Outcome::Valid(start, end),
-        _ => Outcome::Invalid,
-    }
+fn resolve<'a>(
+    anchor: &Location,
+    source: &mut Source,
+    doc: &'a Document,
+    transition: Option<&SourceTransition>,
+) -> (Resolution, Option<ProjectedRows<'a>>) {
+    let mut rows = None;
+    let resolution = anchor.resolve(
+        &mut source.publication,
+        Some(source.identity),
+        transition,
+        |_, _, index| {
+            let view = ProjectedRows::new(doc, index.context("Probe requires a spine document")?)?;
+            let projection =
+                TextProjection::from_blocks(view.rows.iter().map(|&(_, _, text)| text))?;
+            rows = Some(view);
+            Ok(projection)
+        },
+    );
+    (resolution, rows)
+}
+
+fn transition(from: &mut Source, to: &mut Source) -> Result<SourceTransition> {
+    ensure!(from.identity == to.identity, "Unrelated fixture sources");
+    Ok(SourceTransition::from_authorized_writeback(
+        from.identity,
+        from.publication.inspect_source()?,
+        to.publication.inspect_source()?,
+    ))
 }
 
 struct Surface {
@@ -323,24 +249,40 @@ fn rehit(doc: &Document, caret: Caret) -> Result<Caret> {
 fn verify_geometry(
     cx: &mut App,
     handle: WindowHandle<Surface>,
-    source: &Source,
-    progress: &Anchor,
-    range: &Anchor,
-    writeback: Option<AuthorizedWriteback>,
+    source: &mut Source,
+    progress: &Location,
+    range: &Location,
+    writeback: Option<&SourceTransition>,
 ) -> Result<(Pixels, Point<Pixels>, Point<Pixels>)> {
     let (start, end, first, last, width) = {
         let doc = &handle.read(cx)?.document;
-        let Outcome::Valid(start, end) = resolve(range, source, doc, writeback) else {
+        let (Resolution::Valid(current_range), Some(rows)) = resolve(range, source, doc, writeback)
+        else {
             anyhow::bail!("Range did not resolve");
         };
-        let Outcome::Valid(caret, same) = resolve(progress, source, doc, writeback) else {
+        let Address::Range { start, end, .. } = current_range.address() else {
+            anyhow::bail!("Expected a range");
+        };
+        let start = rows.caret_at(start).context("Missing start geometry")?;
+        let end = rows.caret_at(end).context("Missing end geometry")?;
+        let (Resolution::Valid(current_point), Some(rows)) =
+            resolve(progress, source, doc, writeback)
+        else {
             anyhow::bail!("Position did not resolve");
         };
-        ensure!(caret == same, "Point resolved as a nonempty range");
+        let Address::Point(endpoint) = current_point.address() else {
+            anyhow::bail!("Expected a point");
+        };
+        let caret = rows.caret_at(endpoint).context("Missing point geometry")?;
+        ensure!(
+            current_point.source_revision() == source.publication.source_revision()?
+                && current_range.source_revision() == current_point.source_revision(),
+            "Resolved locations must bind the committed source"
+        );
         let point_hit = rehit(doc, caret)?;
         let recaptured_point = capture(source, doc, point_hit, point_hit)?;
         ensure!(
-            recaptured_point.start == 58 && recaptured_point.end == 58,
+            matches!(recaptured_point.address(), Address::Point(endpoint) if endpoint.boundary == Boundary::Text(58)),
             "Position bounced to the wrong scalar boundary: {recaptured_point:?}"
         );
         ensure!(
@@ -349,13 +291,9 @@ fn verify_geometry(
         );
         let recaptured = capture(source, doc, rehit(doc, start)?, rehit(doc, end)?)?;
         ensure!(
-            recaptured.start == 10 && recaptured.end == 87,
-            "Unexpected scalar addresses: {recaptured:?}"
-        );
-        ensure!(
-            recaptured.excerpt == EXCERPT,
-            "Wrong rendered excerpt: {:?}",
-            recaptured.excerpt
+            matches!(recaptured.address(), Address::Range { start, end, excerpt }
+                if start.boundary == Boundary::Text(10) && end.boundary == Boundary::Text(87) && excerpt == EXCERPT),
+            "Wrong scalar range or rendered excerpt: {recaptured:?}"
         );
         (
             start,
@@ -439,7 +377,7 @@ fn run(cx: &mut App) -> Result<()> {
     )?;
     fixture(&duplicate_path, "Original", &paragraphs, 2)?;
 
-    let (source, book) = open(&original_path, 1)?;
+    let (mut source, book) = open(&original_path, "authorized-book-1")?;
     let window = cx.open_window(
         WindowOptions {
             show: false,
@@ -463,11 +401,11 @@ fn run(cx: &mut App) -> Result<()> {
         let caret = rehit(doc, (0, POSITION_PREFIX.len()))?;
         let end = rehit(doc, (1, SECOND_HIT_PREFIX.len()))?;
         (
-            capture(&source, doc, caret, caret)?,
-            capture(&source, doc, start, end)?,
+            capture(&mut source, doc, caret, caret)?,
+            capture(&mut source, doc, start, end)?,
         )
     };
-    let wide = verify_geometry(cx, window, &source, &progress, &range, None)?;
+    let wide = verify_geometry(cx, window, &mut source, &progress, &range, None)?;
 
     window.update(cx, |surface, _, cx| {
         surface.width = px(340.);
@@ -475,7 +413,7 @@ fn run(cx: &mut App) -> Result<()> {
         cx.notify();
     })?;
     frame(window, cx)?;
-    let narrow = verify_geometry(cx, window, &source, &progress, &range, None)?;
+    let narrow = verify_geometry(cx, window, &mut source, &progress, &range, None)?;
     ensure!(
         narrow.0 < wide.0 && narrow.1.y > wide.1.y && narrow.2.y > wide.2.y,
         "Width change did not rewrap the selection"
@@ -488,125 +426,141 @@ fn run(cx: &mut App) -> Result<()> {
         cx.notify();
     })?;
     frame(window, cx)?;
-    let font = verify_geometry(cx, window, &source, &progress, &range, None)?;
+    let font = verify_geometry(cx, window, &mut source, &progress, &range, None)?;
     ensure!(
         font.0 == narrow.0 && font.1 != narrow.1 && font.2.y > narrow.2.y,
         "Font change did not commit different caret geometry"
     );
 
-    let (reopened, fresh_book) = open(&original_path, 1)?;
+    let (mut reopened, fresh_book) = open(&original_path, source.identity)?;
     install(cx, window, fresh_book)?;
-    let fresh = verify_geometry(cx, window, &reopened, &progress, &range, None)?;
+    let fresh = verify_geometry(cx, window, &mut reopened, &progress, &range, None)?;
     ensure!(
         fresh == font,
         "Reopening the original changed committed geometry at the same settings"
     );
-    let (metadata, fresh_book) = open(&edited_path, 1)?;
+    let (mut metadata, fresh_book) = open(&edited_path, source.identity)?;
     ensure!(
-        fresh_book.title == "After metadata writeback" && metadata.binding != reopened.binding,
+        fresh_book.title == "After metadata writeback"
+            && metadata.publication.source_revision()? != reopened.publication.source_revision()?,
         "Metadata writeback fixture did not change the revision"
     );
     install(cx, window, fresh_book)?;
-    let proof = AuthorizedWriteback {
-        from: reopened.binding,
-        to: metadata.binding,
-    };
-    verify_geometry(cx, window, &metadata, &progress, &range, Some(proof))?;
+    let proof = transition(&mut reopened, &mut metadata)?;
+    verify_geometry(cx, window, &mut metadata, &progress, &range, Some(&proof))?;
 
     let doc = &window.read(cx)?.document;
+    let stale_proof = transition(&mut metadata, &mut reopened)?;
+    for unverified in [None, Some(&stale_proof)] {
+        ensure!(
+            matches!(
+                resolve(&range, &mut metadata, doc, unverified).0,
+                Resolution::Unresolved
+            ),
+            "Absent or stale transition evidence was bypassed"
+        );
+    }
+    let encoded = String::from_utf8(range.encode()?)?;
+    let invalid = encoded.replacen(r#""version":1"#, r#""version":2"#, 1);
     ensure!(
-        matches!(resolve(&range, &metadata, doc, None), Outcome::Unresolved),
-        "Revision proof was bypassed"
-    );
-    let stale_proof = AuthorizedWriteback {
-        from: metadata.binding,
-        to: reopened.binding,
-    };
-    ensure!(
-        matches!(
-            resolve(&range, &metadata, doc, Some(stale_proof)),
-            Outcome::Unresolved
-        ),
-        "Stale writeback proof was accepted"
-    );
-    let mut invalid = range.clone();
-    invalid.version += 1;
-    ensure!(
-        matches!(
-            resolve(&invalid, &metadata, doc, Some(proof)),
-            Outcome::Invalid
-        ),
+        Location::decode(invalid.as_bytes()).is_err(),
         "Unknown version was accepted"
     );
-    invalid = range.clone();
-    invalid.start = 14; // Between e and the combining acute accent.
-    invalid.end = 14;
-    invalid.excerpt.clear();
+    let Address::Range {
+        start,
+        end,
+        excerpt,
+    } = range.address()
+    else {
+        anyhow::bail!("Expected captured range");
+    };
+    let mut endpoint = start.clone();
+    endpoint.boundary = Boundary::Text(14); // Inside e plus combining acute.
+    let invalid = Location::new(
+        range.publication(),
+        range.source_revision(),
+        Address::Point(endpoint),
+        RecoveryContext::default(),
+    )?;
     ensure!(
         matches!(
-            resolve(&invalid, &metadata, doc, Some(proof)),
-            Outcome::Invalid
+            resolve(&invalid, &mut metadata, doc, Some(&proof)).0,
+            Resolution::Invalid
         ),
         "Split grapheme was accepted"
     );
-    invalid = range.clone();
-    invalid.start = range.end + 1;
     ensure!(
-        matches!(
-            resolve(&invalid, &metadata, doc, Some(proof)),
-            Outcome::Invalid
-        ),
+        Location::new(
+            range.publication(),
+            range.source_revision(),
+            Address::Range {
+                start: end.clone(),
+                end: start.clone(),
+                excerpt: excerpt.clone(),
+            },
+            RecoveryContext::default()
+        )
+        .is_err(),
         "Reversed range was accepted"
     );
-    invalid = range.clone();
-    invalid.end = u32::MAX;
+    let mut endpoint = end.clone();
+    endpoint.boundary = Boundary::Text(u32::MAX);
+    let invalid = Location::new(
+        range.publication(),
+        range.source_revision(),
+        Address::Point(endpoint),
+        RecoveryContext::default(),
+    )?;
     ensure!(
         matches!(
-            resolve(&invalid, &metadata, doc, Some(proof)),
-            Outcome::Invalid
+            resolve(&invalid, &mut metadata, doc, Some(&proof)).0,
+            Resolution::Invalid
         ),
-        "Out-of-bounds range was accepted"
+        "Out-of-bounds address was accepted"
     );
-    let (other, _) = open(&edited_path, 2)?;
+    let (mut other, _) = open(&edited_path, "authorized-book-2")?;
     ensure!(
-        matches!(resolve(&range, &other, doc, Some(proof)), Outcome::Invalid),
+        matches!(
+            resolve(&range, &mut other, doc, Some(&proof)).0,
+            Resolution::Invalid
+        ),
         "Wrong publication was accepted"
     );
 
-    let (changed, book) = open(&changed_path, 1)?;
+    let (mut changed, book) = open(&changed_path, source.identity)?;
     install(cx, window, book)?;
     let changed_doc = &window.read(cx)?.document;
-    for unverified in [None, Some(proof)] {
+    for unverified in [None, Some(&proof)] {
         ensure!(
             matches!(
-                resolve(&range, &changed, changed_doc, unverified),
-                Outcome::Unresolved
+                resolve(&range, &mut changed, changed_doc, unverified).0,
+                Resolution::Unresolved
             ),
             "Missing text was treated as proof of source continuity"
         );
     }
-    let changed_writeback = AuthorizedWriteback {
-        from: source.binding,
-        to: changed.binding,
-    };
+    let changed_writeback = transition(&mut source, &mut changed)?;
     ensure!(
         matches!(
-            resolve(&range, &changed, changed_doc, Some(changed_writeback)),
-            Outcome::Invalid
+            resolve(&range, &mut changed, changed_doc, Some(&changed_writeback)).0,
+            Resolution::Invalid
         ),
         "Changed text did not detach"
     );
     for path in [&repeated_path, &duplicate_path] {
-        let (ambiguous, book) = open(path, 1)?;
+        let (mut ambiguous, book) = open(path, source.identity)?;
         install(cx, window, book)?;
-        let proof = AuthorizedWriteback {
-            from: source.binding,
-            to: ambiguous.binding,
-        };
+        let proof = transition(&mut source, &mut ambiguous)?;
         ensure!(
             matches!(
-                resolve(&range, &ambiguous, &window.read(cx)?.document, Some(proof)),
-                Outcome::Unresolved
+                resolve(
+                    &range,
+                    &mut ambiguous,
+                    &window.read(cx)?.document,
+                    Some(&proof)
+                )
+                .0,
+                Resolution::Unresolved
             ),
             "Guessed a location in {}",
             path.display()
@@ -614,13 +568,13 @@ fn run(cx: &mut App) -> Result<()> {
     }
     ensure!(
         matches!(
-            resolve(&range, &reopened, &Document::default(), None),
-            Outcome::Failed
+            resolve(&range, &mut reopened, &Document::default(), None).0,
+            Resolution::Failed(_)
         ),
         "Unavailable layout/source projection did not report failure"
     );
     ensure!(
-        open(&dir.path().join("missing.epub"), 1).is_err(),
+        open(&dir.path().join("missing.epub"), source.identity).is_err(),
         "Missing EPUB opened"
     );
     println!(

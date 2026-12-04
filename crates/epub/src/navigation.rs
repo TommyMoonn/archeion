@@ -20,6 +20,7 @@ pub enum ReferenceProblem {
     UnsafePath,
     UnsupportedScheme,
     Undeclared,
+    Ambiguous,
     Missing,
     InvalidFragment,
     UnsupportedMediaType,

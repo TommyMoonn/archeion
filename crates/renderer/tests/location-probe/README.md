@@ -10,7 +10,8 @@ pwsh -NoProfile -File crates/renderer/tests/location-probe/run.ps1
 The runner verifies the supplied Reader files against the migration manifest
 and prepares a disposable workspace in `.agent-work/gpui-epub-foundation/`.
 It builds the preserved renderer with a probe-only intake adapter that opens
-the generated local EPUBs through the current `epub::Publication` API. The
+the generated local EPUBs through `epub::Publication`. Capture and reopen use
+the production neutral encoding and resolution in `epub::location`. The
 isolated lockfile and the executed probe are recorded by SHA-256.
 
 The hidden native window uses GPUI's Windows text system. The probe draws the
@@ -20,6 +21,5 @@ fixed by the authored EPUB fixture. It checks width and font reflow, fresh
 opening, a metadata-only revision, replacement, ambiguity, invalid input,
 and unavailable input.
 
-This experiment exercises same-document prose ranges. Production encoding
-belongs to `epub`. Production projection, resolution, and session recovery
-have their own migration checkpoints.
+This probe exercises same-document prose ranges. Cross-document and non-text
+geometry, session reconciliation, and recovery have later migration checkpoints.

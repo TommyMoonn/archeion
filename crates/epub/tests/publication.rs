@@ -6,6 +6,10 @@ use std::{fs::File, io::Write, path::PathBuf};
 use tempfile::TempDir;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
+#[cfg(windows)]
+#[path = "publication/location.rs"]
+mod location;
+
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
 const TEXT: &str = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Sample</title></head><body><p id="opening">Publisher sample text.</p></body></html>"#;
 const CHAPTER: &str =

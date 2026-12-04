@@ -1,10 +1,12 @@
 use anyhow::{Context, Result, ensure};
 use roxmltree::Node;
+use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::Path};
 
 use crate::{
     Container, Navigation, NavigationEntry, ReferenceProblem, ResourceReadError, SourceMetadata,
     container::{MAX_RESOURCE_BYTES, valid_entry_path},
+    location::{DocumentIdentity, DocumentOrigin, SourceInspection, SourceRevision},
     navigation::{self, NavigationIssue},
     parse_xml,
     xml::MAX_XML_BYTES,
@@ -163,6 +165,99 @@ impl Publication {
     /// All declared occurrences in publisher order. Filter by linear for primary reading.
     pub fn spine(&self) -> &[SpineItem] {
         &self.spine
+    }
+
+    /// Exact bytes of this open snapshot. Callers must still authorize the
+    /// publication independently and re-open the current source to check freshness.
+    pub fn source_revision(&mut self) -> Result<SourceRevision> {
+        self.container.source_revision()
+    }
+
+    /// Inspect a declared occurrence and the representation selected by its fallback chain.
+    /// Use the index for traversal only; repeated identities cannot be resolved by index.
+    pub fn spine_document(&self, index: usize) -> Result<DocumentIdentity, ReferenceProblem> {
+        let item = self.spine.get(index).ok_or(ReferenceProblem::Undeclared)?;
+        self.document_identity(
+            DocumentOrigin::Spine {
+                idref: item.idref.clone(),
+            },
+            item.reading_resource
+                .as_deref()
+                .map_err(|problem| *problem)?,
+        )
+    }
+
+    /// Inspect a readable manifest document with no spine occurrence of its own.
+    pub fn supplementary_document(
+        &self,
+        manifest_id: &str,
+    ) -> Result<DocumentIdentity, ReferenceProblem> {
+        if self.spine.iter().any(|item| {
+            item.idref == manifest_id || item.reading_resource.as_deref().ok() == Some(manifest_id)
+        }) {
+            return Err(ReferenceProblem::Ambiguous);
+        }
+        let original = self
+            .resource(manifest_id)
+            .ok_or(ReferenceProblem::Undeclared)?;
+        let mut remaining_bytes = MAX_READING_REFERENCE_BYTES;
+        let rendition = self.reading_resource(original, &mut remaining_bytes)?;
+        self.document_identity(
+            DocumentOrigin::Supplementary {
+                manifest_id: manifest_id.to_owned(),
+            },
+            rendition,
+        )
+    }
+
+    fn document_identity(
+        &self,
+        origin: DocumentOrigin,
+        resource_id: &str,
+    ) -> Result<DocumentIdentity, ReferenceProblem> {
+        let resource = self
+            .resource(resource_id)
+            .ok_or(ReferenceProblem::Undeclared)?;
+        Ok(DocumentIdentity {
+            package_member: self.package_path.clone(),
+            origin,
+            resource_id: resource_id.to_owned(),
+            member: resource.local_path()?.to_owned(),
+        })
+    }
+
+    /// Inspect reading order and exact source bytes before releasing this handle.
+    /// Keep the returned evidence to compare with a newly opened writeback result.
+    pub fn inspect_source(&mut self) -> Result<SourceInspection> {
+        let revision = self.source_revision()?;
+        let mut order = Sha256::new();
+        let field = |hash: &mut Sha256, text: &str| {
+            hash.update((text.len() as u64).to_le_bytes());
+            hash.update(text);
+        };
+        field(&mut order, &self.package_path);
+        for item in &self.spine {
+            field(&mut order, &item.idref);
+            order.update([u8::from(item.linear)]);
+            if let Ok(id) = &item.reading_resource {
+                let resource = self
+                    .resource(id)
+                    .context("Missing resolved reading resource")?;
+                let member = resource
+                    .local_path()
+                    .map_err(|why| anyhow::anyhow!("{why:?}"))?;
+                order.update([1]);
+                field(&mut order, id);
+                field(&mut order, member);
+                field(&mut order, &resource.media_type);
+            } else {
+                order.update([0]);
+            }
+        }
+        Ok(SourceInspection {
+            revision,
+            reading_order_digest: order.finalize().into(),
+        })
     }
 
     /// Load optional publisher lists independently of opening the reading order.

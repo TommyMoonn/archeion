@@ -2,6 +2,7 @@
 
 mod container;
 mod local_file;
+pub mod location;
 mod metadata;
 mod navigation;
 mod package;

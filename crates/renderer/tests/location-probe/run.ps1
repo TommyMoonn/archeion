@@ -29,7 +29,6 @@ $manifest += @'
 [dev-dependencies]
 gpui_platform.workspace = true
 zip.workspace = true
-sha2 = "=0.10.9"
 tempfile = "=3.27.0"
 '@
 Set-Content "$render/Cargo.toml" $manifest -Encoding utf8
