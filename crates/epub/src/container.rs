@@ -2,6 +2,8 @@ use anyhow::{Context, Result, ensure};
 use percent_encoding::percent_decode_str;
 use std::{
     collections::{HashMap, hash_map::Entry},
+    error::Error,
+    fmt,
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     path::Path,
@@ -20,6 +22,47 @@ const MAX_INDEX_BYTES_READ: u64 = 32 * 1024 * 1024;
 pub(crate) const MAX_RESOURCE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RESOURCE_WORK: u64 = 1024 * 1024 * 1024;
 const CONTAINER_PATH: &str = "META-INF/container.xml";
+
+#[derive(Debug)]
+pub enum ResourceReadError {
+    /// The reference or declared member cannot be used.
+    Unavailable(ReferenceProblem),
+    /// A member could not be read or failed validation during the bounded read.
+    Read(anyhow::Error),
+}
+
+impl fmt::Display for ResourceReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(error) => write!(f, "{error:#}"),
+            Self::Unavailable(problem) => match problem {
+                ReferenceProblem::UnsafePath => f.write_str("Unsafe EPUB entry path"),
+                ReferenceProblem::Missing => f.write_str("Missing EPUB entry"),
+                ReferenceProblem::Encrypted => f.write_str("Encrypted EPUB entry is unsupported"),
+                ReferenceProblem::ObfuscatedFont => {
+                    f.write_str("Obfuscated EPUB font is unsupported")
+                }
+                ReferenceProblem::ResourceTooLarge => {
+                    f.write_str("EPUB entry exceeds its decoded byte limit")
+                }
+                ReferenceProblem::WorkLimit => f.write_str("EPUB resource work limit reached"),
+                ReferenceProblem::UnsupportedCompression => {
+                    f.write_str("Unsupported EPUB compression")
+                }
+                _ => write!(f, "EPUB resource is unavailable ({problem:?})"),
+            },
+        }
+    }
+}
+
+impl Error for ResourceReadError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Read(error) => Some(error.as_ref()),
+            Self::Unavailable(_) => None,
+        }
+    }
+}
 
 /// A bounded EPUB ZIP index and the open source file. Entry names never become host paths.
 pub struct Container {
@@ -86,33 +129,35 @@ impl Container {
 
     /// Read the original decompressed member bytes under the container's shared work ceiling.
     pub fn read_resource(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.read(path, MAX_RESOURCE_BYTES)
+        self.read_member(path, MAX_RESOURCE_BYTES)
     }
 
     pub(crate) fn read_xml(&mut self, path: &str) -> Result<String> {
-        xml::decode(self.read(path, xml::MAX_XML_BYTES)?)
+        xml::decode(self.read_member(path, xml::MAX_XML_BYTES)?)
             .with_context(|| format!("Invalid XML encoding in EPUB entry: {path}"))
     }
 
-    fn read(&mut self, path: &str, limit: u64) -> Result<Vec<u8>> {
-        ensure!(valid_entry_path(path), "Unsafe EPUB entry path: {path}");
-        self.member_availability(path, limit).map_err(|problem| {
-            let detail = match problem {
-                ReferenceProblem::Missing => "Missing EPUB entry",
-                ReferenceProblem::Encrypted => "Encrypted EPUB entry is unsupported",
-                ReferenceProblem::ObfuscatedFont => "Obfuscated EPUB font is unsupported",
-                ReferenceProblem::ResourceTooLarge => "EPUB entry exceeds its decoded byte limit",
-                _ => "Unsupported EPUB compression",
-            };
-            anyhow::anyhow!("{detail}: {path}")
-        })?;
+    fn read_member(&mut self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        match self.read(path, limit) {
+            Err(ResourceReadError::Unavailable(problem)) => {
+                anyhow::bail!("{}: {path}", ResourceReadError::Unavailable(problem))
+            }
+            result => Ok(result?),
+        }
+    }
+
+    pub(crate) fn read(&mut self, path: &str, limit: u64) -> Result<Vec<u8>, ResourceReadError> {
+        if !valid_entry_path(path) {
+            return Err(ResourceReadError::Unavailable(ReferenceProblem::UnsafePath));
+        }
+        self.member_availability(path, limit)
+            .map_err(ResourceReadError::Unavailable)?;
         let entry = &self.entries[path];
         let declared = entry.size();
         let compressed = entry.compressed_size();
-        ensure!(
-            compressed.saturating_add(declared) <= self.remaining_work,
-            "EPUB resource work limit reached: {path}"
-        );
+        if compressed.saturating_add(declared) > self.remaining_work {
+            return Err(ResourceReadError::Unavailable(ReferenceProblem::WorkLimit));
+        }
         self.remaining_work -= compressed;
         let limit = limit.min(self.remaining_work);
         let result = (|| {
@@ -133,7 +178,9 @@ impl Container {
             );
             Ok(bytes)
         })();
-        result.with_context(|| format!("Reading EPUB entry: {path}"))
+        result
+            .with_context(|| format!("Reading EPUB entry: {path}"))
+            .map_err(ResourceReadError::Read)
     }
 }
 

@@ -3,7 +3,7 @@ use roxmltree::Node;
 use std::{collections::HashMap, path::Path};
 
 use crate::{
-    Container, Navigation, NavigationEntry, ReferenceProblem,
+    Container, Navigation, NavigationEntry, ReferenceProblem, ResourceReadError, SourceMetadata,
     container::{MAX_RESOURCE_BYTES, valid_entry_path},
     navigation::{self, NavigationIssue},
     parse_xml,
@@ -11,7 +11,7 @@ use crate::{
 };
 
 const OCF: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
-const OPF: &str = "http://www.idpf.org/2007/opf";
+pub(crate) const OPF: &str = "http://www.idpf.org/2007/opf";
 const NCX_TYPE: &str = "application/x-dtbncx+xml";
 const MAX_MANIFEST_ITEMS: usize = 32_768;
 const MAX_SPINE_ITEMS: usize = 1_024;
@@ -40,6 +40,14 @@ impl ManifestItem {
             .iter()
             .any(|media_type| self.media_type.eq_ignore_ascii_case(media_type))
     }
+
+    fn byte_limit(&self) -> u64 {
+        if self.is_reading_document() || self.media_type.eq_ignore_ascii_case(NCX_TYPE) {
+            MAX_XML_BYTES
+        } else {
+            MAX_RESOURCE_BYTES
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,6 +62,7 @@ pub struct SpineItem {
 pub struct Publication {
     container: Container,
     package_path: String,
+    source_metadata: SourceMetadata,
     manifest: Vec<ManifestItem>,
     by_id: HashMap<String, usize>,
     by_path: HashMap<String, usize>,
@@ -64,18 +73,21 @@ pub struct Publication {
 
 impl Publication {
     pub fn open(path: &Path) -> Result<Self> {
-        let mut container = Container::open(path)?;
-        let package_path = package_path(&container.container_xml()?)?;
-        let source = container.read_xml(&package_path)?;
-        let document = parse_xml(&source).context("Malformed EPUB package XML")?;
-        let root = document.root_element();
-        ensure!(named(root, OPF, "package"), "Missing EPUB package element");
+        with_package(path, Self::from_package)
+    }
+
+    fn from_package(
+        container: Container,
+        package_path: String,
+        root: Node<'_, '_>,
+    ) -> Result<Self> {
         let manifest = required_child(root, OPF, "manifest")?;
         let spine = required_child(root, OPF, "spine")?;
 
         let mut publication = Self {
             container,
             package_path,
+            source_metadata: SourceMetadata::extract(root),
             manifest: Vec::new(),
             by_id: HashMap::new(),
             by_path: HashMap::new(),
@@ -102,6 +114,10 @@ impl Publication {
         &self.package_path
     }
 
+    pub fn source_metadata(&self) -> &SourceMetadata {
+        &self.source_metadata
+    }
+
     pub fn manifest(&self) -> &[ManifestItem] {
         &self.manifest
     }
@@ -112,6 +128,36 @@ impl Publication {
 
     pub fn resource_at(&self, path: &str) -> Option<&ManifestItem> {
         self.by_path.get(path).map(|&index| &self.manifest[index])
+    }
+
+    /// Resolve an href from a declared local member, using canonical member paths.
+    /// A declared target may still be unavailable when read.
+    pub fn resolve_resource(
+        &self,
+        source_path: &str,
+        href: &str,
+    ) -> Result<&ManifestItem, ReferenceProblem> {
+        if !valid_entry_path(source_path) {
+            return Err(ReferenceProblem::UnsafePath);
+        }
+        self.resource_at(source_path)
+            .ok_or(ReferenceProblem::Undeclared)?;
+        let path = navigation::local_reference(source_path, href)?;
+        self.resource_at(&path).ok_or(ReferenceProblem::Undeclared)
+    }
+
+    /// Get the declared member's original bytes, without following manifest fallbacks.
+    /// The bytes are untrusted content and remain subject to consumer decoding and rendering policy.
+    pub fn read_resource(&mut self, id: &str) -> Result<Vec<u8>, ResourceReadError> {
+        let index = *self
+            .by_id
+            .get(id)
+            .ok_or(ResourceReadError::Unavailable(ReferenceProblem::Undeclared))?;
+        let resource = &self.manifest[index];
+        let path = resource
+            .local_path()
+            .map_err(ResourceReadError::Unavailable)?;
+        self.container.read(path, resource.byte_limit())
     }
 
     /// All declared occurrences in publisher order. Filter by linear for primary reading.
@@ -314,15 +360,27 @@ impl Publication {
         let resource = self
             .resource_at(target)
             .ok_or(ReferenceProblem::Undeclared)?;
-        let limit = if resource.is_reading_document()
-            || resource.media_type.eq_ignore_ascii_case(NCX_TYPE)
-        {
-            MAX_XML_BYTES
-        } else {
-            MAX_RESOURCE_BYTES
-        };
-        self.container.member_availability(target, limit)
+        self.container
+            .member_availability(target, resource.byte_limit())
     }
+}
+
+/// Inspect source facts even when the publication has an unusable reading order.
+pub fn inspect_metadata(path: &Path) -> Result<SourceMetadata> {
+    with_package(path, |_, _, root| Ok(SourceMetadata::extract(root)))
+}
+
+fn with_package<T>(
+    path: &Path,
+    inspect: impl FnOnce(Container, String, Node<'_, '_>) -> Result<T>,
+) -> Result<T> {
+    let mut container = Container::open(path)?;
+    let package_path = package_path(&container.container_xml()?)?;
+    let source = container.read_xml(&package_path)?;
+    let document = parse_xml(&source).context("Malformed EPUB package XML")?;
+    let root = document.root_element();
+    ensure!(named(root, OPF, "package"), "Missing EPUB package element");
+    inspect(container, package_path, root)
 }
 
 fn charge_reading_work(remaining_bytes: &mut usize, bytes: usize) -> Result<(), ReferenceProblem> {
