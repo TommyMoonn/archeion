@@ -109,21 +109,11 @@ impl Container {
 
     #[cfg(windows)]
     pub(crate) fn source_revision(&mut self) -> Result<crate::location::SourceRevision> {
-        use sha2::{Digest, Sha256};
-
         if let Some(revision) = self.revision {
             return Ok(revision);
         }
-        // The Windows opener denies concurrent writes and replacement for this handle.
-        self.file.rewind().context("Seeking EPUB snapshot")?;
-        let mut hash = Sha256::new();
-        let mut bounded = (&mut self.file).take(MAX_LOCAL_EPUB_BYTES + 1);
-        let count = io::copy(&mut bounded, &mut hash).context("Hashing EPUB snapshot")?;
-        ensure!(
-            count <= MAX_LOCAL_EPUB_BYTES && count == self.file.metadata()?.len(),
-            "EPUB snapshot exceeds its local limit or changed during inspection"
-        );
-        let revision = crate::location::SourceRevision::from_digest(hash.finalize().into());
+        let revision = crate::location::SourceRevision::from_open_file(&self.file)
+            .context("Hashing EPUB snapshot")?;
         self.revision = Some(revision);
         Ok(revision)
     }

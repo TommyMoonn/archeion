@@ -48,16 +48,7 @@ pub(crate) fn open_archive(path: &Path) -> io::Result<File> {
         return Err(invalid_root());
     }
 
-    let mut volume = PathBuf::from(prefix.as_os_str());
-    volume.push(r"\");
-    let volume = OpenOptions::new()
-        .access_mode(FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(volume)?;
-    let metadata = volume.metadata()?;
-    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(invalid_root());
-    }
+    let volume = open_volume(prefix.as_os_str(), 0)?;
     let mut relative = OsString::new();
     for part in parts {
         let Component::Normal(name) = part else {
@@ -82,14 +73,36 @@ pub(crate) fn open_archive(path: &Path) -> io::Result<File> {
     }
 }
 
-fn valid_prefix(prefix: Prefix<'_>) -> bool {
+pub(crate) fn open_volume(prefix: &OsStr, extra_access: u32) -> io::Result<File> {
+    let mut path = PathBuf::from(prefix);
+    path.push(r"\");
+    let volume = OpenOptions::new()
+        .access_mode(FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | extra_access)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = volume.metadata()?;
+    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid_root());
+    }
+    Ok(volume)
+}
+
+pub(crate) fn local_drive(letter: u8) -> bool {
+    matches!(drive_kind(letter), 2 | 3 | 5 | 6)
+}
+
+fn drive_kind(letter: u8) -> u32 {
+    let drive = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: The drive is a null-terminated UTF-16 root.
+    unsafe { GetDriveTypeW(drive.as_ptr()) }
+}
+
+pub(crate) fn valid_prefix(prefix: Prefix<'_>) -> bool {
     match prefix {
         Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
-            let drive = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
-            // SAFETY: The drive is a null-terminated UTF-16 root.
-            let kind = unsafe { GetDriveTypeW(drive.as_ptr()) };
             // DRIVE_REMOVABLE, DRIVE_FIXED and DRIVE_REMOTE are filesystem drives.
-            matches!(kind, 2..=4)
+            matches!(drive_kind(letter), 2..=4)
         }
         Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
             !server.is_empty()
@@ -127,8 +140,24 @@ pub(crate) fn verify_leaf(file: &File, expected: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-fn final_path(file: &File) -> io::Result<PathBuf> {
-    let mut buffer = vec![0; 32_768];
+pub(crate) fn final_path(file: &File) -> io::Result<PathBuf> {
+    let mut local = [0; 512];
+    let length = read_final_path(file, &mut local)?;
+    if length < local.len() {
+        return Ok(PathBuf::from(OsString::from_wide(&local[..length])));
+    }
+    if length > 32_768 {
+        return Err(invalid_root());
+    }
+    let mut buffer = vec![0; length];
+    let length = read_final_path(file, &mut buffer)?;
+    if length >= buffer.len() {
+        return Err(invalid_root());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..length])))
+}
+
+fn read_final_path(file: &File, buffer: &mut [u16]) -> io::Result<usize> {
     // SAFETY: The file owns a live handle and the buffer is writable for its stated length.
     let length = unsafe {
         GetFinalPathNameByHandleW(
@@ -141,10 +170,7 @@ fn final_path(file: &File) -> io::Result<PathBuf> {
     if length == 0 {
         return Err(io::Error::last_os_error());
     }
-    if length >= buffer.len() {
-        return Err(invalid_root());
-    }
-    Ok(PathBuf::from(OsString::from_wide(&buffer[..length])))
+    Ok(length)
 }
 
 pub(crate) enum OpenMode {
@@ -181,6 +207,17 @@ pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
         OpenMode::CreateDirectory | OpenMode::CreateFile | OpenMode::StageFile => FILE_CREATE,
         OpenMode::LockFile | OpenMode::StageDirectory => FILE_OPEN_IF,
     };
+    open_at(parent, name, access, share, disposition, kind)
+}
+
+pub(crate) fn open_at(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    kind: u32,
+) -> io::Result<File> {
     let mut name: Vec<u16> = name.encode_wide().collect();
     let length = u16::try_from(name.len() * size_of::<u16>()).map_err(|_| invalid_root())?;
     let name = UNICODE_STRING {

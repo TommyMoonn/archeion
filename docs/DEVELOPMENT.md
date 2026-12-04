@@ -157,6 +157,31 @@ names are reserved. Book discovery
 skips subtrees with these names, including backups and recovery copies.
 EPUBs remain in the selected archive.
 
+#### File operation authorization
+
+Use `domain::operation_targets` for archive targets and explicitly selected
+EPUB imports and exports. Archive-relative paths use validated Windows names.
+The service rejects traversal, device names, alternate streams and app-owned
+storage names. It opens relative to a live directory handle and refuses
+reparse points even when they lead back into the archive. Windows reports the
+resolved names, so short names cannot expose a reserved directory or hide a
+destination collision. Explicit import and export selections use local disk
+paths. Copy opens the selected source for reading, and Move requests delete
+access for that exact file.
+
+Record the selection before showing a confirmation and authorize it again at
+execution. Authorization checks the bound archive, directory identities and
+the existing target's Windows file ID and metadata. For EPUB operation
+selections, it also compares a SHA-256 revision of the bytes read from the open
+file, within the local EPUB size limit. Run authorization that reads an EPUB
+away from the UI thread. Keep the returned guard alive and use the live handles
+for the effect. A new name can be claimed after authorization,
+so use handle-relative creation or rename with replacement disabled. EPUB
+format validation remains part of the consuming operation. Changes to multiply
+linked or read-only files fail. Cache cleanup accepts only a direct file in the
+validated native `cache` directory, so records and recovery copies remain
+outside its scope.
+
 #### Native record schema
 
 The native domain uses versioned UTF-8 JSON files for preferences and reading

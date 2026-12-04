@@ -13,10 +13,10 @@ pub(crate) mod windows;
 use windows::{OpenMode, open_archive, open_relative, resolved_path, verify_leaf};
 
 const LEGACY_METADATA: &str = ".archeion";
-const NATIVE_METADATA: &str = ".archeion-native";
+pub(crate) const NATIVE_METADATA: &str = ".archeion-native";
 const NATIVE_INITIALIZING: &str = ".archeion-native.initializing";
 const LAYOUT_FILE: &str = "layout";
-const LAYOUT_V1: &[u8] = b"archeion-native-archive:1\n";
+pub(crate) const LAYOUT_V1: &[u8] = b"archeion-native-archive:1\n";
 
 pub const LEGACY_APPLICATION_ID: &str = "com.archeion.desktop";
 pub const NATIVE_APPLICATION_ID: &str = "com.archeion.native";
@@ -37,7 +37,10 @@ pub fn is_archive_storage_name(name: &OsStr) -> bool {
     .any(|reserved| same_name(name, OsStr::new(reserved)))
 }
 
-fn same_name(left: &OsStr, right: &OsStr) -> bool {
+pub(crate) fn same_name(left: &OsStr, right: &OsStr) -> bool {
+    if left.as_encoded_bytes().is_ascii() && right.as_encoded_bytes().is_ascii() {
+        return left.eq_ignore_ascii_case(right);
+    }
     let left: Vec<u16> = left.encode_wide().collect();
     let right: Vec<u16> = right.encode_wide().collect();
     let (Ok(left_len), Ok(right_len)) = (i32::try_from(left.len()), i32::try_from(right.len()))
@@ -80,7 +83,7 @@ impl ArchiveStorage {
 
 pub(crate) fn open_owned_directory(parent: &File, name: &str, layout: &[u8]) -> io::Result<File> {
     let directory = open_marked_directory(parent, name, LAYOUT_FILE, layout)?;
-    read_layout(&directory, layout)?;
+    open_layout(&directory, layout)?;
     Ok(directory)
 }
 
@@ -144,7 +147,7 @@ fn complete_initial_marker(stage: &File, marker: &str, initial_bytes: &[u8]) -> 
     file.sync_all()
 }
 
-fn read_layout(native: &File, expected: &[u8]) -> io::Result<()> {
+pub(crate) fn open_layout(native: &File, expected: &[u8]) -> io::Result<File> {
     let marker =
         open_relative(native, OsStr::new(LAYOUT_FILE), OpenMode::File).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
@@ -156,8 +159,9 @@ fn read_layout(native: &File, expected: &[u8]) -> io::Result<()> {
                 error
             }
         })?;
+    verify_leaf(&marker, OsStr::new(LAYOUT_FILE))?;
     let mut layout = Vec::new();
-    marker
+    (&marker)
         .take(expected.len() as u64 + 1)
         .read_to_end(&mut layout)?;
     if layout != expected {
@@ -166,5 +170,5 @@ fn read_layout(native: &File, expected: &[u8]) -> io::Result<()> {
             "unsupported native storage layout",
         ));
     }
-    Ok(())
+    Ok(marker)
 }

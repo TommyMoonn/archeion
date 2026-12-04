@@ -5,6 +5,8 @@ pub mod archive_storage;
 #[cfg(windows)]
 pub mod durable_commit;
 #[cfg(windows)]
+pub mod operation_targets;
+#[cfg(windows)]
 pub mod preferences;
 #[cfg(windows)]
 pub mod reading_records;
