@@ -120,10 +120,14 @@ try {
         Write-Host "Built $($release.executable) (SHA-256 $((Get-FileHash -LiteralPath $release.executable).Hash))"
 
         $startupTest = 'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
-        $startupResults = Invoke-Cargo -Arguments @('test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion', '--target', $target, '--', '--format', 'pretty')
+        $activationTest = 'host::tests::external_epubs_launch_and_reuse_real_windows_without_opening_the_library'
+        $startupResults = Invoke-Cargo -Arguments @('test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion', '--target', $target, '--', '--format', 'pretty', '--test-threads', '1')
         $startupResults | Write-Host
         if ($startupResults -cnotcontains "test $startupTest ... ok") {
             throw 'Windows startup smoke did not report a passing execution'
+        }
+        if ($startupResults -cnotcontains "test $activationTest ... ok") {
+            throw 'Windows external EPUB activation did not report a passing execution'
         }
         Write-Host 'PASS Windows startup smoke: isolated Archeion processes opened real windows and exited cleanly'
         if ($env:GITHUB_OUTPUT) {

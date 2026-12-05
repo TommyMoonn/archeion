@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use std::{fs::File, path::Path};
 
-pub(crate) fn open(path: &Path) -> Result<File> {
+/// Open a regular EPUB on a local drive without following Windows reparse points.
+/// Keep this handle through publication validation and use.
+pub fn open(path: &Path) -> Result<File> {
     ensure!(path.is_absolute(), "Expected an absolute local EPUB path");
     ensure!(
         path.extension()

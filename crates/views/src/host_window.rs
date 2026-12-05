@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+
+use epub::Publication;
 use gpui::{
     AccessibleAction, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Render, Role, StatefulInteractiveElement, Styled, Window, div,
@@ -34,6 +37,27 @@ pub enum WindowContent {
     },
     ThemeManager,
     About(&'static str),
+    Standalone(Box<StandaloneSource>),
+}
+
+/// The authorized input to a standalone Reader. The view owns its pinned source.
+pub struct StandaloneSource {
+    path: PathBuf,
+    _publication: Publication,
+}
+
+impl StandaloneSource {
+    pub fn new(path: PathBuf, publication: Publication) -> Self {
+        Self {
+            path,
+            _publication: publication,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
+        format!("{} - Archeion Reader", name.to_string_lossy())
+    }
 }
 
 pub struct HostWindow {
@@ -89,6 +113,7 @@ impl Render for HostWindow {
             }
             WindowContent::ThemeManager => "Theme management is unavailable in this build.".into(),
             WindowContent::About(version) => format!("Archeion {version}"),
+            WindowContent::Standalone(_) => "Reading is unavailable in this build.".into(),
         };
         let open = self.open;
         div()

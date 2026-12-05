@@ -11,3 +11,4 @@ workspace = true
 
 [dependencies]
 gpui.workspace = true
+epub = { path = "../epub" }

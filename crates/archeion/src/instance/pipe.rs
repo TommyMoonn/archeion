@@ -158,6 +158,12 @@ impl Signal {
         // SAFETY: This owned handle remains a live event.
         unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 }
     }
+
+    pub(super) fn wait_or_stop(&self, stop: &Self, timeout: Duration) -> bool {
+        let events = [self.0.as_raw_handle(), stop.0.as_raw_handle()];
+        // SAFETY: Both event handles remain live for this bounded wait.
+        unsafe { WaitForMultipleObjects(2, events.as_ptr(), 0, millis(timeout)) == WAIT_OBJECT_0 }
+    }
 }
 
 pub(super) struct Pipe(OwnedHandle);
@@ -194,7 +200,7 @@ impl Pipe {
                 PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 512,
-                512,
+                super::MAX_REQUEST_BYTES as u32,
                 1000,
                 &security,
             )
@@ -288,34 +294,48 @@ impl Pipe {
         unsafe { DisconnectNamedPipe(self.0.as_raw_handle()) };
     }
 
-    pub(super) fn read(&self, timeout: Duration, stop: Option<&Signal>) -> io::Result<u8> {
-        let mut byte = 0;
+    pub(super) fn read(
+        &self,
+        buffer: &mut [u8],
+        timeout: Duration,
+        stop: Option<&Signal>,
+    ) -> io::Result<usize> {
         let count = self.io(Some(timeout), stop, |handle, operation| {
             // SAFETY: The buffer and OVERLAPPED remain live through completion.
-            bool_result(unsafe { ReadFile(handle, &mut byte, 1, null_mut(), operation) })
-                .map(|()| true)
+            bool_result(unsafe {
+                ReadFile(
+                    handle,
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    null_mut(),
+                    operation,
+                )
+            })
+            .map(|()| true)
         })?;
-        if count != 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "Activation pipe closed",
-            ));
-        }
-        Ok(byte)
+        Ok(count as usize)
     }
 
     pub(super) fn write(
         &self,
-        byte: u8,
+        bytes: &[u8],
         timeout: Duration,
         stop: Option<&Signal>,
     ) -> io::Result<()> {
         let count = self.io(Some(timeout), stop, |handle, operation| {
             // SAFETY: The buffer and OVERLAPPED remain live through completion.
-            bool_result(unsafe { WriteFile(handle, &byte, 1, null_mut(), operation) })
-                .map(|()| true)
+            bool_result(unsafe {
+                WriteFile(
+                    handle,
+                    bytes.as_ptr(),
+                    bytes.len() as u32,
+                    null_mut(),
+                    operation,
+                )
+            })
+            .map(|()| true)
         })?;
-        if count != 1 {
+        if count as usize != bytes.len() {
             return Err(io::Error::new(
                 io::ErrorKind::WriteZero,
                 "Activation pipe closed",

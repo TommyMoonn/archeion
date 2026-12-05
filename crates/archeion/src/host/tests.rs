@@ -1,6 +1,7 @@
 use std::{
     ffi::OsStr,
     fs,
+    io::Read,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -14,7 +15,8 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
     UI::WindowsAndMessaging::{
         EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-        PostMessageW, SW_MINIMIZE, ShowWindowAsync, WM_CLOSE, WM_KEYDOWN, WM_KEYUP,
+        PostMessageW, SMTO_ABORTIFHUNG, SW_MINIMIZE, SendMessageTimeoutW, ShowWindowAsync,
+        WM_CLOSE, WM_KEYDOWN, WM_KEYUP,
     },
 };
 
@@ -30,9 +32,15 @@ const STARTUP_FAILURE: i32 = 17;
 fn child() {
     let root = PathBuf::from(std::env::var_os(TEST_ROOT).expect("isolated test root"));
     let identity = std::env::var(TEST_ID).expect("isolated instance identity");
-    if let Err(error) = run(&identity, move || {
-        PreferencesStore::open(&root, Installation::Development)
-    }) {
+    // libtest treats tokens after `--` as exact test filters. The first
+    // selects this entry point and the remaining Windows argv are ours.
+    let args = std::env::args_os().skip_while(|arg| arg != "--").skip(2);
+    let result = Request::from_args(args).and_then(|request| {
+        run(&identity, request, move || {
+            PreferencesStore::open(&root, Installation::Development)
+        })
+    });
+    if let Err(error) = result {
         eprintln!("Standalone host: {error}");
         std::process::exit(STARTUP_FAILURE);
     }
@@ -42,12 +50,26 @@ struct Process(Child);
 
 impl Process {
     fn spawn(root: &Path, identity: &str) -> Self {
+        Self::launch(root, identity, root, &[])
+    }
+
+    fn launch(root: &Path, identity: &str, cwd: &Path, args: &[&str]) -> Self {
         Self(
             Command::new(std::env::current_exe().expect("current test executable"))
-                .args(["--ignored", "--exact", "host::tests::child", "--nocapture"])
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "--nocapture",
+                    "--",
+                    "host::tests::child",
+                ])
+                .args(args)
                 .env(TEST_ROOT, root)
                 .env(TEST_ID, identity)
+                .current_dir(cwd)
                 .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
                 .spawn()
                 .expect("launch native host test process"),
         )
@@ -57,6 +79,19 @@ impl Process {
         wait_for("host process exit", || {
             self.0.try_wait().expect("child status")
         })
+    }
+
+    fn expect_error(&mut self, message: &str) {
+        let status = self.exit();
+        let mut diagnostic = String::new();
+        self.0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut diagnostic)
+            .unwrap();
+        assert_eq!(status.code(), Some(STARTUP_FAILURE), "{diagnostic}");
+        assert!(diagnostic.contains(message), "{diagnostic}");
     }
 
     fn windows(&self, title: &str) -> Vec<HWND> {
@@ -75,6 +110,208 @@ impl Process {
         };
         query.windows
     }
+}
+
+#[test]
+fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
+    use url::Url;
+
+    let root = tempfile::tempdir().expect("isolated activation fixture");
+    let cwd = root.path().join("Launcher directory");
+    fs::create_dir(&cwd).unwrap();
+    let identity = format!(
+        "com.archeion.native.test.external.{}.{}",
+        std::process::id(),
+        root.path().file_name().unwrap().to_string_lossy()
+    );
+    let book = "A book 日本語.epub";
+    let same_book = "a BOOK 日本語.EPUB";
+    let other_book = "Second book.epub";
+    let alias = "Hard link.epub";
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub");
+    let original = fs::read(fixture).unwrap();
+    fs::write(cwd.join(book), &original).unwrap();
+    fs::write(cwd.join(other_book), &original).unwrap();
+    fs::hard_link(cwd.join(book), cwd.join(alias)).unwrap();
+    fs::write(cwd.join("Malformed.epub"), b"not an EPUB").unwrap();
+    fs::write(cwd.join("Other.txt"), &original).unwrap();
+    fs::create_dir(cwd.join("Directory.epub")).unwrap();
+    fs::File::create(cwd.join("Large.epub"))
+        .unwrap()
+        .set_len(epub::MAX_LOCAL_EPUB_BYTES + 1)
+        .unwrap();
+
+    let first_title = format!("{book} - Archeion Reader");
+    let second_title = format!("{other_book} - Archeion Reader");
+    let launch = |args: &[&str]| Process::launch(root.path(), &identity, &cwd, args);
+    launch(&["Missing.epub"]).expect_error("could not find the EPUB");
+    let absolute = cwd.join(book);
+    let initial_args = ["--open-epub", absolute.to_str().unwrap()];
+    let mut children = [
+        Process::launch(root.path(), &identity, root.path(), &initial_args),
+        Process::launch(root.path(), &identity, root.path(), &initial_args),
+        Process::launch(root.path(), &identity, root.path(), &initial_args),
+    ];
+    let owner = wait_for("one cold standalone process", || {
+        children
+            .iter()
+            .position(|child| child.windows(&first_title).len() == 1)
+    });
+    for (index, child) in children.iter_mut().enumerate() {
+        if index != owner {
+            assert!(child.exit().success());
+        }
+    }
+    let owner = &mut children[owner];
+    let first = wait_for("the cold standalone Reader", || {
+        owner.windows(&first_title).first().copied()
+    });
+    assert!(owner.windows(WindowKind::Main.title()).is_empty());
+    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
+
+    // SAFETY: The fixture owns this native Reader window.
+    assert_ne!(unsafe { ShowWindowAsync(first, SW_MINIMIZE) }, 0);
+    wait_for("the Reader to minimize", || {
+        (unsafe { IsIconic(first) } != 0).then_some(())
+    });
+    assert!(launch(&[same_book]).exit().success());
+    wait_for("case-equivalent activation to restore the Reader", || {
+        (unsafe { IsIconic(first) } == 0).then_some(())
+    });
+    assert!(
+        owner
+            .windows(&format!("{same_book} - Archeion Reader"))
+            .is_empty()
+    );
+    // The owner has a different CWD. Both forms must resolve in the launcher.
+    let mut components = absolute.components();
+    let Some(std::path::Component::Prefix(drive)) = components.next() else {
+        panic!("fixture must be on a local drive");
+    };
+    let letter = match drive.kind() {
+        std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => letter,
+        _ => panic!("fixture must be on a local drive"),
+    };
+    let drive_relative = format!("{}:{book}", char::from(letter));
+    let rooted: PathBuf = components.collect();
+    assert!(launch(&[&drive_relative]).exit().success());
+    assert!(launch(&[rooted.to_str().unwrap()]).exit().success());
+    assert_eq!(owner.windows(&first_title), [first]);
+
+    let url = Url::from_file_path(cwd.join(book)).unwrap();
+    let mut duplicates = [launch(&[url.as_str()]), launch(&[alias])];
+    let mut distinct = [launch(&[other_book]), launch(&[other_book])];
+    for client in duplicates.iter_mut().chain(distinct.iter_mut()) {
+        assert!(client.exit().success());
+    }
+    assert_eq!(owner.windows(&first_title), [first]);
+    assert!(
+        owner
+            .windows(&format!("{alias} - Archeion Reader"))
+            .is_empty()
+    );
+    let second = wait_for("the distinct standby Reader", || {
+        let windows = owner.windows(&second_title);
+        assert!(windows.len() <= 1);
+        windows.first().copied()
+    });
+    assert_ne!(first, second);
+    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
+
+    for (input, message) in [
+        ("Missing.epub", "could not find the EPUB"),
+        ("Directory.epub", "could not read the EPUB"),
+        ("Large.epub", "no larger than 256 MiB"),
+        ("Malformed.epub", "could not read the EPUB format"),
+        ("Other.txt", "Choose one .epub file"),
+        (r"\\server\share\book.epub", "Choose one .epub file"),
+        (r"\\?\UNC\server\share\book.epub", "Choose one .epub file"),
+        (r"\\.\C:\book.epub", "Choose one .epub file"),
+        ("file://server/share/book.epub", "Choose one .epub file"),
+        ("file:///C:/bad%zz.epub", "Choose one .epub file"),
+        ("file:///C:/book.epub?remote=true", "Choose one .epub file"),
+        ("https://example.invalid/book.epub", "Choose one .epub file"),
+    ] {
+        launch(&[input]).expect_error(message);
+    }
+    launch(&["--open-epub"]).expect_error("Choose one .epub file");
+    assert_eq!(owner.windows(&first_title), [first]);
+    assert_eq!(owner.windows(&second_title), [second]);
+    assert!(owner.windows(WindowKind::Main.title()).is_empty());
+
+    assert!(launch(&[]).exit().success());
+    let manager = wait_for("the later Archive Manager", || {
+        owner
+            .windows(WindowKind::ArchiveManager.title())
+            .first()
+            .copied()
+    });
+    press(manager, 0x09);
+    press(manager, 0x0d);
+    let main = wait_for("the later main shell", || {
+        owner.windows(WindowKind::Main.title()).first().copied()
+    });
+    close(manager);
+    close(first);
+    wait_for("the first Reader to close", || {
+        owner.windows(&first_title).is_empty().then_some(())
+    });
+    wait_for(
+        "the closed Reader to release the original EPUB",
+        || match fs::rename(cwd.join(book), cwd.join("Moved.epub")) {
+            Ok(()) => Some(()),
+            Err(error)
+                if error.raw_os_error()
+                    == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32) =>
+            {
+                None
+            }
+            Err(error) => panic!("rename original EPUB: {error}"),
+        },
+    );
+    fs::write(cwd.join(book), &original).unwrap();
+    assert!(launch(&[book]).exit().success());
+    let reopened = wait_for("the reopened Reader", || {
+        owner.windows(&first_title).first().copied()
+    });
+    assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
+    close(main);
+    wait_for("the main shell to close", || {
+        owner
+            .windows(WindowKind::Main.title())
+            .is_empty()
+            .then_some(())
+    });
+    assert!(launch(&[book]).exit().success());
+    assert_eq!(owner.windows(&first_title), [reopened]);
+    assert_eq!(owner.windows(&second_title), [second]);
+    close(reopened);
+    wait_for("the reopened Reader to close", || {
+        owner.windows(&first_title).is_empty().then_some(())
+    });
+    // SAFETY: The test owns the HWND. The bounded synchronous call establishes
+    // that the native last-window close was handled before relaunch.
+    let mut result = 0;
+    assert_ne!(
+        unsafe { SendMessageTimeoutW(second, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 5000, &mut result) },
+        0
+    );
+    let mut relaunch = launch(&[other_book]);
+    assert!(owner.exit().success());
+    // A secondary racing teardown may fail explicitly, or win a new primary.
+    let relaunched = wait_for("explicit shutdown rejection or a new primary", || {
+        if let Some(status) = relaunch.0.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(STARTUP_FAILURE));
+            return Some(None);
+        }
+        relaunch.windows(&second_title).first().copied().map(Some)
+    });
+    if let Some(window) = relaunched {
+        close(window);
+        assert!(relaunch.exit().success());
+    }
+    assert_eq!(fs::read(cwd.join(book)).unwrap(), original);
 }
 
 impl Drop for Process {
@@ -201,6 +438,22 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
     press(main, 0x0d);
+    close(main);
+    wait_for("close Main while Settings remains open", || {
+        owner
+            .windows(WindowKind::Main.title())
+            .is_empty()
+            .then_some(())
+    });
+    assert_eq!(
+        owner.windows(WindowKind::Settings.title()),
+        [settings_window]
+    );
+    assert!(Process::spawn(root.path(), &identity).exit().success());
+    let main = wait_for("normal activation reopens Main beside Settings", || {
+        owner.windows(WindowKind::Main.title()).first().copied()
+    });
+    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
     close(settings_window);
     wait_for("Settings close", || {
         owner

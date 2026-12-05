@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 
 #[cfg(windows)]
+mod activation;
+#[cfg(windows)]
 mod host;
 #[cfg(windows)]
 mod instance;
@@ -13,16 +15,21 @@ fn main() -> ExitCode {
         } else {
             archeion::storage_paths::Installation::Development
         };
-        if std::env::args_os().nth(1).is_some() {
-            eprintln!("This build does not accept launch arguments.");
-            return ExitCode::FAILURE;
-        }
-        match host::run(installation.identity(), move || {
-            archeion::storage_paths::open_preferences(installation)
-        }) {
+        let mut args = std::env::args_os().skip(1).peekable();
+        let external = args.peek().is_some();
+        let result = activation::Request::from_args(args).and_then(|request| {
+            host::run(installation.identity(), request, move || {
+                archeion::storage_paths::open_preferences(installation)
+            })
+        });
+        match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("Could not start Archeion: {error}");
+                if external {
+                    activation::report_file_error(&error);
+                } else {
+                    eprintln!("Could not start Archeion: {error}");
+                }
                 ExitCode::FAILURE
             }
         }
