@@ -1,27 +1,35 @@
-use gpui::{App, AppContext, WindowOptions};
-use std::{cell::Cell, process::ExitCode, rc::Rc};
+use std::process::ExitCode;
+
+#[cfg(windows)]
+mod host;
+#[cfg(windows)]
+mod instance;
 
 fn main() -> ExitCode {
-    let started = Rc::new(Cell::new(false));
-    let window_started = Rc::clone(&started);
-    gpui_platform::application().run(move |cx: &mut App| {
-        match cx.open_window(WindowOptions::default(), |window, cx| {
-            window.set_window_title("Archeion");
-            cx.new(|_| views::Workspace)
+    #[cfg(windows)]
+    {
+        let installation = if cfg!(feature = "installed") {
+            archeion::storage_paths::Installation::Installed
+        } else {
+            archeion::storage_paths::Installation::Development
+        };
+        if std::env::args_os().nth(1).is_some() {
+            eprintln!("This build does not accept launch arguments.");
+            return ExitCode::FAILURE;
+        }
+        match host::run(installation.identity(), move || {
+            archeion::storage_paths::open_preferences(installation)
         }) {
-            Ok(_) => {
-                window_started.set(true);
-                cx.activate(true);
-            }
+            Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("Could not open Archeion: {error:#}");
-                cx.quit();
+                eprintln!("Could not start Archeion: {error}");
+                ExitCode::FAILURE
             }
         }
-    });
-    if started.get() {
-        ExitCode::SUCCESS
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("Archeion requires Windows.");
         ExitCode::FAILURE
     }
 }

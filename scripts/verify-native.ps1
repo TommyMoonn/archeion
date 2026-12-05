@@ -79,47 +79,6 @@ function Test-WorkspaceGraph {
     }
 }
 
-function Test-WindowsStartup {
-    param([string] $Executable)
-
-    Write-Host "Launch $Executable (SHA-256 $((Get-FileHash -LiteralPath $Executable).Hash))"
-    $app = Start-Process -FilePath $Executable -PassThru -WindowStyle Normal
-    try {
-        # Keep the process handle available even if the program exits during startup.
-        $null = $app.Handle
-        $deadline = [Diagnostics.Stopwatch]::StartNew()
-        do {
-            $app.Refresh()
-            if ($app.HasExited) {
-                throw "Archeion exited before opening a window (exit $($app.ExitCode))"
-            }
-            if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -ceq 'Archeion') {
-                break
-            }
-            if ($deadline.Elapsed.TotalSeconds -ge 30) {
-                throw 'The Archeion window did not open within 30 seconds'
-            }
-            Start-Sleep -Milliseconds 100
-        } while ($true)
-
-        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) {
-            throw 'Archeion did not exit after its window was closed'
-        }
-        if ($app.ExitCode -ne 0) {
-            throw "Archeion exited with status $($app.ExitCode) after closing its window"
-        }
-        Write-Host 'PASS Windows startup smoke: Archeion opened its window and exited with status 0'
-        if ($env:GITHUB_OUTPUT) {
-            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'startup_smoke=passed' -Encoding utf8
-        }
-    } finally {
-        if (!$app.HasExited) {
-            Stop-Process -InputObject $app
-        }
-        $app.Dispose()
-    }
-}
-
 $lockMode = '--locked'
 $previousCargoOffline = $env:CARGO_NET_OFFLINE
 $previousRustupAutoInstall = $env:RUSTUP_AUTO_INSTALL
@@ -158,7 +117,18 @@ try {
         if (@($release).Count -ne 1) {
             throw 'Cargo must report exactly one Archeion release executable for the Windows startup smoke'
         }
-        Test-WindowsStartup $release.executable
+        Write-Host "Built $($release.executable) (SHA-256 $((Get-FileHash -LiteralPath $release.executable).Hash))"
+
+        $startupTest = 'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
+        $startupResults = Invoke-Cargo -Arguments @('test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion', '--target', $target, '--', '--format', 'pretty')
+        $startupResults | Write-Host
+        if ($startupResults -cnotcontains "test $startupTest ... ok") {
+            throw 'Windows startup smoke did not report a passing execution'
+        }
+        Write-Host 'PASS Windows startup smoke: isolated Archeion processes opened real windows and exited cleanly'
+        if ($env:GITHUB_OUTPUT) {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'startup_smoke=passed' -Encoding utf8
+        }
     }
 } catch {
     if ($Offline) {

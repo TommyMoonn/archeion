@@ -68,7 +68,7 @@ For focused runs, append one of the CI scopes to the direct command.
 | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, and Clippy with warnings denied. |
 | `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                  |
-| `WindowsSmoke` | Locked release build and real Windows startup and close.                                                  |
+| `WindowsSmoke` | Locked release build and optimized real-window startup and shutdown tests in a disposable profile.       |
 
 The scaffold has a required startup smoke. Native Rust behavioral suites become
 required as their owning phases introduce them. Run interactive keyboard, IME,
