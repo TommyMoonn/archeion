@@ -140,9 +140,11 @@ dependencies = [
  "epub",
  "gpui",
  "gpui_platform",
+ "raw-window-handle",
  "tempfile",
  "url",
  "views",
+ "windows",
  "windows-sys",
 ]
 

@@ -6,6 +6,8 @@ mod activation;
 mod host;
 #[cfg(windows)]
 mod instance;
+#[cfg(windows)]
+mod window_geometry;
 
 fn main() -> ExitCode {
     #[cfg(windows)]

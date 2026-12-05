@@ -2,4 +2,4 @@
 
 mod host_window;
 
-pub use host_window::{HostWindow, StandaloneSource, WindowContent, WindowKind};
+pub use host_window::{HostWindow, StandaloneSource, WindowContent, WindowKind, WindowSetting};

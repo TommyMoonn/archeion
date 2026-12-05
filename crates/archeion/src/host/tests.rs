@@ -10,13 +10,26 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use domain::preferences::Installation;
+use domain::preferences::{Installation, WindowPlacement};
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM},
-    UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-        PostMessageW, SMTO_ABORTIFHUNG, SW_MINIMIZE, SendMessageTimeoutW, ShowWindowAsync,
-        WM_CLOSE, WM_KEYDOWN, WM_KEYUP,
+    Foundation::{HWND, LPARAM, RECT},
+    Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+        MonitorFromWindow,
+    },
+    UI::{
+        HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            SetThreadDpiAwarenessContext,
+        },
+        WindowsAndMessaging::{
+            EnumWindows, GUITHREADINFO, GetGUIThreadInfo, GetTitleBarInfo, GetWindowRect,
+            GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
+            PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SPI_SETWORKAREA,
+            SW_MINIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos,
+            ShowWindowAsync, TITLEBARINFO, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_SETTINGCHANGE,
+            WM_SYSCOMMAND,
+        },
     },
 };
 
@@ -375,6 +388,346 @@ fn press(window: HWND, key: usize) {
         assert_ne!(PostMessageW(window, WM_KEYDOWN, key, 1), 0);
         assert_ne!(PostMessageW(window, WM_KEYUP, key, 1), 0);
     }
+}
+
+#[test]
+fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() {
+    // SAFETY: This test owns its worker thread and reads physical pixels.
+    assert!(
+        !unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
+            .is_null()
+    );
+    let root = tempfile::tempdir().unwrap();
+    let identity = format!("com.archeion.native.test.placement.{}", std::process::id());
+    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    store
+        .update(PreferenceChange::ScanOnStartup(false))
+        .unwrap();
+    store
+        .update(PreferenceChange::RememberWindowPlacement(true))
+        .unwrap();
+    let offscreen = WindowPlacement {
+        x: -900_000,
+        y: 900_000,
+        width: 1000,
+        height: 800,
+        maximized: true,
+    };
+    store
+        .update(PreferenceChange::WindowPlacement(Some(offscreen)))
+        .unwrap();
+
+    let mut owner = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&owner);
+    let default = wait_for("a visible native caption on a recovered Main", || {
+        let mut caption = TITLEBARINFO {
+            cbSize: std::mem::size_of::<TITLEBARINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: The test queries the live Main and provides writable title-bar info.
+        let visible = unsafe { GetTitleBarInfo(main, &mut caption) } != 0
+            && caption.rcTitleBar.bottom > caption.rcTitleBar.top;
+        let bounds = outer_bounds(main);
+        let work = work_area(main);
+        let dpi = unsafe { GetDpiForWindow(main) } as i32;
+        (visible
+            && contains(work, bounds)
+            && bounds.right - bounds.left >= (1280 * dpi / 96).min(work.right - work.left)
+            && bounds.bottom - bounds.top >= (800 * dpi / 96).min(work.bottom - work.top))
+        .then_some(bounds)
+    });
+    assert_eq!(unsafe { IsZoomed(main) }, 0);
+    assert_eq!(unsafe { IsIconic(main) }, 0);
+    let initial_work = work_area(main);
+    let oversized = RECT {
+        left: initial_work.left + 12,
+        right: initial_work.right + 180,
+        ..default
+    };
+    move_for_test(main, oversized);
+    wait_for("oversized Main with a reachable caption", || {
+        (coordinates(outer_bounds(main)) == coordinates(oversized)).then_some(())
+    });
+    // SAFETY: Exercise the native work-area notification route without changing
+    // the desktop for other apps. The message has no borrowed data.
+    let mut result = 0;
+    assert_ne!(
+        unsafe {
+            SendMessageTimeoutW(
+                main,
+                WM_SETTINGCHANGE,
+                SPI_SETWORKAREA as usize,
+                0,
+                SMTO_ABORTIFHUNG,
+                5000,
+                &mut result,
+            )
+        },
+        0
+    );
+    wait_for("live recovery fits the oversized Main", || {
+        contains(initial_work, outer_bounds(main)).then_some(())
+    });
+    close(main);
+    wait_for("recovered Main close", || {
+        owner
+            .windows(WindowKind::Main.title())
+            .is_empty()
+            .then_some(())
+    });
+    assert_eq!(store.read().unwrap().window_placement, Some(offscreen));
+    close(manager);
+    assert!(owner.exit().success());
+
+    let mut owner = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&owner);
+    let before = work_area(main);
+    let before_dpi = unsafe { GetDpiForWindow(main) };
+    let work = other_work_area(before).unwrap_or(before);
+    let moved = RECT {
+        left: work.left + 12,
+        top: work.top + 12,
+        right: work.right - 12,
+        bottom: work.bottom - 12,
+    };
+    wait_for("fitted Main before deliberate resize", || {
+        (coordinates(outer_bounds(main)) == coordinates(default)).then_some(())
+    });
+    move_for_test(main, moved);
+    wait_for("Main on the destination monitor", || {
+        (coordinates(work_area(main)) == coordinates(work)).then_some(())
+    });
+    // Windows suggests a new physical extent on a DPI transition. Resize from
+    // the new monitor to the bounds we will verify across restarts.
+    let dpi = unsafe { GetDpiForWindow(main) };
+    assert_ne!(dpi, 0);
+    move_for_test(main, moved);
+    wait_for("native resize", || {
+        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
+    });
+    system_command(main, SC_MAXIMIZE);
+    wait_for("native maximize", || {
+        (unsafe { IsZoomed(main) } != 0).then_some(())
+    });
+    system_command(main, SC_MINIMIZE);
+    wait_for("native minimize", || {
+        (unsafe { IsIconic(main) } != 0).then_some(())
+    });
+    close(main);
+    wait_for("Main close after placement is saved", || {
+        owner
+            .windows(WindowKind::Main.title())
+            .is_empty()
+            .then_some(())
+    });
+    assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
+    assert_eq!(
+        store.read().unwrap().window_placement,
+        Some(WindowPlacement {
+            x: moved.left,
+            y: moved.top,
+            width: (moved.right - moved.left) as u32,
+            height: (moved.bottom - moved.top) as u32,
+            maximized: true,
+        })
+    );
+    close(manager);
+    assert!(owner.exit().success());
+
+    let mut owner = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&owner);
+    wait_for("saved maximized state across restarts", || {
+        (unsafe { IsZoomed(main) } != 0).then_some(())
+    });
+    assert_eq!(unsafe { IsIconic(main) }, 0);
+    system_command(main, SC_RESTORE);
+    wait_for("saved normal size and position on restore", || {
+        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
+    });
+    let record = root
+        .path()
+        .join(Installation::Development.identity())
+        .join("data/records/preferences.json");
+    let good = fs::read(&record).unwrap();
+    let unreadable = b"{broken";
+    fs::write(&record, unreadable).unwrap();
+    let new_bounds = RECT {
+        left: moved.left + 6,
+        right: moved.right + 6,
+        ..moved
+    };
+    move_for_test(main, new_bounds);
+    wait_for("changed Main bounds before failure", || {
+        (coordinates(outer_bounds(main)) == coordinates(new_bounds)).then_some(())
+    });
+    close(main);
+    let warning = wait_for("native preference failure prompt", || {
+        owner.windows("Warning").first().copied()
+    });
+    assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
+    assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
+    assert_eq!(fs::read(&record).unwrap(), unreadable);
+    close(warning);
+    wait_for("cancel failed close", || {
+        owner.windows("Warning").is_empty().then_some(())
+    });
+    fs::write(&record, good).unwrap();
+    system_command(main, SC_MAXIMIZE);
+    wait_for("maximized Main before opening Settings", || {
+        (unsafe { IsZoomed(main) } != 0).then_some(())
+    });
+    press(main, 0x09);
+    press(main, 0x09);
+    press(main, 0x0d);
+    let settings = wait_for("Settings", || {
+        owner.windows(WindowKind::Settings.title()).first().copied()
+    });
+    assert_eq!(coordinates(work_area(settings)), coordinates(work));
+    wait_for("Settings owns activation before resetting Main", || {
+        (active_on_thread(settings) == settings).then_some(())
+    });
+    press(settings, 0x09);
+    press(settings, 0x09);
+    press(settings, 0x0d);
+    wait_for("live Main returns to default from Settings", || {
+        let preferences = store.read().unwrap();
+        let bounds = outer_bounds(main);
+        (!preferences.remember_window_placement
+            && preferences.window_placement.is_none()
+            && contains(work, bounds)
+            && coordinates(bounds) != coordinates(new_bounds)
+            && unsafe { IsZoomed(main) } == 0)
+            .then_some(())
+    });
+    assert_eq!(active_on_thread(settings), settings);
+    assert!(!store.read().unwrap().scan_on_startup);
+    close(settings);
+    close(manager);
+    close(main);
+    assert!(owner.exit().success());
+    eprintln!(
+        "Main placement, system menu commands, and reset: {:?} at {before_dpi} DPI to {:?} at {dpi} DPI",
+        coordinates(before),
+        coordinates(work),
+    );
+}
+
+fn open_main(owner: &Process) -> (HWND, HWND) {
+    let manager = wait_for("Archive Manager", || {
+        owner
+            .windows(WindowKind::ArchiveManager.title())
+            .first()
+            .copied()
+    });
+    press(manager, 0x09);
+    press(manager, 0x0d);
+    let main = wait_for("Main", || {
+        owner.windows(WindowKind::Main.title()).first().copied()
+    });
+    (manager, main)
+}
+
+fn system_command(hwnd: HWND, command: u32) {
+    // SAFETY: Post a system-menu command to the live test HWND.
+    assert_ne!(
+        unsafe { PostMessageW(hwnd, WM_SYSCOMMAND, command as usize, 0) },
+        0
+    );
+}
+
+fn active_on_thread(hwnd: HWND) -> HWND {
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Read activation on the owning UI thread into writable storage.
+    unsafe {
+        let thread = GetWindowThreadProcessId(hwnd, null_mut());
+        assert_ne!(thread, 0);
+        assert_ne!(GetGUIThreadInfo(thread, &mut info), 0);
+    }
+    info.hwndActive
+}
+
+fn outer_bounds(hwnd: HWND) -> RECT {
+    let mut bounds = RECT::default();
+    // SAFETY: The output is writable and hwnd belongs to our test.
+    assert_ne!(unsafe { GetWindowRect(hwnd, &mut bounds) }, 0);
+    bounds
+}
+
+fn work_area(hwnd: HWND) -> RECT {
+    // SAFETY: Query the live monitor of our test window.
+    monitor_work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
+}
+
+fn monitor_work_area(handle: HMONITOR) -> RECT {
+    let mut monitor = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Query the live display and write to caller-owned memory.
+    assert_ne!(unsafe { GetMonitorInfoW(handle, &mut monitor) }, 0);
+    monitor.rcWork
+}
+
+fn contains(work: RECT, bounds: RECT) -> bool {
+    bounds.left >= work.left
+        && bounds.top >= work.top
+        && bounds.right <= work.right
+        && bounds.bottom <= work.bottom
+}
+
+fn coordinates(bounds: RECT) -> [i32; 4] {
+    [bounds.left, bounds.top, bounds.right, bounds.bottom]
+}
+
+fn other_work_area(current: RECT) -> Option<RECT> {
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        context: LPARAM,
+    ) -> i32 {
+        // SAFETY: EnumDisplayMonitors invokes this on the caller's stack.
+        let areas = unsafe { &mut *(context as *mut Vec<RECT>) };
+        areas.push(monitor_work_area(monitor));
+        1
+    }
+    let mut areas = Vec::new();
+    // SAFETY: The callback receives a live vector throughout enumeration.
+    assert_ne!(
+        unsafe {
+            EnumDisplayMonitors(
+                null_mut(),
+                std::ptr::null(),
+                Some(collect),
+                (&mut areas as *mut Vec<RECT>) as LPARAM,
+            )
+        },
+        0
+    );
+    areas
+        .into_iter()
+        .find(|area| coordinates(*area) != coordinates(current))
+}
+
+fn move_for_test(main: HWND, moved: RECT) {
+    // SAFETY: Move the live disposable Main to physical coordinates.
+    assert_ne!(
+        unsafe {
+            SetWindowPos(
+                main,
+                null_mut(),
+                moved.left,
+                moved.top,
+                moved.right - moved.left,
+                moved.bottom - moved.top,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        },
+        0
+    );
 }
 
 #[test]

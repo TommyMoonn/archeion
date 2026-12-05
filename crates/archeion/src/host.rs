@@ -1,17 +1,22 @@
-use std::{cell::Cell, collections::HashMap, io, path::PathBuf, rc::Rc, time::Instant};
+use std::{cell::Cell, collections::HashMap, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
-use domain::preferences::{Preferences, PreferencesStore, StartupBehavior};
-use gpui::{App, AppContext, AsyncApp, Global, Window, WindowHandle, WindowId, WindowOptions};
-use views::{HostWindow, StandaloneSource, WindowContent, WindowKind};
+use domain::preferences::{
+    PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
+};
+use gpui::{
+    App, AppContext, AsyncApp, DisplayId, Global, Window, WindowHandle, WindowId, WindowOptions,
+};
+use views::{HostWindow, StandaloneSource, WindowContent, WindowKind, WindowSetting};
 
 use crate::activation::{ExternalFile, Failure, FileIdentity, Request};
 use crate::instance::{Instance, Launch};
+use crate::window_geometry::{Geometry, TextScale, configure_dpi};
 
 #[cfg(test)]
 mod tests;
 
 struct Services {
-    _store: PreferencesStore,
+    store: Arc<PreferencesStore>,
     preferences: Preferences,
 }
 
@@ -19,6 +24,9 @@ struct Host {
     services: Result<Services, io::Error>,
     windows: HashMap<WindowKind, WindowHandle<HostWindow>>,
     readers: HashMap<FileIdentity, Option<WindowHandle<HostWindow>>>,
+    placement_busy: bool,
+    placement_prompt: bool,
+    text_scale: f32,
 }
 
 impl Global for Host {}
@@ -31,6 +39,7 @@ pub(crate) fn run(
     let Launch::Primary(instance, requests) = Instance::acquire(identity, &request)? else {
         return Ok(());
     };
+    configure_dpi()?;
     let started = Rc::new(Cell::new(None));
     let started_in_app = Rc::clone(&started);
     gpui_platform::application().run(move |cx| {
@@ -38,7 +47,7 @@ pub(crate) fn run(
             let store = open_preferences()?;
             let preferences = store.read()?;
             Ok(Services {
-                _store: store,
+                store: Arc::new(store),
                 preferences,
             })
         });
@@ -54,7 +63,11 @@ pub(crate) fn run(
                     services,
                     windows: HashMap::new(),
                     readers: HashMap::new(),
+                    placement_busy: false,
+                    placement_prompt: false,
+                    text_scale: 1.0,
                 });
+                start_text_scale(cx);
             });
             match request {
                 Request::Normal => {
@@ -64,7 +77,7 @@ pub(crate) fn run(
                     } else {
                         WindowKind::Main
                     };
-                    let opened = cx.update(|cx| open(destination, cx));
+                    let opened = cx.update(|cx| open(destination, None, cx));
                     started_in_app.set(Some(if initialized && opened {
                         Ok(())
                     } else {
@@ -118,13 +131,149 @@ fn retire_window(cx: &mut App, closed: WindowId) {
         .retain(|_, handle| handle.is_none_or(|handle| handle.window_id() != closed));
 }
 
-fn track_native_close(window: &Window, cx: &App) {
+fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
     let id = window.window_handle().window_id();
-    window.on_window_should_close(cx, move |_, cx| {
+    window.on_window_should_close(cx, move |window, cx| {
+        let host = cx.global::<Host>();
+        if host.placement_busy && host.windows.len() + host.readers.values().flatten().count() == 1
+        {
+            return false;
+        }
+        if let Some(geometry) = &main
+            && !prepare_main_close(geometry, window, cx)
+        {
+            return false;
+        }
         // WM_CLOSE can destroy the HWND before GPUI reports logical closure.
         retire_window(cx, id);
         true
     });
+}
+
+fn start_text_scale(cx: &mut App) {
+    let (scale, changes) = match TextScale::observe() {
+        Ok(observer) => observer,
+        Err(error) => {
+            eprintln!("Could not observe Windows text size: {error}");
+            return;
+        }
+    };
+    cx.global_mut::<Host>().text_scale = scale.factor();
+    cx.spawn(async move |cx| {
+        while changes.recv().await.is_ok() {
+            let factor = scale.factor();
+            cx.update(|cx| {
+                let host = cx.global_mut::<Host>();
+                if host.text_scale == factor {
+                    return;
+                }
+                host.text_scale = factor;
+                let windows: Vec<_> = host
+                    .windows
+                    .values()
+                    .copied()
+                    .chain(host.readers.values().filter_map(|reader| *reader))
+                    .collect();
+                for handle in windows {
+                    handle
+                        .update(cx, |_, window, _| apply_text_scale(window, factor))
+                        .ok();
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+fn apply_text_scale(window: &mut Window, factor: f32) {
+    window.set_rem_size(gpui::px(16.0 * factor));
+    window.refresh();
+}
+
+fn prepare_main_close(geometry: &Geometry, window: &mut Window, cx: &mut App) -> bool {
+    let host = cx.global::<Host>();
+    if host.placement_busy || host.placement_prompt {
+        return false;
+    }
+    let Ok(services) = &host.services else {
+        return true;
+    };
+    if !services.preferences.remember_window_placement {
+        return true;
+    }
+    let placement = match geometry.changed_placement(window) {
+        Ok(Some(placement)) if Some(placement) != services.preferences.window_placement => {
+            placement
+        }
+        Ok(_) => return true,
+        Err(error) => {
+            report_main_placement_failure(window, cx, error);
+            return false;
+        }
+    };
+    let store = Arc::clone(&services.store);
+    cx.global_mut::<Host>().placement_busy = true;
+    project_settings(cx, None);
+    let task = cx.background_spawn(async move {
+        let current = store.snapshot()?;
+        if !current.values().remember_window_placement {
+            return Ok(None);
+        }
+        current.update(PreferenceChange::WindowPlacement(Some(placement)))?;
+        Ok(Some(placement))
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let result = task.await;
+            cx.update(|window, cx| {
+                cx.global_mut::<Host>().placement_busy = false;
+                match result {
+                    Ok(saved) => {
+                        if let Ok(services) = &mut cx.global_mut::<Host>().services {
+                            services.preferences.remember_window_placement = saved.is_some();
+                            services.preferences.window_placement = saved;
+                        }
+                        retire_window(cx, window.window_handle().window_id());
+                        window.remove_window();
+                    }
+                    Err(error) => report_main_placement_failure(window, cx, error),
+                }
+                project_settings(cx, None);
+            })
+            .ok();
+        })
+        .detach();
+    false
+}
+
+fn report_main_placement_failure(window: &mut Window, cx: &mut App, error: io::Error) {
+    eprintln!("Could not save Main window placement: {error}");
+    cx.global_mut::<Host>().placement_prompt = true;
+    project_settings(cx, None);
+    let dialog = window.prompt(
+        gpui::PromptLevel::Warning,
+        "Could not save window placement",
+        Some("Keep Archeion open to try again, or close this window and keep the last saved placement."),
+        &[
+            gpui::PromptButton::Cancel("Keep open".into()),
+            gpui::PromptButton::Other("Close window".into()),
+        ],
+        cx,
+    );
+    window
+        .spawn(cx, async move |cx| {
+            let close = matches!(dialog.await, Ok(1));
+            cx.update(|window, cx| {
+                cx.global_mut::<Host>().placement_prompt = false;
+                if close {
+                    retire_window(cx, window.window_handle().window_id());
+                    window.remove_window();
+                }
+                project_settings(cx, None);
+            })
+            .ok();
+        })
+        .detach();
 }
 
 fn check_warm_activation(cx: &App, deadline: Option<Instant>) -> Result<(), Failure> {
@@ -175,10 +324,15 @@ async fn open_external(
     cx.update(|cx| {
         check_warm_activation(cx, deadline)?;
         let title = source.title();
+        let text_scale = cx.global::<Host>().text_scale;
         cx.global_mut::<Host>().readers.insert(identity, None);
         let opened = cx.open_window(WindowOptions::default(), |window, cx| {
             window.set_window_title(&title);
-            track_native_close(window, cx);
+            apply_text_scale(window, text_scale);
+            if let Err(error) = Geometry::install(window, false, None) {
+                eprintln!("Could not set up the Reader window frame: {error}");
+            }
+            track_native_close(window, cx, None);
             cx.new(|cx| {
                 HostWindow::new(
                     WindowContent::Standalone(Box::new(source)),
@@ -207,7 +361,7 @@ async fn open_external(
 fn focus_startup_window(cx: &mut App) -> bool {
     let host = cx.global::<Host>();
     if host.services.is_err() {
-        open(WindowKind::Main, cx);
+        open(WindowKind::Main, None, cx);
         return false;
     }
     let destination =
@@ -216,10 +370,10 @@ fn focus_startup_window(cx: &mut App) -> bool {
         } else {
             WindowKind::Main
         };
-    open(destination, cx)
+    open(destination, None, cx)
 }
 
-fn open(kind: WindowKind, cx: &mut App) -> bool {
+fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
     if let Some(handle) = cx.global::<Host>().windows.get(&kind).copied()
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -228,7 +382,13 @@ fn open(kind: WindowKind, cx: &mut App) -> bool {
         return true;
     }
 
-    let services = &cx.global::<Host>().services;
+    let host = cx.global::<Host>();
+    let text_scale = host.text_scale;
+    let services = &host.services;
+    let saved = services
+        .as_ref()
+        .ok()
+        .and_then(|services| services.preferences.window_placement);
     let content = match (kind, services) {
         (WindowKind::Main, Ok(_)) => WindowContent::Workspace,
         (WindowKind::Main, Err(_)) => WindowContent::StartupFailed,
@@ -238,19 +398,41 @@ fn open(kind: WindowKind, cx: &mut App) -> bool {
                 StartupBehavior::ShowArchiveManager => "Show Archive Manager",
             },
             scan_on_startup: services.preferences.scan_on_startup,
+            remember_placement: services.preferences.remember_window_placement,
+            placement_busy: host.placement_busy || host.placement_prompt,
+            change_window_setting,
         },
         (WindowKind::ArchiveManager, Ok(_)) => WindowContent::ArchiveManager,
         (WindowKind::ThemeManager, Ok(_)) => WindowContent::ThemeManager,
         (WindowKind::About, Ok(_)) => WindowContent::About(env!("CARGO_PKG_VERSION")),
         (_, Err(_)) => return false,
     };
-    match cx.open_window(WindowOptions::default(), |window, cx| {
+    let options = WindowOptions {
+        display_id,
+        ..Default::default()
+    };
+    match cx.open_window(options, |window, cx| {
         window.set_window_title(kind.title());
-        track_native_close(window, cx);
+        apply_text_scale(window, text_scale);
+        let main = kind == WindowKind::Main;
+        let geometry = match Geometry::install(window, main, saved.filter(|_| main)) {
+            Ok(geometry) => main.then_some(geometry),
+            Err(error) => {
+                eprintln!(
+                    "Could not set up the {} window frame: {error}",
+                    kind.title()
+                );
+                None
+            }
+        };
+        track_native_close(window, cx, geometry);
         cx.new(|cx| HostWindow::new(content, request_window, window, cx))
     }) {
         Ok(handle) => {
             cx.global_mut::<Host>().windows.insert(kind, handle);
+            if kind == WindowKind::Settings && cx.global::<Host>().placement_prompt {
+                project_settings(cx, None);
+            }
             cx.activate(true);
             true
         }
@@ -261,6 +443,81 @@ fn open(kind: WindowKind, cx: &mut App) -> bool {
     }
 }
 
-fn request_window(kind: WindowKind, cx: &mut App) {
-    open(kind, cx);
+fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) {
+    open(kind, window.display(cx).map(|display| display.id()), cx);
+}
+
+fn change_window_setting(action: WindowSetting, cx: &mut App) {
+    let host = cx.global::<Host>();
+    if host.placement_busy || host.placement_prompt {
+        return;
+    }
+    let Ok(services) = &host.services else {
+        return;
+    };
+    let (remember, change) = match action {
+        WindowSetting::ToggleRemember => {
+            let remember = !services.preferences.remember_window_placement;
+            (
+                remember,
+                PreferenceChange::RememberWindowPlacement(remember),
+            )
+        }
+        WindowSetting::Reset => (false, PreferenceChange::Reset(PreferenceGroup::Window)),
+    };
+    let store = Arc::clone(&services.store);
+    cx.global_mut::<Host>().placement_busy = true;
+    cx.defer(|cx| project_settings(cx, None));
+    let task = cx.background_spawn(async move { store.update(change) });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            let host = cx.global_mut::<Host>();
+            host.placement_busy = false;
+            let error = match result {
+                Ok(_) => {
+                    if let Ok(services) = &mut host.services {
+                        services.preferences.remember_window_placement = remember;
+                        if !remember {
+                            services.preferences.window_placement = None;
+                        }
+                    }
+                    if action == WindowSetting::Reset
+                        && let Some(main) = host.windows.get(&WindowKind::Main).copied()
+                        && let Ok(Err(error)) = main.update(cx, |_, window, _| Geometry::reset(window))
+                    {
+                        eprintln!("Could not reset Main window geometry: {error}");
+                        Some("Window settings were reset. Reopen Archeion to use the default size and position.")
+                    } else {
+                        None
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Could not update window settings: {error}");
+                    Some("Could not save window settings. Try again.")
+                }
+            };
+            project_settings(cx, error);
+        });
+    }).detach();
+}
+
+fn project_settings(cx: &mut App, error: Option<&'static str>) {
+    let host = cx.global::<Host>();
+    if let Some(settings) = host.windows.get(&WindowKind::Settings).copied()
+        && let Ok(services) = &host.services
+    {
+        let remember = services.preferences.remember_window_placement;
+        let busy = host.placement_busy || host.placement_prompt;
+        let status = if host.placement_prompt {
+            Some("Dismiss the window placement message to change these settings.")
+        } else {
+            error
+        };
+        settings
+            .update(cx, |view, _, cx| {
+                view.set_placement_settings(remember, busy, status, cx)
+            })
+            .ok();
+    }
 }
