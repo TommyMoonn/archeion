@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use crate::{Publication, container::valid_entry_path, xml::MAX_XML_BYTES};
 
 pub use projection::TextProjection;
-pub use resolution::{Resolution, SourceTransition};
+pub use resolution::{Resolution, SourceTransition, VerifiedPoint};
 
 const VERSION: u16 = 1;
-const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum UTF-8 JSON payload accepted by the v1 location codec.
+pub const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CONTEXT_BYTES: usize = 4 * 1024;
 
 /// SHA-256 of the exact opened EPUB file bytes, including non-text resources.
@@ -29,6 +30,36 @@ impl SourceRevision {
 
     pub const fn digest(self) -> [u8; 32] {
         self.0
+    }
+
+    /// Hash the exact bytes of an already opened EPUB, using the local input limit.
+    /// The caller holds the file open against writes and replacement.
+    #[cfg(windows)]
+    pub fn from_open_file(mut file: &std::fs::File) -> std::io::Result<Self> {
+        use sha2::{Digest, Sha256};
+        use std::io::{self, BufReader, Read, Seek};
+
+        let limit = crate::MAX_LOCAL_EPUB_BYTES;
+        let length = file.metadata()?.len();
+        if length > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "This EPUB exceeds the 256 MiB local input limit",
+            ));
+        }
+        file.rewind()?;
+        let mut hash = Sha256::new();
+        let capacity = (length.clamp(1, 64 * 1024)) as usize;
+        let mut bounded = BufReader::with_capacity(capacity, file.take(limit + 1));
+        let count = io::copy(&mut bounded, &mut hash)?;
+        if count != length {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "EPUB changed while reading its source revision",
+            ));
+        }
+        file.rewind()?;
+        Ok(Self::from_digest(hash.finalize().into()))
     }
 }
 

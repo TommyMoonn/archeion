@@ -77,7 +77,10 @@ pub struct Container {
 impl Container {
     /// Open an explicitly selected local EPUB. Archive membership is authorized by the caller.
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = local_file::open(path)?;
+        Self::from_file(local_file::open(path)?)
+    }
+
+    pub(crate) fn from_file(mut file: File) -> Result<Self> {
         ensure!(
             file.metadata()?.len() <= MAX_LOCAL_EPUB_BYTES,
             "This EPUB exceeds the 256 MiB local input limit"
@@ -109,21 +112,11 @@ impl Container {
 
     #[cfg(windows)]
     pub(crate) fn source_revision(&mut self) -> Result<crate::location::SourceRevision> {
-        use sha2::{Digest, Sha256};
-
         if let Some(revision) = self.revision {
             return Ok(revision);
         }
-        // The Windows opener denies concurrent writes and replacement for this handle.
-        self.file.rewind().context("Seeking EPUB snapshot")?;
-        let mut hash = Sha256::new();
-        let mut bounded = (&mut self.file).take(MAX_LOCAL_EPUB_BYTES + 1);
-        let count = io::copy(&mut bounded, &mut hash).context("Hashing EPUB snapshot")?;
-        ensure!(
-            count <= MAX_LOCAL_EPUB_BYTES && count == self.file.metadata()?.len(),
-            "EPUB snapshot exceeds its local limit or changed during inspection"
-        );
-        let revision = crate::location::SourceRevision::from_digest(hash.finalize().into());
+        let revision = crate::location::SourceRevision::from_open_file(&self.file)
+            .context("Hashing EPUB snapshot")?;
         self.revision = Some(revision);
         Ok(revision)
     }

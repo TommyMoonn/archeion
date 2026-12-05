@@ -1,0 +1,174 @@
+use std::{
+    ffi::OsStr,
+    fs::File,
+    io::{self, Read, Write},
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+};
+
+use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+
+pub(crate) mod windows;
+
+use windows::{OpenMode, open_archive, open_relative, resolved_path, verify_leaf};
+
+const LEGACY_METADATA: &str = ".archeion";
+pub(crate) const NATIVE_METADATA: &str = ".archeion-native";
+const NATIVE_INITIALIZING: &str = ".archeion-native.initializing";
+const LAYOUT_FILE: &str = "layout";
+pub(crate) const LAYOUT_V1: &[u8] = b"archeion-native-archive:1\n";
+
+pub const LEGACY_APPLICATION_ID: &str = "com.archeion.desktop";
+pub const NATIVE_APPLICATION_ID: &str = "com.archeion.native";
+pub const DEVELOPMENT_APPLICATION_ID: &str = "com.archeion.native.dev";
+
+/// Check an enumerated or resolved name before descending into that directory.
+/// A user-supplied path can use aliases, so validate its resolved ancestry.
+pub fn is_archive_storage_name(name: &OsStr) -> bool {
+    [
+        LEGACY_METADATA,
+        NATIVE_METADATA,
+        NATIVE_INITIALIZING,
+        LEGACY_APPLICATION_ID,
+        NATIVE_APPLICATION_ID,
+        DEVELOPMENT_APPLICATION_ID,
+    ]
+    .iter()
+    .any(|reserved| same_name(name, OsStr::new(reserved)))
+}
+
+pub(crate) fn same_name(left: &OsStr, right: &OsStr) -> bool {
+    if left.as_encoded_bytes().is_ascii() && right.as_encoded_bytes().is_ascii() {
+        return left.eq_ignore_ascii_case(right);
+    }
+    let left: Vec<u16> = left.encode_wide().collect();
+    let right: Vec<u16> = right.encode_wide().collect();
+    let (Ok(left_len), Ok(right_len)) = (i32::try_from(left.len()), i32::try_from(right.len()))
+    else {
+        return false;
+    };
+    // SAFETY: Both buffers are readable for the supplied lengths.
+    (unsafe { CompareStringOrdinal(left.as_ptr(), left_len, right.as_ptr(), right_len, 1) })
+        == CSTR_EQUAL
+}
+
+#[derive(Debug)]
+pub struct ArchiveStorage {
+    root: PathBuf,
+}
+
+impl ArchiveStorage {
+    /// Check the chosen archive and claim the native metadata directory if absent.
+    /// A path returned by this operation is descriptive. Later writes must revalidate it.
+    pub fn open_or_initialize(root: &Path) -> io::Result<Self> {
+        let (root, _) = Self::open_metadata(root)?;
+        Ok(Self { root })
+    }
+
+    pub(crate) fn open_metadata(root: &Path) -> io::Result<(PathBuf, File)> {
+        let archive = open_archive(root)?;
+        let root = resolved_path(&archive)?;
+        let native = open_owned_directory(&archive, NATIVE_METADATA, LAYOUT_V1)?;
+        Ok((root, native))
+    }
+
+    pub fn metadata(&self) -> PathBuf {
+        self.root.join(NATIVE_METADATA)
+    }
+
+    pub fn legacy_metadata(&self) -> PathBuf {
+        self.root.join(LEGACY_METADATA)
+    }
+}
+
+pub(crate) fn open_owned_directory(parent: &File, name: &str, layout: &[u8]) -> io::Result<File> {
+    let directory = open_marked_directory(parent, name, LAYOUT_FILE, layout)?;
+    open_layout(&directory, layout)?;
+    Ok(directory)
+}
+
+pub(crate) fn open_marked_directory(
+    parent: &File,
+    name: &str,
+    marker: &str,
+    initial_bytes: &[u8],
+) -> io::Result<File> {
+    match open_relative(parent, OsStr::new(name), OpenMode::Directory) {
+        Ok(directory) => {
+            verify_leaf(&directory, OsStr::new(name))?;
+            return Ok(directory);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+
+    let staging_name = format!("{name}.initializing");
+    let stage = open_relative(parent, OsStr::new(&staging_name), OpenMode::StageDirectory)?;
+    verify_leaf(&stage, OsStr::new(&staging_name))?;
+    windows::validate_stage_contents(&stage, marker)?;
+    complete_initial_marker(&stage, marker, initial_bytes)?;
+    #[cfg(test)]
+    crate::storage_fault::stop_at(name, "directory-ready");
+    // No replacement: a different initializer or an existing foreign store wins.
+    windows::rename_staged(&stage, parent, name, false)?;
+    drop(stage);
+    #[cfg(test)]
+    crate::storage_fault::stop_at(name, "directory-active");
+    let directory = open_relative(parent, OsStr::new(name), OpenMode::Directory)?;
+    verify_leaf(&directory, OsStr::new(name))?;
+    Ok(directory)
+}
+
+fn complete_initial_marker(stage: &File, marker: &str, initial_bytes: &[u8]) -> io::Result<()> {
+    let name = OsStr::new(marker);
+    match open_relative(stage, name, OpenMode::OpenStageFile) {
+        Ok(file) => {
+            verify_leaf(&file, name)?;
+            let mut bytes = Vec::new();
+            (&file)
+                .take(initial_bytes.len() as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            if !initial_bytes.starts_with(&bytes) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unrecognized native initialization marker",
+                ));
+            }
+            // The prior process may have exited before flushing even a complete marker.
+            windows::discard_staged(&file)?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut file = open_relative(stage, name, OpenMode::CreateFile)?;
+    #[cfg(test)]
+    crate::storage_fault::stop_at(marker, "marker-created");
+    file.write_all(initial_bytes)?;
+    file.sync_all()
+}
+
+pub(crate) fn open_layout(native: &File, expected: &[u8]) -> io::Result<File> {
+    let marker =
+        open_relative(native, OsStr::new(LAYOUT_FILE), OpenMode::File).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unrecognized native storage layout",
+                )
+            } else {
+                error
+            }
+        })?;
+    verify_leaf(&marker, OsStr::new(LAYOUT_FILE))?;
+    let mut layout = Vec::new();
+    (&marker)
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut layout)?;
+    if layout != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unsupported native storage layout",
+        ));
+    }
+    Ok(marker)
+}

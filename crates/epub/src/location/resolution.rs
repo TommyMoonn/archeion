@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 
 use super::{
     Address, DocumentIdentity, DocumentOrigin, Endpoint, Location, Publication, SourceInspection,
@@ -13,6 +13,38 @@ pub enum Resolution {
     Unresolved,
     Invalid,
     Failed(anyhow::Error),
+}
+
+/// A logical point resolved against an exact publication and its semantic
+/// projection. Application authorization and successful display remain caller-owned.
+#[derive(Debug)]
+pub struct VerifiedPoint(Location);
+
+impl VerifiedPoint {
+    pub fn verify(
+        point: Location,
+        publication: &mut Publication,
+        project: impl FnMut(
+            &mut Publication,
+            &DocumentIdentity,
+            Option<usize>,
+        ) -> Result<TextProjection>,
+    ) -> Result<Self> {
+        ensure!(
+            matches!(point.address(), Address::Point(_)),
+            "Expected a point"
+        );
+        match point.verify(publication, None, project) {
+            Ok(_) => Ok(Self(point)),
+            Err(Rejection::Invalid) => bail!("Point is invalid in the publication"),
+            Err(Rejection::Unresolved) => bail!("Point is unresolved in the publication"),
+            Err(Rejection::Failed(error)) => Err(error),
+        }
+    }
+
+    pub fn location(&self) -> &Location {
+        &self.0
+    }
 }
 
 /// Evidence supplied by the owner of an independently authorized source

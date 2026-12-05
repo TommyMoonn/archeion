@@ -131,6 +131,275 @@ new offline build. Record the source revision, lockfile and executable SHA-256,
 and installed tool and SDK versions for release-build verification. Signing and
 publication use the separate release workflow.
 
+### Native storage paths on Windows
+
+The native host resolves per-user paths through the Windows known folders.
+The installed identity is
+`com.archeion.native`. Development uses `com.archeion.native.dev`.
+
+| Location | Contents |
+| --- | --- |
+| Local AppData / installation identity / `data` | App-wide durable preferences, archive registry, custom themes and installed dictionary resources |
+| Local AppData / installation identity / `cache` | Rebuildable app-wide indexes and cache |
+| Local AppData / installation identity / `logs` | Diagnostics |
+| Local AppData / installation identity / `temp` | Transient work |
+| Roaming AppData / `com.archeion.desktop` | Preserved Tauri application data and settings |
+| Selected archive / `.archeion-native` | Native archive metadata, including durable records and recovery data, with a separate cache area for derived data |
+| Selected archive / `.archeion` | Preserved Tauri archive metadata and backups |
+
+Select an existing filesystem directory. Native storage initialization
+requires the selected directory and its ancestors to be accessible and rejects
+reparse points along the selected path or at
+the native metadata boundary, and refuses an existing metadata directory with
+a missing or unsupported layout marker. The two archive metadata names,
+`.archeion-native.initializing`, and the native and Tauri application identity
+names are reserved. Book discovery
+skips subtrees with these names, including backups and recovery copies.
+EPUBs remain in the selected archive.
+
+#### File operation authorization
+
+Use `domain::operation_targets` for archive targets and explicitly selected
+EPUB imports and exports. Archive-relative paths use validated Windows names.
+The service rejects traversal, device names, alternate streams and app-owned
+storage names. It opens relative to a live directory handle and refuses
+reparse points even when they lead back into the archive. Windows reports the
+resolved names, so short names cannot expose a reserved directory or hide a
+destination collision. Explicit import and export selections use local disk
+paths. Copy opens the selected source for reading, and Move requests delete
+access for that exact file.
+
+Record the selection before showing a confirmation and authorize it again at
+execution. Authorization checks the bound archive, directory identities and
+the existing target's Windows file ID and metadata. For EPUB operation
+selections, it also compares a SHA-256 revision of the bytes read from the open
+file, within the local EPUB size limit. Run authorization that reads an EPUB
+away from the UI thread. Keep the returned guard alive and use the live handles
+for the effect. A new name can be claimed after authorization,
+so use handle-relative creation or rename with replacement disabled. EPUB
+format validation remains part of the consuming operation. Changes to multiply
+linked or read-only files fail. Cache cleanup accepts only a direct file in the
+validated native `cache` directory, so records and recovery copies remain
+outside its scope.
+
+#### EPUB operation recovery
+
+`domain::operation_targets::EpubOperations` provides a single-file Copy import
+and installation of a prebuilt EPUB replacement. Give each new request an
+archive-unique attempt ID. A completed ID can be inspected with `receipt`.
+Run `recover` before attempting another mutation when the archive reports a
+pending operation.
+
+The version-1 layout under `.archeion-native/epub-operations/` uses an exclusive
+writer lock and one `active.json`. It names the attempt and binds the archive
+and attempt directory identities. Each attempt has its own folder named by
+its hexadecimal ID. Its intent binds the attempt and records the relative
+Windows path, ancestor identities, and the file IDs and exact SHA-256
+revisions of the candidate and optional original. The record is published
+after the candidate has been copied, checked, and flushed. Imports may include
+diagnostic candidates.
+Replacement checks the staged package through the same open handle.
+
+Copy installs with a handle-relative rename that refuses existing names.
+Replacement first moves the exact authorized original to `original.epub` in
+the attempt folder, then installs the candidate with the same no-replacement
+primitive. The destination can be briefly vacant. Cancellation is honored
+before the first rename. After installation, the result records the applied
+revision even if cancellation was requested. A separate atomic
+`receipt.json` binds the historical outcome to that attempt and directory before
+the active marker is removed.
+
+Recovery checks the saved parent and file identities against live handles. It
+can publish a missing receipt for an installed candidate. If replacement
+stopped after moving the original and the exact candidate is still staged,
+recovery binds its rollback decision to that attempt and candidate before
+restoring the original into a vacant destination. A conflict leaves the
+files available for inspection and keeps the attempt pending.
+
+These checks cover process exits on local Windows storage. The protocol
+flushes staged bytes and uses same-volume renames. A power or device failure
+can leave missing or inconsistent artifacts, in which case recovery requires
+inspection. Attempt receipts, restored or interrupted candidate bytes, and
+successful replacement originals are retained in the operation directory.
+Cache and ordinary backup cleanup exclude this directory. I and J own the
+production workflows and record refresh, and S owns maintenance of settled
+recovery artifacts after they are no longer needed.
+
+#### Native record schema
+
+The native domain uses versioned UTF-8 JSON files for preferences and reading
+records. Preferences are small and read as a group. Reading state is normally
+accessed for one book, so each book has its own file and a position change does
+not rewrite the archive's reading history. Files travel with the archive and
+can be inspected for recovery. This workload needs atomic replacement of one
+record at a time. A database would add an engine and journal policy to the
+current workload, including path and auxiliary-file handling at the Windows
+authorization boundary. Reassess the choice if measured workloads require
+indexed or multi-record transactions.
+
+Both durable roots use a `records/` directory. Its `schema.json` selects store
+version 2 independently of the parent directory's `layout` marker. It identifies
+the store as `preferences` or `reading` and declares record baseline 1. Each JSON
+record carries its own `version` and `data`. Since record version 2,
+`revisions` contains a required unsigned counter for each writable field.
+Reading records and preferences write version 4. Preference
+version 3 added the native preference fields, and version 4 adds shortcut
+overrides and their counters. Version 1 starts counters at zero. Native
+preference records at versions 1 and 2 still require their two saved booleans,
+and version 2 requires both counters. The reader supplies defaults and zero
+counters only for the newly introduced fields. The original bytes stay active
+until the next successful commit.
+
+| File under `records/` | Owner and data |
+| --- | --- |
+| `preferences.json` | One per native installation. General, Window, Appearance, Library, Import, Storage, Reader, and shortcut resets have separate scopes. Books, Folders, and Series have independent view, sort, and card size fields. |
+| `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. `progress` is an optional measured value from 0 to 10,000 basis points for that source revision. `layout` is `archeion` or `publisher`. Reading record version 4 requires the Boolean fields `is_favorite` and `manually_marked_read` and a `favorite` revision. Missing and null optional fields represent no saved value. |
+
+Book IDs come from the archive's identity owner and are case-sensitive. They
+never serve as filesystem paths. The position field embeds Branch B's encoding
+directly, including its source SHA-256 and text revision. Consumers resolve
+positions against the current publication before use and retain unresolved
+positions as durable data. Preferences are bounded at 1 MiB. Each reading
+record is bounded by the EPUB codec's 64 MiB payload limit plus 8 KiB for the
+record envelope and book identity.
+
+Reading versions 1 and 2 open with Archeion layout, unknown measured progress,
+and the committed position revision as the last accepted revision. Versions
+1 through 3 default both new flags to false and the favorite revision to
+zero. Reading preserves their bytes until a successful edit. To write from
+a Reader, the archive identity owner supplies its tracked book ID and path.
+The consumer opens through that authorization and admits its usable
+initial point before receiving a writing capability. Verify each candidate
+point against the publication and its semantic text projection before
+admission or acceptance. Last-opened history
+advances monotonically by the supplied timestamp. Per-book layout is an
+independent edit.
+
+Reserve each accepted position before deferring its publication. The archive
+store lock orders reservations across windows and processes. A reservation
+advances `accepted_position` while keeping the previous durable position and
+progress. Only the current reservation can set both values and advance
+`position` to match. A retry uses the original accepted update. A gap after
+restart means a newer update remained unsettled, so the previous value remains
+available along with the unsettled outcome. Resolve that saved point using
+the current EPUB and projection. If source reconciliation is unresolved,
+retain the point and keep its previous measurement out of current progress.
+
+Favorites, manual completion and clear-progress edits take the tracked book
+ID in its owning archive. The favorite revision is independent of the
+position order. A successful completion, undo or clear advances both position
+counters together, invalidating older queued positions. Completion and undo
+preserve the committed point and measurement. Clear removes the point,
+measurement and manual flag together. All three preserve last-opened history,
+layout and annotations. A failed publication preserves the active record
+and any flushed draft follows the existing record recovery path. Only a
+published edit supersedes existing reservations. Status uses manual
+completion or a current measured value of at least 9,950 basis points to
+show 100%. An unread status has no progress badge.
+
+The native defaults table in the migration functional specification supplies
+the schema defaults. The Rust preference model defines the stored snake-case
+fields and permitted choices. All current fields are required except optional
+`window_placement`, which is absent or null until valid physical-pixel bounds
+are saved with placement enabled. Window reset or disabling placement clears
+the bounds. General reset applies to startup, updates, destructive confirmations
+and Reader route restoration. Library details width is 280–480 logical pixels.
+Reader size is a whole value from 14 to 28; line height is stored in whole
+tenths from 14 to 20. Font labels are trimmed, nonblank, free of control
+characters and at most 256 Unicode scalars. Library filters store independent
+normalized selections. Unknown fields, invalid values and unsupported
+versions fail validation with the active bytes preserved.
+
+Version 4 requires a `shortcut_overrides` object keyed by the eight configurable
+CMD-005 command IDs. An absent command uses its default, `"cleared"` unassigns
+it, and a `binding` stores a lowercase key with Ctrl, Shift, Alt, and Windows
+modifier flags. Printable keys use Windows US key equivalents. A
+shifted symbol such as `@` is stored as `2` with Shift. Capture and dispatch
+must map the active keyboard layout to and from those key equivalents. The
+domain accepts only valid, nonreserved chords and checks
+for conflicts in overlapping contexts. A command's own default is stored by
+omitting its override. Shortcuts have a matching revision object with a
+required counter per command. Versions 1–3 supply absent overrides and zero
+shortcut counters in memory. Opening them preserves the original record until a
+successful write.
+
+Use the committed `Preferences::shortcut_overrides` and `ShortcutCommand`
+inventory for Settings and contextual action dispatch. Validate a proposed
+binding against the current snapshot for feedback. A scoped edit checks the
+latest committed record under the same lock as the write. If another command
+uses a shortcut's default in an overlapping context, single reset returns a
+conflict until that binding is moved or cleared. Reset all removes all
+overrides and advances their counters together.
+
+The preference record stores selected theme, fonts, and icon family. Catalog
+availability and system appearance resolve effective choices in memory and
+never modify the saved selection. Reader typography is independent of
+application fonts. Per-book layout belongs to its book's reading record.
+Version 3 has no shortcut override fields; command defaults apply.
+
+Open stores through validated Windows directory handles. For each mutation,
+the writer acquires an exclusive `records.lock` handle in the owning store,
+checks the version and reloads the target record. A competing writer receives
+a sharing error and may retry. Independent archive stores and application
+installations use independent locks. The writer flushes an exclusively created
+`records.pending` file and atomically renames it within the same directory.
+Keeping the target open without delete sharing makes replacement fail with the
+previous record intact. Successful writes acknowledge the completed replacement.
+
+Use a store snapshot for edits based on previously read values and for work
+deferred by a consumer. A snapshot binds the mutation to its installation or
+archive and book. Under the lock, the writer compares the targeted field's
+revision, merges the edit into the latest record, and advances only that field.
+A stale field conflicts even if intervening edits restored its original value.
+Other fields and other books do not invalidate the snapshot. A guarded group
+reset checks every field it will reset and assigns them one revision greater
+than the highest previous field revision in that group. A failed attempt does
+not advance a revision. The acknowledgment carries the committed revision.
+If a follow-up refresh fails, the caller receives the refresh error with the
+acknowledgment and can retry the read. Immediate setters apply an explicit
+value against the latest record under the same lock.
+
+If the writer exits before the rename, the previous record stays authoritative.
+A failed record rename also keeps the previous record and leaves the flushed
+draft available. The next writer checks the active schema and target under the
+store lock before moving a leftover `records.pending` file to
+`records.interrupted` without replacement.
+If interruption occurs after the rename to the active record, reopening reads
+the committed replacement. A staged record never supplies a default or a saved
+value. The proof covers process interruption on local Windows storage. SMB
+behavior and recovery after power or media loss require separate evidence.
+
+Missing records in a valid store have the defaults or absence described above.
+Preferences opening validates the single preferences record. Reading records
+are validated per book when accessed. A missing or malformed active marker
+fails opening, and an inaccessible file returns the OS error. Unsupported
+versions are refused before replacement. An existing active directory must
+have its expected marker. Clean initialization writes and flushes the marker
+inside a reserved `*.initializing` sibling, then renames the directory without
+replacement. A restart can complete a recognized stage. Unexpected stage
+entries and unrecognized marker bytes are preserved for inspection.
+
+Store version 1 is upgraded under the same lock used for record edits. The
+upgrade validates the source and replacement schema, saves the exact old
+marker as `schema.v1.recovery.json`, then activates the new marker with a
+flushed atomic replacement. Schema writes use `schema.pending`, leaving any
+staged record available for recovery. Version 1 record bytes remain in place and use
+the same validation. This marker-only conversion requires no reading-history
+scan. Reopening a valid current store uses its active marker and records.
+Reopening the old version reuses an identical recovery copy if present.
+A conflicting recovery copy or a missing active marker requires inspection.
+
+Keep one emergency recovery marker for the version 1 transition in each
+upgraded store for as long as that store exists. It contains only the previous
+schema marker. The per-record addition of revision counters uses the ordinary
+staged write and interrupted-draft retention policy. Inactive, recognized
+initialization stages can be resumed while the final path is absent. Retain one
+record draft for inspection. If another failed or interrupted write leaves a
+second draft, the next write reports a conflict and preserves both files for
+explicit recovery. Ordinary reads still use the committed record. Emergency
+recovery lives under `records/`, separate from retained EPUB writeback copies
+and cache cleanup.
+
 ## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:

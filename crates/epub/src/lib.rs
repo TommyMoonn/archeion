@@ -14,5 +14,5 @@ pub use metadata::SourceMetadata;
 pub use navigation::{
     Navigation, NavigationEntry, NavigationIssue, NavigationTarget, ReferenceProblem,
 };
-pub use package::{ManifestItem, Publication, SpineItem, inspect_metadata};
+pub use package::{ManifestItem, Publication, SpineItem, inspect_metadata, inspect_open_metadata};
 pub use xml::parse_xml;
