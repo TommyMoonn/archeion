@@ -2,4 +2,7 @@
 
 mod host_window;
 
-pub use host_window::{HostWindow, StandaloneSource, WindowContent, WindowKind, WindowSetting};
+pub use host_window::{
+    EpubDropBounds, FileInput, FileInputResult, HostWindow, StandaloneSource, WindowContent,
+    WindowKind, WindowSetting,
+};

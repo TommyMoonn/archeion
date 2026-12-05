@@ -19,7 +19,7 @@ use windows_sys::Win32::{
     },
     UI::{
         HiDpi::{
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
             SetThreadDpiAwarenessContext,
         },
         WindowsAndMessaging::{
@@ -28,7 +28,7 @@ use windows_sys::Win32::{
             PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SPI_SETWORKAREA,
             SW_MINIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos,
             ShowWindowAsync, TITLEBARINFO, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_SETTINGCHANGE,
-            WM_SYSCOMMAND,
+            WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
         },
     },
 };
@@ -429,12 +429,27 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
             && caption.rcTitleBar.bottom > caption.rcTitleBar.top;
         let bounds = outer_bounds(main);
         let work = work_area(main);
-        let dpi = unsafe { GetDpiForWindow(main) } as i32;
-        (visible
-            && contains(work, bounds)
-            && bounds.right - bounds.left >= (1280 * dpi / 96).min(work.right - work.left)
-            && bounds.bottom - bounds.top >= (800 * dpi / 96).min(work.bottom - work.top))
-        .then_some(bounds)
+        let dpi = unsafe { GetDpiForWindow(main) };
+        let mut frame = RECT {
+            right: (1280 * dpi as i32 + 48) / 96,
+            bottom: (800 * dpi as i32 + 48) / 96,
+            ..Default::default()
+        };
+        // SAFETY: Windows adjusts a writable rectangle for the standard native frame.
+        assert_ne!(
+            unsafe {
+                AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, WS_EX_APPWINDOW, dpi)
+            },
+            0
+        );
+        let width = (frame.right - frame.left).min(work.right - work.left);
+        let height = (frame.bottom - frame.top).min(work.bottom - work.top);
+        let left = work.left + (work.right - work.left - width) / 2;
+        let top = work.top + (work.bottom - work.top - height) / 2;
+        // A visible window can still have GPUI's provisional bounds until the
+        // host's queued placement runs. Wait for the intended native geometry.
+        (visible && coordinates(bounds) == [left, top, left + width, top + height])
+            .then_some(bounds)
     });
     assert_eq!(unsafe { IsZoomed(main) }, 0);
     assert_eq!(unsafe { IsIconic(main) }, 0);
@@ -446,7 +461,13 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     };
     move_for_test(main, oversized);
     wait_for("oversized Main with a reachable caption", || {
-        (coordinates(outer_bounds(main)) == coordinates(oversized)).then_some(())
+        let bounds = outer_bounds(main);
+        // Windows can clamp the requested width to its native tracking limit.
+        // The recovery case needs a reachable caption and a width beyond the work area.
+        (bounds.left == oversized.left
+            && bounds.top == oversized.top
+            && bounds.right - bounds.left > initial_work.right - initial_work.left)
+            .then_some(())
     });
     // SAFETY: Exercise the native work-area notification route without changing
     // the desktop for other apps. The message has no borrowed data.
@@ -586,9 +607,7 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     wait_for("Settings owns activation before resetting Main", || {
         (active_on_thread(settings) == settings).then_some(())
     });
-    press(settings, 0x09);
-    press(settings, 0x09);
-    press(settings, 0x0d);
+    invoke_ready_button(settings, "Reset window");
     wait_for("live Main returns to default from Settings", || {
         let preferences = store.read().unwrap();
         let bounds = outer_bounds(main);
@@ -610,6 +629,55 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
         coordinates(before),
         coordinates(work),
     );
+}
+
+fn invoke_ready_button(window: HWND, label: &str) {
+    use windows::{
+        Win32::{
+            Foundation::HWND as AutomationWindow,
+            System::{
+                Com::{
+                    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+                    CoUninitialize,
+                },
+                Variant::VARIANT,
+            },
+            UI::Accessibility::{
+                CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, TreeScope_Descendants,
+                UIA_InvokePatternId, UIA_NamePropertyId,
+            },
+        },
+        core::BSTR,
+    };
+
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: This test-owned worker thread initialized one COM apartment.
+            unsafe { CoUninitialize() };
+        }
+    }
+
+    // SAFETY: The test initializes COM on its own worker, retaining the apartment
+    // until the UI Automation interfaces are released.
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+    let _apartment = Apartment;
+    // SAFETY: These interfaces are created and used on the same test worker.
+    let automation: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap() };
+    let name = VARIANT::from(BSTR::from(label));
+    let condition =
+        unsafe { automation.CreatePropertyCondition(UIA_NamePropertyId, &name) }.unwrap();
+    // A visible HWND can precede the GPUI frame and any pending modal settlement.
+    let invoke: IUIAutomationInvokePattern = wait_for(label, || unsafe {
+        let root = automation
+            .ElementFromHandle(AutomationWindow(window))
+            .ok()?;
+        let button = root.FindFirst(TreeScope_Descendants, &condition).ok()?;
+        button.GetCurrentPatternAs(UIA_InvokePatternId).ok()
+    });
+    // SAFETY: The pattern belongs to the named control in the live test window.
+    unsafe { invoke.Invoke().unwrap() };
 }
 
 fn open_main(owner: &Process) -> (HWND, HWND) {

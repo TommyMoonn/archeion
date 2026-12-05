@@ -1,9 +1,9 @@
-use std::path::PathBuf;
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use epub::Publication;
 use gpui::{
-    AccessibleAction, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, StatefulInteractiveElement, Styled, Window, div,
+    AccessibleAction, App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -30,7 +30,10 @@ impl WindowKind {
 pub enum WindowContent {
     Workspace,
     StartupFailed,
-    ArchiveManager,
+    ArchiveManager {
+        input: fn(FileInput, &mut Window, &mut App),
+        drop_bounds: EpubDropBounds,
+    },
     Settings {
         startup: &'static str,
         scan_on_startup: bool,
@@ -43,10 +46,37 @@ pub enum WindowContent {
     Standalone(Box<StandaloneSource>),
 }
 
+pub type EpubDropBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WindowSetting {
     ToggleRemember,
     Reset,
+}
+
+pub enum FileInput {
+    PickEpub,
+    DropEpub(PathBuf),
+    PickFolder,
+    PasteFolder,
+    CopyFolder,
+}
+
+pub enum FileInputResult {
+    Cancelled,
+    Opened,
+    Folder(PathBuf),
+    Copied,
+    Failed(String),
+}
+
+struct FileControls {
+    focus: [FocusHandle; 4],
+    folder: Option<PathBuf>,
+    status: Option<String>,
+    busy: bool,
+    drop_hover: bool,
+    drop_available: bool,
 }
 
 /// The authorized input to a standalone Reader. The view owns its pinned source.
@@ -76,6 +106,7 @@ pub struct HostWindow {
     utilities: Vec<(WindowKind, FocusHandle)>,
     window_settings: Option<[FocusHandle; 2]>,
     placement_error: Option<&'static str>,
+    file_controls: Option<FileControls>,
 }
 
 impl HostWindow {
@@ -92,7 +123,7 @@ impl HostWindow {
                 WindowKind::ThemeManager,
                 WindowKind::About,
             ],
-            WindowContent::ArchiveManager => &[WindowKind::Main],
+            WindowContent::ArchiveManager { .. } => &[WindowKind::Main],
             _ => &[],
         };
         let utilities = destinations
@@ -103,6 +134,16 @@ impl HostWindow {
         let navigation = cx.focus_handle();
         window.focus(&navigation, cx);
         Self {
+            file_controls: matches!(content, WindowContent::ArchiveManager { .. }).then(|| {
+                FileControls {
+                    focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                    folder: None,
+                    status: None,
+                    busy: false,
+                    drop_hover: false,
+                    drop_available: true,
+                }
+            }),
             window_settings: matches!(content, WindowContent::Settings { .. })
                 .then(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true))),
             placement_error: None,
@@ -111,6 +152,53 @@ impl HostWindow {
             navigation,
             utilities,
         }
+    }
+
+    pub fn begin_file_input(&mut self, cx: &mut Context<Self>) -> Option<Option<PathBuf>> {
+        let controls = self.file_controls.as_mut()?;
+        if controls.busy {
+            return None;
+        }
+        controls.busy = true;
+        controls.drop_hover = false;
+        if let WindowContent::ArchiveManager { drop_bounds, .. } = &self.content {
+            drop_bounds.set(None);
+        }
+        cx.notify();
+        Some(controls.folder.clone())
+    }
+
+    pub fn update_epub_drop(&mut self, hover: bool, cx: &mut Context<Self>) {
+        if let Some(controls) = &mut self.file_controls {
+            controls.drop_hover = hover && !controls.busy;
+            cx.notify();
+        }
+    }
+
+    pub fn disable_epub_drop(&mut self, cx: &mut Context<Self>) {
+        if let Some(controls) = &mut self.file_controls {
+            controls.drop_available = false;
+            controls.status = Some("Drag and drop is unavailable. Use Open EPUB instead.".into());
+            cx.notify();
+        }
+    }
+
+    pub fn finish_file_input(&mut self, result: FileInputResult, cx: &mut Context<Self>) {
+        let Some(controls) = self.file_controls.as_mut() else {
+            return;
+        };
+        controls.busy = false;
+        match result {
+            FileInputResult::Cancelled => {}
+            FileInputResult::Opened => controls.status = None,
+            FileInputResult::Folder(path) => {
+                controls.folder = Some(path);
+                controls.status = None;
+            }
+            FileInputResult::Copied => controls.status = Some("Folder path copied.".into()),
+            FileInputResult::Failed(message) => controls.status = Some(message),
+        }
+        cx.notify();
     }
 
     pub fn set_placement_settings(
@@ -137,7 +225,7 @@ impl HostWindow {
 impl Render for HostWindow {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let text = match &self.content {
-            WindowContent::Workspace | WindowContent::ArchiveManager => "No archive is open.".into(),
+            WindowContent::Workspace | WindowContent::ArchiveManager { .. } => "No archive is open.".into(),
             WindowContent::StartupFailed => {
                 "Archeion could not load preferences. Restore access to the preferences and reopen Archeion.".into()
             }
@@ -182,6 +270,113 @@ impl Render for HostWindow {
                 host_button(label, label, focus, false, move |window, cx| {
                     open(kind, window, cx)
                 })
+            }))
+            .children(self.file_controls.iter().filter_map(|controls| {
+                let WindowContent::ArchiveManager { input, drop_bounds } = &self.content else {
+                    return None;
+                };
+                let input = *input;
+                let drop_bounds = Rc::clone(drop_bounds);
+                let busy = controls.busy;
+                let [epub, folder, paste, copy] = &controls
+                    .focus
+                    .each_ref()
+                    .map(|focus| focus.clone().tab_stop(!busy));
+                let accepts_drop = controls.drop_available && !busy;
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(
+                            div()
+                                .id("open-epub-drop")
+                                .relative()
+                                .border_2()
+                                .rounded_sm()
+                                .border_color(if controls.drop_hover {
+                                    gpui::black()
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .child(
+                                    canvas(
+                                        move |bounds, window, _| {
+                                            drop_bounds.set(accepts_drop.then(|| {
+                                                bounds.intersect(&window.content_mask().bounds)
+                                            }));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .size_full()
+                                    .top_0()
+                                    .left_0(),
+                                )
+                                .child(host_button(
+                                    "open-epub",
+                                    "Open EPUB",
+                                    epub,
+                                    busy,
+                                    move |window, cx| {
+                                        input(FileInput::PickEpub, window, cx);
+                                    },
+                                ))
+                                .children(controls.drop_available.then(|| {
+                                    div()
+                                        .px_2()
+                                        .pb_2()
+                                        .child(gpui::text!("Or drop one EPUB here."))
+                                })),
+                        )
+                        .child(host_button(
+                            "choose-folder",
+                            "Choose folder",
+                            folder,
+                            busy,
+                            move |window, cx| {
+                                input(FileInput::PickFolder, window, cx);
+                            },
+                        ))
+                        .child(host_button(
+                            "paste-folder",
+                            "Paste folder path",
+                            paste,
+                            busy,
+                            move |window, cx| {
+                                input(FileInput::PasteFolder, window, cx);
+                            },
+                        ))
+                        .child(
+                            div()
+                                .children(controls.folder.is_some().then(|| {
+                                    host_button(
+                                        "copy-folder",
+                                        "Copy folder path",
+                                        copy,
+                                        busy,
+                                        move |window, cx| {
+                                            input(FileInput::CopyFolder, window, cx);
+                                        },
+                                    )
+                                }))
+                                .children(controls.folder.is_none().then(|| {
+                                    div().p_2().border_2().invisible().child("Copy folder path")
+                                })),
+                        )
+                        .child(div().min_h_6().children(controls.folder.iter().map(|path| {
+                            gpui::text!(id = "selected-folder", path.display().to_string())
+                        })))
+                        .child(
+                            div()
+                                .id("file-input-feedback")
+                                .min_h_6()
+                                .role(Role::Status)
+                                .children(controls.status.iter().map(|status| {
+                                    gpui::text!(id = "file-input-message", status.clone())
+                                })),
+                        ),
+                )
             }))
             .children(self.window_settings.iter().filter_map(|[toggle, reset]| {
                 let WindowContent::Settings {
@@ -247,7 +442,7 @@ fn host_button(
         .focus_visible(|style| style.border_color(gpui::black()))
         .child(label);
     if disabled {
-        return button;
+        return button.aria_description("Unavailable while an operation is in progress.");
     }
     button
         .cursor_pointer()

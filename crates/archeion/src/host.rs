@@ -12,6 +12,8 @@ use crate::activation::{ExternalFile, Failure, FileIdentity, Request};
 use crate::instance::{Instance, Launch};
 use crate::window_geometry::{Geometry, TextScale, configure_dpi};
 
+mod file_input;
+
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +28,8 @@ struct Host {
     readers: HashMap<FileIdentity, Option<WindowHandle<HostWindow>>>,
     placement_busy: bool,
     placement_prompt: bool,
+    picker_owner: Option<WindowId>,
+    archive_drop_owner: Option<WindowId>,
     text_scale: f32,
 }
 
@@ -65,6 +69,8 @@ pub(crate) fn run(
                     readers: HashMap::new(),
                     placement_busy: false,
                     placement_prompt: false,
+                    picker_owner: None,
+                    archive_drop_owner: None,
                     text_scale: 1.0,
                 });
                 start_text_scale(cx);
@@ -91,7 +97,7 @@ pub(crate) fn run(
                     }
                 }
                 Request::External(path) => {
-                    let result = open_external(path, None, cx).await;
+                    let result = open_external(path, OpenOrigin::Cold, cx).await;
                     started_in_app.set(Some(result.map_err(io::Error::from)));
                     if result.is_err() {
                         cx.update(|cx| cx.quit());
@@ -110,7 +116,9 @@ pub(crate) fn run(
                             .then_some(())
                             .ok_or(Failure::Unavailable)
                     }),
-                    Request::External(path) => open_external(path, Some(deadline), cx).await,
+                    Request::External(path) => {
+                        open_external(path, OpenOrigin::Warm(deadline), cx).await
+                    }
                 };
                 activation.complete(result);
             }
@@ -135,7 +143,9 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
     let id = window.window_handle().window_id();
     window.on_window_should_close(cx, move |window, cx| {
         let host = cx.global::<Host>();
-        if host.placement_busy && host.windows.len() + host.readers.values().flatten().count() == 1
+        if host.picker_owner == Some(id)
+            || (host.placement_busy
+                && host.windows.len() + host.readers.values().flatten().count() == 1)
         {
             return false;
         }
@@ -144,6 +154,7 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
         {
             return false;
         }
+        file_input::release_epub_drop(window, cx);
         // WM_CLOSE can destroy the HWND before GPUI reports logical closure.
         retire_window(cx, id);
         true
@@ -289,29 +300,67 @@ fn check_warm_activation(cx: &App, deadline: Option<Instant>) -> Result<(), Fail
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum OpenOrigin {
+    Cold,
+    Warm(Instant),
+    Selection(WindowHandle<HostWindow>),
+}
+
+impl OpenOrigin {
+    fn check(self, cx: &App) -> Result<(), Failure> {
+        match self {
+            Self::Cold => Ok(()),
+            Self::Warm(deadline) => check_warm_activation(cx, Some(deadline)),
+            Self::Selection(owner)
+                if cx.global::<Host>().windows.get(&WindowKind::ArchiveManager) == Some(&owner) =>
+            {
+                Ok(())
+            }
+            Self::Selection(_) => Err(Failure::Unavailable),
+        }
+    }
+
+    fn should_focus(self, cx: &mut App) -> bool {
+        match self {
+            Self::Selection(owner) => owner.is_active(cx) == Some(true),
+            _ => true,
+        }
+    }
+}
+
+fn reuse_reader(identity: FileIdentity, origin: OpenOrigin, cx: &mut App) -> bool {
+    let reader = cx
+        .global::<Host>()
+        .readers
+        .get(&identity)
+        .copied()
+        .flatten();
+    let focus = origin.should_focus(cx);
+    reader.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, _| {
+                if focus {
+                    window.activate_window();
+                }
+            })
+            .is_ok()
+    })
+}
+
 async fn open_external(
     path: PathBuf,
-    deadline: Option<Instant>,
+    origin: OpenOrigin,
     cx: &mut AsyncApp,
 ) -> Result<(), Failure> {
-    cx.update(|cx| check_warm_activation(cx, deadline))?;
+    cx.update(|cx| origin.check(cx))?;
     let file = cx
         .background_spawn(async move { ExternalFile::open(path) })
         .await?;
     let identity = file.identity;
     if cx.update(|cx| {
-        check_warm_activation(cx, deadline)?;
-        let current = cx
-            .global::<Host>()
-            .readers
-            .get(&identity)
-            .copied()
-            .flatten();
-        Ok(current.is_some_and(|handle| {
-            handle
-                .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-        }))
+        origin.check(cx)?;
+        Ok(reuse_reader(identity, origin, cx))
     })? {
         return Ok(());
     }
@@ -322,31 +371,44 @@ async fn open_external(
         })
         .await?;
     cx.update(|cx| {
-        check_warm_activation(cx, deadline)?;
+        origin.check(cx)?;
+        // A selection and an instance request can inspect the same file concurrently.
+        if reuse_reader(identity, origin, cx) {
+            return Ok(());
+        }
         let title = source.title();
         let text_scale = cx.global::<Host>().text_scale;
+        let focus = origin.should_focus(cx);
         cx.global_mut::<Host>().readers.insert(identity, None);
-        let opened = cx.open_window(WindowOptions::default(), |window, cx| {
-            window.set_window_title(&title);
-            apply_text_scale(window, text_scale);
-            if let Err(error) = Geometry::install(window, false, None) {
-                eprintln!("Could not set up the Reader window frame: {error}");
-            }
-            track_native_close(window, cx, None);
-            cx.new(|cx| {
-                HostWindow::new(
-                    WindowContent::Standalone(Box::new(source)),
-                    request_window,
-                    window,
-                    cx,
-                )
-            })
-        });
+        let opened = cx.open_window(
+            WindowOptions {
+                focus,
+                ..Default::default()
+            },
+            |window, cx| {
+                window.set_window_title(&title);
+                apply_text_scale(window, text_scale);
+                if let Err(error) = Geometry::install(window, false, None) {
+                    eprintln!("Could not set up the Reader window frame: {error}");
+                }
+                track_native_close(window, cx, None);
+                cx.new(|cx| {
+                    HostWindow::new(
+                        WindowContent::Standalone(Box::new(source)),
+                        request_window,
+                        window,
+                        cx,
+                    )
+                })
+            },
+        );
         let readers = &mut cx.global_mut::<Host>().readers;
         match opened {
             Ok(handle) => {
                 readers.insert(identity, Some(handle));
-                cx.activate(true);
+                if focus {
+                    cx.activate(true);
+                }
                 Ok(())
             }
             Err(error) => {
@@ -402,7 +464,10 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
             placement_busy: host.placement_busy || host.placement_prompt,
             change_window_setting,
         },
-        (WindowKind::ArchiveManager, Ok(_)) => WindowContent::ArchiveManager,
+        (WindowKind::ArchiveManager, Ok(_)) => WindowContent::ArchiveManager {
+            input: file_input::request_file_input,
+            drop_bounds: Default::default(),
+        },
         (WindowKind::ThemeManager, Ok(_)) => WindowContent::ThemeManager,
         (WindowKind::About, Ok(_)) => WindowContent::About(env!("CARGO_PKG_VERSION")),
         (_, Err(_)) => return false,
@@ -410,6 +475,10 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
     let options = WindowOptions {
         display_id,
         ..Default::default()
+    };
+    let drop_bounds = match &content {
+        WindowContent::ArchiveManager { drop_bounds, .. } => Some(Rc::clone(drop_bounds)),
+        _ => None,
     };
     match cx.open_window(options, |window, cx| {
         window.set_window_title(kind.title());
@@ -430,6 +499,9 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
     }) {
         Ok(handle) => {
             cx.global_mut::<Host>().windows.insert(kind, handle);
+            if let Some(bounds) = drop_bounds {
+                file_input::track_epub_drop(handle, bounds, cx);
+            }
             if kind == WindowKind::Settings && cx.global::<Host>().placement_prompt {
                 project_settings(cx, None);
             }

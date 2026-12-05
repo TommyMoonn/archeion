@@ -20,7 +20,18 @@ domain = { path = "../domain" }
 epub = { path = "../epub" }
 raw-window-handle = "=0.6.2"
 url = "=2.5.9"
-windows = { version = "=0.62.2", features = ["UI_ViewManagement"] }
+windows = { version = "=0.62.2", features = [
+    "UI_ViewManagement",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell_Common",
+] }
+windows-core = "=0.62.2"
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
@@ -41,3 +52,4 @@ installed = []
 
 [target.'cfg(windows)'.dev-dependencies]
 tempfile = "=3.27.0"
+windows = { version = "=0.62.2", features = ["Win32_System_Variant", "Win32_UI_Accessibility"] }

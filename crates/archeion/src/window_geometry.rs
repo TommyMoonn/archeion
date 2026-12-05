@@ -92,7 +92,7 @@ impl Geometry {
     }
 }
 
-fn hwnd(window: &Window) -> io::Result<HWND> {
+pub(crate) fn hwnd(window: &Window) -> io::Result<HWND> {
     let native = HasWindowHandle::window_handle(window)
         .map_err(|error| io::Error::other(error.to_string()))?;
     match native.as_raw() {
