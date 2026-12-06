@@ -37,9 +37,11 @@ use super::*;
 
 mod accessibility;
 mod appearance;
+mod icons;
 mod text;
 
 pub(super) use appearance::{start_appearance_commands, system_appearance};
+pub(super) use icons::open_icon_specimen;
 
 const TEST_ROOT: &str = "ARCHEION_HOST_TEST_ROOT";
 const TEST_ID: &str = "ARCHEION_HOST_TEST_ID";

@@ -1,0 +1,552 @@
+{
+  "families": {
+    "lucide": {
+      "name": "Lucide",
+      "repository": "lucide-icons/lucide",
+      "release": "1.73.0",
+      "commit": "55782beff3a0133df79c417eb68f96e8f19e2404",
+      "directory": "icons",
+      "style": "Standard outline",
+      "license": "ISC; Feather-derived icons MIT"
+    },
+    "tabler": {
+      "name": "Tabler Icons",
+      "repository": "tabler/tabler-icons",
+      "release": "v3.52.0",
+      "commit": "4581ad20d8d13e24f6c3be75caaea1c4ad6c4b35",
+      "directory": "icons/outline",
+      "style": "Outline",
+      "license": "MIT"
+    },
+    "phosphor": {
+      "name": "Phosphor",
+      "repository": "phosphor-icons/core",
+      "release": "v2.0.8",
+      "commit": "d42782b2abe747d904b971ccab48b182a1455f86",
+      "directory": "assets/regular",
+      "style": "Regular",
+      "license": "MIT"
+    },
+    "iconoir": {
+      "name": "Iconoir",
+      "repository": "iconoir-icons/iconoir",
+      "release": "v7.12.2",
+      "commit": "39834e3f193bc0cca2c36bebb6a650471977433d",
+      "directory": "icons/regular",
+      "style": "Regular outline",
+      "license": "MIT"
+    }
+  },
+  "roles": {
+    "back": {
+      "lucide": "arrow-left",
+      "tabler": "arrow-left",
+      "phosphor": "arrow-left",
+      "iconoir": "arrow-left"
+    },
+    "forward": {
+      "lucide": "arrow-right",
+      "tabler": "arrow-right",
+      "phosphor": "arrow-right",
+      "iconoir": "arrow-right"
+    },
+    "move-up": {
+      "lucide": "arrow-up",
+      "tabler": "arrow-up",
+      "phosphor": "arrow-up",
+      "iconoir": "arrow-up"
+    },
+    "move-down": {
+      "lucide": "arrow-down",
+      "tabler": "arrow-down",
+      "phosphor": "arrow-down",
+      "iconoir": "arrow-down"
+    },
+    "sort": {
+      "lucide": "arrow-up-down",
+      "tabler": "arrows-sort",
+      "phosphor": "arrows-down-up",
+      "iconoir": "data-transfer-both"
+    },
+    "move-to": {
+      "lucide": "move-right",
+      "tabler": "arrow-narrow-right",
+      "phosphor": "arrow-right",
+      "iconoir": "arrow-right"
+    },
+    "expand": {
+      "lucide": "chevron-down",
+      "tabler": "chevron-down",
+      "phosphor": "caret-down",
+      "iconoir": "nav-arrow-down"
+    },
+    "collapse": {
+      "lucide": "chevron-up",
+      "tabler": "chevron-up",
+      "phosphor": "caret-up",
+      "iconoir": "nav-arrow-up"
+    },
+    "previous": {
+      "lucide": "chevron-left",
+      "tabler": "chevron-left",
+      "phosphor": "caret-left",
+      "iconoir": "nav-arrow-left"
+    },
+    "next": {
+      "lucide": "chevron-right",
+      "tabler": "chevron-right",
+      "phosphor": "caret-right",
+      "iconoir": "nav-arrow-right"
+    },
+    "first": {
+      "lucide": "chevrons-left",
+      "tabler": "chevrons-left",
+      "phosphor": "caret-double-left",
+      "iconoir": "fast-arrow-left"
+    },
+    "last": {
+      "lucide": "chevrons-right",
+      "tabler": "chevrons-right",
+      "phosphor": "caret-double-right",
+      "iconoir": "fast-arrow-right"
+    },
+    "choose": {
+      "lucide": "chevrons-up-down",
+      "tabler": "selector",
+      "phosphor": "caret-up-down",
+      "iconoir": "nav-arrow-down"
+    },
+    "text-settings": {
+      "lucide": "a-large-small",
+      "tabler": "text-size",
+      "phosphor": "text-aa",
+      "iconoir": "text-size"
+    },
+    "archive": {
+      "lucide": "archive",
+      "tabler": "archive",
+      "phosphor": "archive",
+      "iconoir": "archive"
+    },
+    "bookmark": {
+      "lucide": "bookmark",
+      "tabler": "bookmark",
+      "phosphor": "bookmark-simple",
+      "iconoir": "bookmark"
+    },
+    "bookmarks": {
+      "lucide": "book-bookmark",
+      "tabler": "bookmarks",
+      "phosphor": "bookmarks-simple",
+      "iconoir": "bookmark-book"
+    },
+    "book": {
+      "lucide": "book-open",
+      "tabler": "book",
+      "phosphor": "book-open",
+      "iconoir": "open-book"
+    },
+    "read": {
+      "lucide": "book-open-text",
+      "tabler": "book-2",
+      "phosphor": "book-open-text",
+      "iconoir": "book"
+    },
+    "maintenance": {
+      "lucide": "brush-cleaning",
+      "tabler": "brush",
+      "phosphor": "broom",
+      "iconoir": "tools"
+    },
+    "check": {
+      "lucide": "check",
+      "tabler": "check",
+      "phosphor": "check",
+      "iconoir": "check"
+    },
+    "close": {
+      "lucide": "x",
+      "tabler": "x",
+      "phosphor": "x",
+      "iconoir": "xmark"
+    },
+    "error": {
+      "lucide": "circle-exclamation-point",
+      "tabler": "alert-circle",
+      "phosphor": "warning-circle",
+      "iconoir": "warning-circle"
+    },
+    "success": {
+      "lucide": "circle-check",
+      "tabler": "circle-check",
+      "phosphor": "check-circle",
+      "iconoir": "check-circle"
+    },
+    "help": {
+      "lucide": "circle-question-mark",
+      "tabler": "help-circle",
+      "phosphor": "question",
+      "iconoir": "help-circle"
+    },
+    "time": {
+      "lucide": "clock",
+      "tabler": "clock",
+      "phosphor": "clock",
+      "iconoir": "clock"
+    },
+    "copy": {
+      "lucide": "copy",
+      "tabler": "copy",
+      "phosphor": "copy",
+      "iconoir": "copy"
+    },
+    "storage": {
+      "lucide": "database",
+      "tabler": "database",
+      "phosphor": "database",
+      "iconoir": "database"
+    },
+    "download": {
+      "lucide": "download",
+      "tabler": "download",
+      "phosphor": "download-simple",
+      "iconoir": "download"
+    },
+    "more": {
+      "lucide": "ellipsis",
+      "tabler": "dots",
+      "phosphor": "dots-three",
+      "iconoir": "more-horiz"
+    },
+    "clear": {
+      "lucide": "eraser",
+      "tabler": "eraser",
+      "phosphor": "eraser",
+      "iconoir": "erase"
+    },
+    "external-link": {
+      "lucide": "external-link",
+      "tabler": "external-link",
+      "phosphor": "arrow-square-out",
+      "iconoir": "open-new-window"
+    },
+    "file": {
+      "lucide": "file",
+      "tabler": "file",
+      "phosphor": "file",
+      "iconoir": "empty-page"
+    },
+    "file-valid": {
+      "lucide": "file-check-corner",
+      "tabler": "file-check",
+      "phosphor": null,
+      "iconoir": null
+    },
+    "add-file": {
+      "lucide": "file-plus",
+      "tabler": "file-plus",
+      "phosphor": "file-plus",
+      "iconoir": "page-plus"
+    },
+    "file-warning": {
+      "lucide": "file-exclamation-point",
+      "tabler": "file-alert",
+      "phosphor": "file-x",
+      "iconoir": "warning-triangle"
+    },
+    "files": {
+      "lucide": "files",
+      "tabler": "files",
+      "phosphor": "files",
+      "iconoir": "multiple-pages"
+    },
+    "filter": {
+      "lucide": "funnel",
+      "tabler": "filter",
+      "phosphor": "funnel",
+      "iconoir": "filter"
+    },
+    "flag": {
+      "lucide": "flag",
+      "tabler": "flag",
+      "phosphor": "flag",
+      "iconoir": "triangle-flag"
+    },
+    "folder": {
+      "lucide": "folder",
+      "tabler": "folder",
+      "phosphor": "folder",
+      "iconoir": "folder"
+    },
+    "folder-open": {
+      "lucide": "folder-open",
+      "tabler": "folder-open",
+      "phosphor": "folder-open",
+      "iconoir": null
+    },
+    "add-folder": {
+      "lucide": "folder-plus",
+      "tabler": "folder-plus",
+      "phosphor": "folder-plus",
+      "iconoir": "folder-plus"
+    },
+    "folders": {
+      "lucide": "folders",
+      "tabler": "folders",
+      "phosphor": "folders",
+      "iconoir": "folder"
+    },
+    "fork": {
+      "lucide": "git-fork",
+      "tabler": "git-fork",
+      "phosphor": "git-fork",
+      "iconoir": "git-fork"
+    },
+    "website": {
+      "lucide": "globe",
+      "tabler": "world",
+      "phosphor": "globe",
+      "iconoir": "globe"
+    },
+    "grid-view": {
+      "lucide": "grid-2x2",
+      "tabler": "layout-grid",
+      "phosphor": "squares-four",
+      "iconoir": "view-grid"
+    },
+    "heading": {
+      "lucide": "hash",
+      "tabler": "hash",
+      "phosphor": "hash",
+      "iconoir": "hashtag"
+    },
+    "favorite": {
+      "lucide": "heart",
+      "tabler": "heart",
+      "phosphor": "heart",
+      "iconoir": "heart"
+    },
+    "highlight": {
+      "lucide": "highlighter",
+      "tabler": "highlight",
+      "phosphor": "highlighter-circle",
+      "iconoir": "design-pencil"
+    },
+    "history": {
+      "lucide": "rotate-ccw-clock",
+      "tabler": "history",
+      "phosphor": "clock-counter-clockwise",
+      "iconoir": "clock-rotate-right"
+    },
+    "image": {
+      "lucide": "image",
+      "tabler": "photo",
+      "phosphor": "image",
+      "iconoir": "media-image"
+    },
+    "no-image": {
+      "lucide": "image-off",
+      "tabler": "photo-off",
+      "phosphor": null,
+      "iconoir": "media-image-xmark"
+    },
+    "info": {
+      "lucide": "info",
+      "tabler": "info-circle",
+      "phosphor": "info",
+      "iconoir": "info-circle"
+    },
+    "keyboard": {
+      "lucide": "keyboard",
+      "tabler": "keyboard",
+      "phosphor": "keyboard",
+      "iconoir": null
+    },
+    "language": {
+      "lucide": "languages",
+      "tabler": "language",
+      "phosphor": "translate",
+      "iconoir": "translate"
+    },
+    "series": {
+      "lucide": "layers",
+      "tabler": "stack-2",
+      "phosphor": "stack",
+      "iconoir": null
+    },
+    "library": {
+      "lucide": "library-big",
+      "tabler": "books",
+      "phosphor": "books",
+      "iconoir": "book-stack"
+    },
+    "list-view": {
+      "lucide": "list",
+      "tabler": "list",
+      "phosphor": "list",
+      "iconoir": "list"
+    },
+    "select-items": {
+      "lucide": "list-checks",
+      "tabler": "list-check",
+      "phosphor": "list-checks",
+      "iconoir": "task-list"
+    },
+    "maximize": {
+      "lucide": "maximize-2",
+      "tabler": "arrows-diagonal",
+      "phosphor": "arrows-out-simple",
+      "iconoir": "expand"
+    },
+    "remove": {
+      "lucide": "minus",
+      "tabler": "minus",
+      "phosphor": "minus",
+      "iconoir": "minus"
+    },
+    "notes": {
+      "lucide": "notebook-pen",
+      "tabler": "notebook",
+      "phosphor": "notebook",
+      "iconoir": "notes"
+    },
+    "theme": {
+      "lucide": "palette",
+      "tabler": "palette",
+      "phosphor": "palette",
+      "iconoir": "palette"
+    },
+    "sidebar": {
+      "lucide": "panel-left",
+      "tabler": "layout-sidebar",
+      "phosphor": "sidebar-simple",
+      "iconoir": "sidebar-collapse"
+    },
+    "hide-toolbar": {
+      "lucide": "panel-top-close",
+      "tabler": "layout-navbar-collapse",
+      "phosphor": "arrow-line-up",
+      "iconoir": null
+    },
+    "show-toolbar": {
+      "lucide": "panel-top-open",
+      "tabler": "layout-navbar-expand",
+      "phosphor": "arrow-line-down",
+      "iconoir": null
+    },
+    "edit": {
+      "lucide": "pencil",
+      "tabler": "pencil",
+      "phosphor": "pencil-simple",
+      "iconoir": "edit-pencil"
+    },
+    "pin": {
+      "lucide": "pin",
+      "tabler": "pin",
+      "phosphor": "push-pin",
+      "iconoir": "pin"
+    },
+    "unpin": {
+      "lucide": "pin-off",
+      "tabler": "pinned-off",
+      "phosphor": "push-pin-slash",
+      "iconoir": "pin-slash"
+    },
+    "play": {
+      "lucide": "play",
+      "tabler": "player-play",
+      "phosphor": "play",
+      "iconoir": "play"
+    },
+    "add": {
+      "lucide": "plus",
+      "tabler": "plus",
+      "phosphor": "plus",
+      "iconoir": "plus"
+    },
+    "redo": {
+      "lucide": "redo-2",
+      "tabler": "arrow-forward-up",
+      "phosphor": "arrow-arc-right",
+      "iconoir": "redo"
+    },
+    "undo": {
+      "lucide": "undo-2",
+      "tabler": "arrow-back-up",
+      "phosphor": "arrow-arc-left",
+      "iconoir": "undo"
+    },
+    "refresh": {
+      "lucide": "refresh-cw",
+      "tabler": "refresh",
+      "phosphor": "arrows-clockwise",
+      "iconoir": "refresh"
+    },
+    "reset": {
+      "lucide": "rotate-ccw",
+      "tabler": "rotate",
+      "phosphor": "arrow-counter-clockwise",
+      "iconoir": "undo-action"
+    },
+    "save": {
+      "lucide": "save",
+      "tabler": "device-floppy",
+      "phosphor": "floppy-disk",
+      "iconoir": "floppy-disk"
+    },
+    "search": {
+      "lucide": "search",
+      "tabler": "search",
+      "phosphor": "magnifying-glass",
+      "iconoir": "search"
+    },
+    "settings": {
+      "lucide": "settings",
+      "tabler": "settings",
+      "phosphor": "gear",
+      "iconoir": "settings"
+    },
+    "adjust": {
+      "lucide": "sliders-horizontal",
+      "tabler": "adjustments-horizontal",
+      "phosphor": "sliders-horizontal",
+      "iconoir": "control-slider"
+    },
+    "selected": {
+      "lucide": "square-check-big",
+      "tabler": "square-check",
+      "phosphor": "check-square",
+      "iconoir": "check-square"
+    },
+    "delete": {
+      "lucide": "trash",
+      "tabler": "trash",
+      "phosphor": "trash",
+      "iconoir": "trash"
+    },
+    "warning": {
+      "lucide": "triangle-exclamation-point",
+      "tabler": "alert-triangle",
+      "phosphor": "warning",
+      "iconoir": "warning-triangle"
+    },
+    "upload": {
+      "lucide": "upload",
+      "tabler": "upload",
+      "phosphor": "upload-simple",
+      "iconoir": "upload"
+    },
+    "zoom-in": {
+      "lucide": "zoom-in",
+      "tabler": "zoom-in",
+      "phosphor": "magnifying-glass-plus",
+      "iconoir": "zoom-in"
+    },
+    "zoom-out": {
+      "lucide": "zoom-out",
+      "tabler": "zoom-out",
+      "phosphor": "magnifying-glass-minus",
+      "iconoir": "zoom-out"
+    }
+  }
+}

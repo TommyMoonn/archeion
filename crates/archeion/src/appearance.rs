@@ -12,7 +12,7 @@ use std::{io, sync::Arc};
 use async_channel::Receiver;
 use domain::{
     durable_commit::StaleRevision,
-    preferences::{PreferenceChange, PreferencesStore, ThemeSelection},
+    preferences::{IconFamily, PreferenceChange, Preferences, PreferencesStore, ThemeSelection},
     theme::{
         BuiltinTheme, Color, EffectiveAppearance, Role, SystemTheme, ThemeCandidate,
         resolve_appearance,
@@ -216,6 +216,7 @@ pub struct Appearance {
     owner: AppearanceOwner,
     store: Option<Arc<PreferencesStore>>,
     shown: EffectiveAppearance,
+    icons: ui::IconFamily,
 }
 
 impl Global for Appearance {}
@@ -226,18 +227,20 @@ impl Appearance {
     /// preferences could not load; the default selection is then shown and
     /// cannot be saved.
     pub fn install(
-        committed: ThemeSelection,
+        saved: &Preferences,
         store: Option<Arc<PreferencesStore>>,
         system: SystemAppearance,
         cx: &mut App,
     ) {
-        let owner = AppearanceOwner::new(committed, system.theme());
+        let owner = AppearanceOwner::new(saved.theme.clone(), system.theme());
         let shown = owner.effective();
-        cx.set_global(ui_theme(&shown));
+        let icons = shown_icons(saved);
+        cx.set_global(ui_theme(&shown, icons));
         cx.set_global(Self {
             owner,
             store,
             shown,
+            icons,
         });
         cx.observe_global::<SystemAppearance>(|cx| {
             let system = cx.global::<SystemAppearance>().theme();
@@ -256,6 +259,20 @@ impl Appearance {
 
     pub fn effective(&self) -> &EffectiveAppearance {
         &self.shown
+    }
+
+    /// Show the icon family of preferences that are already saved in every
+    /// window (THM-010).
+    pub fn adopt_icons(saved: &Preferences, cx: &mut App) {
+        let icons = shown_icons(saved);
+        let appearance = cx.global_mut::<Self>();
+        if appearance.icons == icons {
+            return;
+        }
+        appearance.icons = icons;
+        let theme = ui_theme(&appearance.shown, icons);
+        cx.set_global(theme);
+        cx.refresh_windows();
     }
 
     pub fn previewing(&self) -> Option<PreviewId> {
@@ -377,7 +394,7 @@ fn publish(cx: &mut App) {
     if effective == cx.global::<Appearance>().shown {
         return;
     }
-    cx.set_global(ui_theme(&effective));
+    cx.set_global(ui_theme(&effective, cx.global::<Appearance>().icons));
     cx.global_mut::<Appearance>().shown = effective;
     // GPUI leases a window while it is being updated, so a frame pass from a
     // window's own handler would skip that window. Run it once none is leased.
@@ -400,7 +417,25 @@ fn apply_frame(window: &Window, base: BuiltinTheme) {
     }
 }
 
-fn ui_theme(effective: &EffectiveAppearance) -> ui::Theme {
+/// The family this build bundles for a saved choice. Reicon's glyphs have
+/// unresolved third-party rights (DEP-016), so it is not bundled.
+fn bundled(family: IconFamily) -> Option<ui::IconFamily> {
+    match family {
+        IconFamily::Lucide => Some(ui::IconFamily::Lucide),
+        IconFamily::Tabler => Some(ui::IconFamily::Tabler),
+        IconFamily::Phosphor => Some(ui::IconFamily::Phosphor),
+        IconFamily::Iconoir => Some(ui::IconFamily::Iconoir),
+        IconFamily::Reicon => None,
+    }
+}
+
+/// The shown family. An unavailable saved choice keeps its value and shows
+/// the Lucide default, which the preferences resolve to (THM-010).
+fn shown_icons(saved: &Preferences) -> ui::IconFamily {
+    bundled(saved.effective_icon_family(|family| bundled(family).is_some())).unwrap_or_default()
+}
+
+fn ui_theme(effective: &EffectiveAppearance, icons: ui::IconFamily) -> ui::Theme {
     let color = |color: Color| -> gpui::Hsla {
         gpui::rgba(u32::from_be_bytes([
             color.red,
@@ -414,6 +449,7 @@ fn ui_theme(effective: &EffectiveAppearance) -> ui::Theme {
         canvas: color(effective.theme.role(Role::Canvas)),
         text: color(effective.theme.role(Role::Text)),
         focus: color(effective.theme.role(Role::Focus)),
+        icons,
     }
 }
 

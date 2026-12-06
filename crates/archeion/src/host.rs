@@ -79,7 +79,8 @@ pub(crate) fn run(
     configure_dpi()?;
     let started = Rc::new(Cell::new(None));
     let started_in_app = Rc::clone(&started);
-    gpui_platform::application().run(move |cx| {
+    let application = gpui_platform::application().with_assets(ui::Assets);
+    application.run(move |cx| {
         cx.set_quit_mode(QuitMode::Explicit);
         let services = cx.background_spawn(async move {
             let store = open_preferences()?;
@@ -99,12 +100,9 @@ pub(crate) fn run(
             cx.update(|cx| {
                 let (appearance, appearance_changes) =
                     SystemAppearance::observe(read_system, Appearance::system_notified, cx);
-                let (theme, store) = match &services {
-                    Ok(services) => (
-                        services.preferences.theme.clone(),
-                        Some(Arc::clone(&services.store)),
-                    ),
-                    Err(_) => (Preferences::default().theme, None),
+                let (preferences, store) = match &services {
+                    Ok(services) => (&services.preferences, Some(Arc::clone(&services.store))),
+                    Err(_) => (&Preferences::default(), None),
                 };
                 SystemAppearance::refresh(read_system, cx);
                 // Without a reading, follow the default Dark appearance until
@@ -117,7 +115,7 @@ pub(crate) fn run(
                             contrast: None,
                             reduced_motion: false,
                         });
-                Appearance::install(theme, store, system, cx);
+                Appearance::install(preferences, store, system, cx);
                 cx.set_global(Host {
                     services,
                     windows: HashMap::new(),
@@ -139,6 +137,8 @@ pub(crate) fn run(
                 start_text_scale(cx);
                 #[cfg(test)]
                 tests::start_appearance_commands(cx);
+                #[cfg(test)]
+                tests::open_icon_specimen(cx);
             });
             match request {
                 Request::Normal => {

@@ -6,7 +6,7 @@ use gpui::{
     prelude::FluentBuilder,
 };
 
-use crate::{FocusModality, Theme};
+use crate::{FocusModality, IconRole, Theme, icon};
 
 /// The identity, accessible text, focus and availability of a control.
 pub struct Control<'a> {
@@ -30,6 +30,26 @@ pub fn button(
 ) -> Stateful<Div> {
     let label = control.label.clone();
     interactive(control, Role::Button, theme, modality, window, activate).child(label)
+}
+
+/// A button that shows only a glyph. The label remains its accessible name,
+/// and its fixed square keeps the hit area independent of the selected icon
+/// family and glyph (AST-003, CMP-007).
+pub fn icon_button(
+    control: Control,
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    interactive(control, Role::Button, theme, modality, window, activate)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size_9()
+        .child(icon(role, theme))
 }
 
 /// A two-state control whose name stays constant while its state changes.

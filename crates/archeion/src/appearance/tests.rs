@@ -132,3 +132,22 @@ fn cancelling_while_saving_reverts_only_if_the_save_fails() {
     assert_eq!(owner.finish_keep(id, Ok(())), KeepOutcome::Kept);
     shows(&owner, BuiltinTheme::Light, COMMITTED);
 }
+
+#[test]
+fn every_bundled_family_shows_itself_and_an_unbundled_choice_shows_lucide() {
+    let shown = |icon_family| {
+        shown_icons(&Preferences {
+            icon_family,
+            ..Preferences::default()
+        })
+    };
+    let bundled = [
+        IconFamily::Lucide,
+        IconFamily::Tabler,
+        IconFamily::Phosphor,
+        IconFamily::Iconoir,
+    ]
+    .map(shown);
+    assert_eq!(bundled, ui::IconFamily::ALL);
+    assert_eq!(shown(IconFamily::Reicon), ui::IconFamily::Lucide);
+}

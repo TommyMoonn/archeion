@@ -10,7 +10,7 @@ use archeion::{
     system_appearance::{SystemAppearance, contrast_colors},
 };
 use domain::{
-    preferences::ThemeSelection,
+    preferences::{IconFamily, Preferences, ThemeSelection},
     theme::{BuiltinTheme, ThemeCandidate},
 };
 use windows_sys::Win32::{
@@ -114,6 +114,21 @@ fn run(root: &Path, command: &str, cx: &mut App) {
             }
             Err(error) => report(root, format!("{error:?}")),
         },
+        ["icons", family] => {
+            let family = match family {
+                "lucide" => IconFamily::Lucide,
+                "tabler" => IconFamily::Tabler,
+                "phosphor" => IconFamily::Phosphor,
+                "iconoir" => IconFamily::Iconoir,
+                "reicon" => IconFamily::Reicon,
+                _ => panic!("unknown icon family {family}"),
+            };
+            let saved = Preferences {
+                icon_family: family,
+                ..Preferences::default()
+            };
+            Appearance::adopt_icons(&saved, cx);
+        }
         ["select", theme] => {
             let task = Appearance::select(candidate(theme).selection(), cx);
             let root = root.to_owned();
@@ -126,12 +141,12 @@ fn run(root: &Path, command: &str, cx: &mut App) {
     }
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     root: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new(system: &str, saved: ThemeSelection) -> Self {
+    pub(super) fn new(system: &str, saved: ThemeSelection) -> Self {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join(COMMANDS), []).unwrap();
         fs::write(root.path().join(SYSTEM), system).unwrap();
@@ -142,7 +157,7 @@ impl Fixture {
         Self { root }
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         self.root.path()
     }
 
@@ -183,7 +198,7 @@ impl Fixture {
         );
     }
 
-    fn command(&self, command: &str) {
+    pub(super) fn command(&self, command: &str) {
         let staged = self.path().join("appearance-command.tmp");
         fs::write(&staged, command).unwrap();
         fs::rename(&staged, self.path().join(COMMAND)).unwrap();
@@ -201,8 +216,20 @@ impl Fixture {
     }
 }
 
-/// The rendered window background and whether the native frame is dark.
-fn shown(window: HWND) -> Option<(u32, bool)> {
+/// The rendered client area as 0x00RRGGBB pixels.
+pub(super) struct Capture {
+    pub(super) width: i32,
+    pub(super) height: i32,
+    pub(super) pixels: Vec<u32>,
+}
+
+impl Capture {
+    pub(super) fn pixel(&self, x: i32, y: i32) -> u32 {
+        self.pixels[(y * self.width + x) as usize]
+    }
+}
+
+pub(super) fn capture(window: HWND) -> Option<Capture> {
     // SAFETY: The window is live; every GDI object created here is released
     // before returning and the DIB holds `width * height` 32-bit pixels.
     unsafe {
@@ -229,16 +256,30 @@ fn shown(window: HWND) -> Option<(u32, bool)> {
         let previous = SelectObject(dc, bitmap);
         // PW_RENDERFULLCONTENT captures composition-rendered content.
         let printed = PrintWindow(window, dc, PW_CLIENTONLY | 2) != 0;
-        // A corner pixel of the padded window root, away from any content.
-        let pixel = printed.then(|| {
-            *bits
-                .cast::<u32>()
-                .add(((height - 8) * width + width - 8) as usize)
-                & 0xFF_FFFF
+        let pixels = printed.then(|| {
+            std::slice::from_raw_parts(bits.cast::<u32>(), (width * height) as usize)
+                .iter()
+                .map(|pixel| pixel & 0xFF_FFFF)
+                .collect()
         });
         SelectObject(dc, previous);
         DeleteObject(bitmap);
         DeleteDC(dc);
+        Some(Capture {
+            width,
+            height,
+            pixels: pixels?,
+        })
+    }
+}
+
+/// The rendered window background and whether the native frame is dark.
+fn shown(window: HWND) -> Option<(u32, bool)> {
+    let capture = capture(window)?;
+    // A corner pixel of the padded window root, away from any content.
+    let pixel = capture.pixel(capture.width - 8, capture.height - 8);
+    // SAFETY: The window is live and the output is a local i32.
+    unsafe {
         let mut dark = 0i32;
         let frame = DwmGetWindowAttribute(
             window,
@@ -246,7 +287,7 @@ fn shown(window: HWND) -> Option<(u32, bool)> {
             (&mut dark as *mut i32).cast(),
             size_of::<i32>() as u32,
         );
-        Some((pixel?, frame >= 0 && dark != 0))
+        Some((pixel, frame >= 0 && dark != 0))
     }
 }
 
