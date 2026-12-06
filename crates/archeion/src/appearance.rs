@@ -12,7 +12,9 @@ use std::{io, sync::Arc};
 use async_channel::Receiver;
 use domain::{
     durable_commit::StaleRevision,
-    preferences::{IconFamily, PreferenceChange, Preferences, PreferencesStore, ThemeSelection},
+    preferences::{
+        Density, IconFamily, PreferenceChange, Preferences, PreferencesStore, ThemeSelection,
+    },
     theme::{
         BuiltinTheme, Color, EffectiveAppearance, Role, SystemTheme, ThemeCandidate,
         resolve_appearance,
@@ -220,8 +222,28 @@ pub struct Appearance {
     owner: AppearanceOwner,
     store: Option<Arc<PreferencesStore>>,
     shown: EffectiveAppearance,
+    presentation: Presentation,
+}
+
+/// The saved presentation preferences shown with every theme.
+#[derive(PartialEq)]
+struct Presentation {
     icons: ui::IconFamily,
+    density: ui::Density,
     fonts: AppFonts,
+}
+
+impl Presentation {
+    fn resolve(saved: &Preferences) -> Self {
+        Self {
+            icons: shown_icons(saved),
+            density: match saved.density {
+                Density::Comfortable => ui::Density::Comfortable,
+                Density::Compact => ui::Density::Compact,
+            },
+            fonts: AppFonts::resolve(saved, fonts::installed),
+        }
+    }
 }
 
 impl Global for Appearance {}
@@ -239,15 +261,13 @@ impl Appearance {
     ) {
         let owner = AppearanceOwner::new(saved.theme.clone(), system.theme());
         let shown = owner.effective();
-        let icons = shown_icons(saved);
-        let fonts = AppFonts::resolve(saved, fonts::installed);
-        cx.set_global(ui_theme(&shown, icons, &fonts));
+        let presentation = Presentation::resolve(saved);
+        cx.set_global(ui_theme(&shown, &presentation));
         cx.set_global(Self {
             owner,
             store,
             shown,
-            icons,
-            fonts,
+            presentation,
         });
         cx.observe_global::<SystemAppearance>(|cx| {
             let system = cx.global::<SystemAppearance>().theme();
@@ -271,21 +291,19 @@ impl Appearance {
     /// The shown application fonts, including whether a saved installed
     /// family is unavailable (THM-003).
     pub fn fonts(&self) -> &AppFonts {
-        &self.fonts
+        &self.presentation.fonts
     }
 
-    /// Show the icon family and application fonts of preferences that are
-    /// already saved in every window (THM-002, THM-010).
+    /// Show the icon family, density and application fonts of preferences
+    /// that are already saved in every window (THM-002, THM-010, LAY-009).
     pub fn adopt_preferences(saved: &Preferences, cx: &mut App) {
-        let icons = shown_icons(saved);
-        let fonts = AppFonts::resolve(saved, fonts::installed);
+        let presentation = Presentation::resolve(saved);
         let appearance = cx.global_mut::<Self>();
-        if appearance.icons == icons && appearance.fonts == fonts {
+        if appearance.presentation == presentation {
             return;
         }
-        appearance.icons = icons;
-        appearance.fonts = fonts;
-        let theme = ui_theme(&appearance.shown, icons, &appearance.fonts);
+        appearance.presentation = presentation;
+        let theme = ui_theme(&appearance.shown, &appearance.presentation);
         cx.set_global(theme);
         cx.refresh_windows();
     }
@@ -410,7 +428,7 @@ fn publish(cx: &mut App) {
         return;
     }
     let appearance = cx.global::<Appearance>();
-    let theme = ui_theme(&effective, appearance.icons, &appearance.fonts);
+    let theme = ui_theme(&effective, &appearance.presentation);
     cx.set_global(theme);
     cx.global_mut::<Appearance>().shown = effective;
     // GPUI leases a window while it is being updated, so a frame pass from a
@@ -452,7 +470,8 @@ fn shown_icons(saved: &Preferences) -> ui::IconFamily {
     bundled(saved.effective_icon_family(|family| bundled(family).is_some())).unwrap_or_default()
 }
 
-fn ui_theme(effective: &EffectiveAppearance, icons: ui::IconFamily, fonts: &AppFonts) -> ui::Theme {
+fn ui_theme(effective: &EffectiveAppearance, presentation: &Presentation) -> ui::Theme {
+    let fonts = &presentation.fonts;
     let color = |color: Color| -> gpui::Hsla {
         gpui::rgba(u32::from_be_bytes([
             color.red,
@@ -466,7 +485,8 @@ fn ui_theme(effective: &EffectiveAppearance, icons: ui::IconFamily, fonts: &AppF
         canvas: color(effective.theme.role(Role::Canvas)),
         text: color(effective.theme.role(Role::Text)),
         focus: color(effective.theme.role(Role::Focus)),
-        icons,
+        icons: presentation.icons,
+        density: presentation.density,
         interface: fonts.interface.family.clone(),
         display: fonts.display.family.clone(),
         monospace: fonts.monospace.clone(),

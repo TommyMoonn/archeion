@@ -1,6 +1,6 @@
 use gpui::{Global, Hsla, SharedString};
 
-use crate::IconFamily;
+use crate::{Density, IconFamily};
 
 /// The resolved application appearance in presentation types. The host
 /// publishes it before any window opens and replaces it for every window at
@@ -12,6 +12,8 @@ pub struct Theme {
     /// Focus indicators and other essential highlights.
     pub focus: Hsla,
     pub icons: IconFamily,
+    /// Spacing density (LAY-009); it never changes type or hit areas.
+    pub density: Density,
     /// Font families by role (TYP-002, TYP-004). Each names a bundled or
     /// installed family that is available in this session.
     pub interface: SharedString,

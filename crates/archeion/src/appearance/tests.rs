@@ -151,3 +151,17 @@ fn every_bundled_family_shows_itself_and_an_unbundled_choice_shows_lucide() {
     assert_eq!(bundled, ui::IconFamily::ALL);
     assert_eq!(shown(IconFamily::Reicon), ui::IconFamily::Lucide);
 }
+
+#[test]
+fn the_saved_density_is_published_with_the_theme() {
+    let effective = AppearanceOwner::new(DARK, system(true)).effective();
+    let published = |density| {
+        let saved = Preferences {
+            density,
+            ..Preferences::default()
+        };
+        ui_theme(&effective, &Presentation::resolve(&saved)).density
+    };
+    assert_eq!(published(Density::Comfortable), ui::Density::Comfortable);
+    assert_eq!(published(Density::Compact), ui::Density::Compact);
+}

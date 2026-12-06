@@ -6,7 +6,9 @@ use gpui::{
     prelude::FluentBuilder,
 };
 
-use crate::{FocusModality, IconRole, Theme, icon};
+use crate::{
+    ControlSize, FocusModality, IconRole, Theme, TypeRole, Typography, icon, layout::radius,
+};
 
 /// The identity, accessible text, focus and availability of a control.
 pub struct Control<'a> {
@@ -29,12 +31,16 @@ pub fn button(
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = control.label.clone();
-    interactive(control, Role::Button, theme, modality, window, activate).child(label)
+    interactive(control, Role::Button, theme, modality, window, activate)
+        .px_3p5()
+        // A label longer than the available width wraps and the button grows
+        // taller instead of clipping it (TYP-015).
+        .child(div().min_w_0().child(label))
 }
 
 /// A button that shows only a glyph. The label remains its accessible name,
-/// and its fixed square keeps the hit area independent of the selected icon
-/// family and glyph (AST-003, CMP-007).
+/// and its square of the standard control height keeps the hit area
+/// independent of the selected icon family and glyph (AST-003, CMP-007).
 pub fn icon_button(
     control: Control,
     role: IconRole,
@@ -46,9 +52,8 @@ pub fn icon_button(
     interactive(control, Role::Button, theme, modality, window, activate)
         .flex()
         .flex_none()
-        .items_center()
         .justify_center()
-        .size_9()
+        .size(ControlSize::Standard.height())
         .child(icon(role, theme))
 }
 
@@ -64,39 +69,43 @@ pub fn switch(
     let label = control.label.clone();
     interactive(control, Role::Switch, theme, modality, window, toggle)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .flex()
         .justify_between()
-        .gap_4()
-        .child(label)
-        .child(if on { "On" } else { "Off" })
+        .gap(theme.density.control_gap())
+        .px_3p5()
+        .child(div().min_w_0().child(label))
+        .child(div().flex_none().child(if on { "On" } else { "Off" }))
 }
 
 /// A named group introduced by its visible heading.
-pub fn group(id: &'static str, label: &'static str) -> Stateful<Div> {
+pub fn group(id: &'static str, label: &'static str, theme: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)
         .aria_label(label)
         .flex()
         .flex_col()
-        .gap_4()
+        .gap(theme.density.control_gap())
         .child(
             div()
                 .id("heading")
                 .role(Role::Heading)
                 .aria_level(2)
                 .aria_label(label)
+                .typography(TypeRole::SmallTitle.style(), theme)
                 .child(label),
         )
 }
 
 /// A polite live region that announces a changed message without moving
-/// focus. Its height does not depend on whether a message is shown.
-pub fn status(id: &'static str, message: Option<SharedString>) -> Stateful<Div> {
+/// focus. It reserves one line of body text, so its height does not depend
+/// on whether a message is shown.
+pub fn status(id: &'static str, message: Option<SharedString>, theme: &Theme) -> Stateful<Div> {
+    let body = TypeRole::Body.style();
     div()
         .id(id)
         .role(Role::Status)
-        .min_h_6()
+        .typography(body, theme)
+        .min_h(gpui::rems(body.size.0 * body.line_height))
         // GPUI has no live-region property; set it on this element's own node.
         .a11y_synthetic_children(|tree| tree.parent_node().set_live(Live::Polite))
         .when_some(message, |status, message| {
@@ -131,8 +140,11 @@ fn interactive(
         .when_some(description, |element, description| {
             element.aria_description(description)
         })
-        .p_2()
-        .rounded_sm()
+        .flex()
+        .items_center()
+        .min_h(ControlSize::Standard.height())
+        .typography(TypeRole::ControlLabel.style(), theme)
+        .rounded(radius::CONTROL)
         .border_2()
         .border_color(if modality.indicates(focus, window) {
             theme.focus

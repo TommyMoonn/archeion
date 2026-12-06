@@ -5,7 +5,7 @@ use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     Render, StatefulInteractiveElement, Styled, Window, canvas, div,
 };
-use ui::{Control, FocusModality};
+use ui::{Control, FocusModality, Typography};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
@@ -326,9 +326,8 @@ impl Render for HostWindow {
             .overflow_y_scroll()
             .bg(theme.canvas)
             .text_color(theme.text)
-            .font_family(theme.interface.clone())
-            .text_base()
-            .p_6()
+            .typography(ui::TypeRole::Body.style(), &theme)
+            .p(theme.density.content_inset())
             .gap_4()
             .on_key_down(|event, window, cx| {
                 if event.keystroke.key == "tab" {
@@ -381,7 +380,7 @@ impl Render for HostWindow {
                                 .id("open-epub-drop")
                                 .relative()
                                 .border_2()
-                                .rounded_sm()
+                                .rounded(ui::layout::radius::CONTROL)
                                 .border_color(if controls.drop_hover {
                                     theme.focus
                                 } else {
@@ -440,9 +439,12 @@ impl Render for HostWindow {
                                         action(|| FileInput::CopyFolder),
                                     )
                                 }))
-                                .children(controls.folder.is_none().then(|| {
-                                    div().p_2().border_2().invisible().child("Copy folder path")
-                                })),
+                                .children(
+                                    controls
+                                        .folder
+                                        .is_none()
+                                        .then(|| div().min_h(ui::ControlSize::Standard.height())),
+                                ),
                         )
                         .child(
                             div()
@@ -455,9 +457,12 @@ impl Render for HostWindow {
                                         action(|| FileInput::OpenFolder),
                                     )
                                 }))
-                                .children(controls.folder.is_none().then(|| {
-                                    div().p_2().border_2().invisible().child("Open in Explorer")
-                                })),
+                                .children(
+                                    controls
+                                        .folder
+                                        .is_none()
+                                        .then(|| div().min_h(ui::ControlSize::Standard.height())),
+                                ),
                         )
                         .child(div().min_h_6().children(controls.folder.iter().map(|path| {
                             gpui::text!(id = "selected-folder", path.display().to_string())
@@ -465,6 +470,7 @@ impl Render for HostWindow {
                         .child(ui::status(
                             "file-input-feedback",
                             controls.status.clone().map(Into::into),
+                            &theme,
                         )),
                 )
             }))
@@ -486,6 +492,7 @@ impl Render for HostWindow {
                             website
                                 .failed
                                 .then_some("Could not open the website. Try again.".into()),
+                            &theme,
                         )),
                 )
             }))
@@ -500,7 +507,7 @@ impl Render for HostWindow {
                     return None;
                 };
                 Some(
-                    ui::group("window-behavior", "Window behavior")
+                    ui::group("window-behavior", "Window behavior", &theme)
                         .child(ui::switch(
                             Control {
                                 id: "remember-placement",
@@ -529,6 +536,7 @@ impl Render for HostWindow {
                             self.placement_error
                                 .or(placement_busy.then_some("Saving window settings…"))
                                 .map(Into::into),
+                            &theme,
                         )),
                 )
             }))

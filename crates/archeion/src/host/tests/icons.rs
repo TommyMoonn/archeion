@@ -172,9 +172,13 @@ fn inspect(
             .iter()
             .map(|control| {
                 let [left, top, right, bottom] = control.bounds;
-                // Inside the focus border, which is transparent when unfocused.
-                (top - origin.y + 3..bottom - origin.y - 3)
-                    .flat_map(|y| (left - origin.x + 3..right - origin.x - 3).map(move |x| (x, y)))
+                // The central half of the control holds the glyph, clear of
+                // the focus border and its rounded corners.
+                let (inset_x, inset_y) = ((right - left) / 4, (bottom - top) / 4);
+                (top - origin.y + inset_y..bottom - origin.y - inset_y)
+                    .flat_map(move |y| {
+                        (left - origin.x + inset_x..right - origin.x - inset_x).map(move |x| (x, y))
+                    })
                     .map(|(x, y)| frame.pixel(x, y))
                     .collect()
             })

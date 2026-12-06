@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString, Styled, Svg, prelude::FluentBuilder, svg};
 
-use crate::Theme;
+use crate::{ControlSize, Theme};
 
 /// The bundled icon families. Lucide is the default (THM-010).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -197,13 +197,14 @@ impl AssetSource for Assets {
     }
 }
 
-/// A 16-pixel glyph for `role` in the theme's family, drawn in the theme's
-/// text color (CLR-011). Callers apply other foreground roles for state with
-/// `text_color`. The glyph is decorative; its control carries the name.
+/// A standard-size glyph for `role` in the theme's family, drawn in the
+/// theme's text color (CLR-011). Callers apply other foreground roles for
+/// state with `text_color`. The glyph is decorative; its control carries the
+/// name.
 pub fn icon(role: IconRole, theme: &Theme) -> Svg {
     svg()
         .when_some(resolve(theme.icons, role), Svg::path)
-        .size_4()
+        .size(ControlSize::Standard.glyph())
         .flex_none()
         .text_color(theme.text)
 }
