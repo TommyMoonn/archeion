@@ -42,7 +42,10 @@ pub enum WindowContent {
         change_window_setting: fn(WindowSetting, &mut App),
     },
     ThemeManager,
-    About(&'static str),
+    About {
+        version: &'static str,
+        open_website: fn(&mut Window, &mut App),
+    },
     Standalone(Box<StandaloneSource>),
 }
 
@@ -60,6 +63,7 @@ pub enum FileInput {
     PickFolder,
     PasteFolder,
     CopyFolder,
+    OpenFolder,
 }
 
 pub enum FileInputResult {
@@ -71,7 +75,7 @@ pub enum FileInputResult {
 }
 
 struct FileControls {
-    focus: [FocusHandle; 4],
+    focus: [FocusHandle; 5],
     folder: Option<PathBuf>,
     status: Option<String>,
     busy: bool,
@@ -107,6 +111,13 @@ pub struct HostWindow {
     window_settings: Option<[FocusHandle; 2]>,
     placement_error: Option<&'static str>,
     file_controls: Option<FileControls>,
+    website: Option<WebsiteControl>,
+}
+
+struct WebsiteControl {
+    focus: FocusHandle,
+    opening: bool,
+    failed: bool,
 }
 
 impl HostWindow {
@@ -147,10 +158,36 @@ impl HostWindow {
             window_settings: matches!(content, WindowContent::Settings { .. })
                 .then(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true))),
             placement_error: None,
+            website: matches!(content, WindowContent::About { .. }).then(|| WebsiteControl {
+                focus: cx.focus_handle().tab_stop(true),
+                opening: false,
+                failed: false,
+            }),
             content,
             open,
             navigation,
             utilities,
+        }
+    }
+
+    pub fn begin_website(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(website) = self.website.as_mut() else {
+            return false;
+        };
+        if website.opening {
+            return false;
+        }
+        website.opening = true;
+        website.failed = false;
+        cx.notify();
+        true
+    }
+
+    pub fn finish_website(&mut self, failed: bool, cx: &mut Context<Self>) {
+        if let Some(website) = self.website.as_mut() {
+            website.opening = false;
+            website.failed = failed;
+            cx.notify();
         }
     }
 
@@ -234,7 +271,7 @@ impl Render for HostWindow {
                 format!("Startup: {startup}\nScan on startup: {scan}")
             }
             WindowContent::ThemeManager => "Theme management is unavailable in this build.".into(),
-            WindowContent::About(version) => format!("Archeion {version}"),
+            WindowContent::About { version, .. } => format!("Archeion {version}"),
             WindowContent::Standalone(_) => "Reading is unavailable in this build.".into(),
         };
         let open = self.open;
@@ -278,7 +315,7 @@ impl Render for HostWindow {
                 let input = *input;
                 let drop_bounds = Rc::clone(drop_bounds);
                 let busy = controls.busy;
-                let [epub, folder, paste, copy] = &controls
+                let [epub, folder, paste, copy, show] = &controls
                     .focus
                     .each_ref()
                     .map(|focus| focus.clone().tab_stop(!busy));
@@ -364,6 +401,21 @@ impl Render for HostWindow {
                                     div().p_2().border_2().invisible().child("Copy folder path")
                                 })),
                         )
+                        .child(
+                            div()
+                                .children(controls.folder.is_some().then(|| {
+                                    host_button(
+                                        "show-folder",
+                                        "Open in Explorer",
+                                        show,
+                                        busy,
+                                        move |window, cx| input(FileInput::OpenFolder, window, cx),
+                                    )
+                                }))
+                                .children(controls.folder.is_none().then(|| {
+                                    div().p_2().border_2().invisible().child("Open in Explorer")
+                                })),
+                        )
                         .child(div().min_h_6().children(controls.folder.iter().map(|path| {
                             gpui::text!(id = "selected-folder", path.display().to_string())
                         })))
@@ -375,6 +427,32 @@ impl Render for HostWindow {
                                 .children(controls.status.iter().map(|status| {
                                     gpui::text!(id = "file-input-message", status.clone())
                                 })),
+                        ),
+                )
+            }))
+            .children(self.website.iter().filter_map(|website| {
+                let WindowContent::About { open_website, .. } = self.content else {
+                    return None;
+                };
+                Some(
+                    div()
+                        .child(host_button(
+                            "open-website",
+                            "Open Archeion website",
+                            &website.focus,
+                            website.opening,
+                            open_website,
+                        ))
+                        .child(
+                            div()
+                                .id("website-feedback")
+                                .min_h_6()
+                                .role(Role::Status)
+                                .children(
+                                    website
+                                        .failed
+                                        .then_some("Could not open the website. Try again."),
+                                ),
                         ),
                 )
             }))

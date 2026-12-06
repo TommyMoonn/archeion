@@ -40,12 +40,12 @@ pub(crate) fn configure_dpi() -> io::Result<()> {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Geometry {
     main: bool,
     initial: Cell<Option<WindowPlacement>>,
     fallback: Cell<Option<WindowPlacement>>,
     recover_on_restore: Cell<bool>,
+    appearance_changes: async_channel::Sender<()>,
 }
 
 impl Geometry {
@@ -53,12 +53,15 @@ impl Geometry {
         window: &Window,
         main: bool,
         saved: Option<WindowPlacement>,
+        appearance_changes: async_channel::Sender<()>,
     ) -> io::Result<Rc<Self>> {
         let hwnd = hwnd(window)?;
         let geometry = Rc::new(Self {
             main,
             initial: Cell::new(saved),
-            ..Default::default()
+            fallback: Cell::new(None),
+            recover_on_restore: Cell::new(false),
+            appearance_changes,
         });
         let reference = Rc::into_raw(Rc::clone(&geometry));
         // SAFETY: GPUI owns the HWND on this thread. The subclass owns one Rc
@@ -196,8 +199,11 @@ unsafe extern "system" fn subclass(
         WM_DISPLAYCHANGE => {
             log_error(post(hwnd, RECOVER_GEOMETRY));
         }
-        WM_SETTINGCHANGE if wparam == SPI_SETWORKAREA as WPARAM => {
-            log_error(post(hwnd, RECOVER_GEOMETRY));
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            let _ = geometry.appearance_changes.try_send(());
+            if message == WM_SETTINGCHANGE && wparam == SPI_SETWORKAREA as WPARAM {
+                log_error(post(hwnd, RECOVER_GEOMETRY));
+            }
         }
         WM_SIZE
             if wparam == SIZE_RESTORED as WPARAM && geometry.recover_on_restore.replace(false) =>

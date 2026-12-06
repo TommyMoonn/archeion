@@ -1,5 +1,6 @@
 use std::{cell::Cell, collections::HashMap, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
+use archeion::system_appearance::SystemAppearance;
 use domain::preferences::{
     PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
 };
@@ -31,6 +32,8 @@ struct Host {
     picker_owner: Option<WindowId>,
     archive_drop_owner: Option<WindowId>,
     text_scale: f32,
+    appearance_changes: async_channel::Sender<()>,
+    _system_appearance: gpui::Task<()>,
 }
 
 impl Global for Host {}
@@ -63,6 +66,7 @@ pub(crate) fn run(
                 eprintln!("Archeion preferences initialization failed: {error}");
             }
             cx.update(|cx| {
+                let (appearance, appearance_changes) = SystemAppearance::observe(cx);
                 cx.set_global(Host {
                     services,
                     windows: HashMap::new(),
@@ -72,6 +76,8 @@ pub(crate) fn run(
                     picker_owner: None,
                     archive_drop_owner: None,
                     text_scale: 1.0,
+                    appearance_changes,
+                    _system_appearance: appearance,
                 });
                 start_text_scale(cx);
             });
@@ -199,6 +205,34 @@ fn start_text_scale(cx: &mut App) {
 fn apply_text_scale(window: &mut Window, factor: f32) {
     window.set_rem_size(gpui::px(16.0 * factor));
     window.refresh();
+}
+
+fn open_website(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let Some(&owner) = cx.global::<Host>().windows.get(&WindowKind::About) else {
+        return;
+    };
+    if owner.window_id() != id
+        || !owner
+            .update(cx, |view, _, cx| view.begin_website(cx))
+            .unwrap_or(false)
+    {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let result = cx
+            .background_spawn(async {
+                archeion::shell::open_confirmed_http("https://tommymoonn.github.io/archeion/")
+            })
+            .await;
+        if let Err(error) = &result {
+            eprintln!("Could not open the Archeion website: {error}");
+        }
+        cx.update(|cx| {
+            let _ = owner.update(cx, |view, _, cx| view.finish_website(result.is_err(), cx));
+        });
+    })
+    .detach();
 }
 
 fn prepare_main_close(geometry: &Geometry, window: &mut Window, cx: &mut App) -> bool {
@@ -388,9 +422,11 @@ async fn open_external(
             |window, cx| {
                 window.set_window_title(&title);
                 apply_text_scale(window, text_scale);
-                if let Err(error) = Geometry::install(window, false, None) {
+                let changes = cx.global::<Host>().appearance_changes.clone();
+                if let Err(error) = Geometry::install(window, false, None, changes) {
                     eprintln!("Could not set up the Reader window frame: {error}");
                 }
+                SystemAppearance::refresh(cx);
                 track_native_close(window, cx, None);
                 cx.new(|cx| {
                     HostWindow::new(
@@ -469,7 +505,10 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
             drop_bounds: Default::default(),
         },
         (WindowKind::ThemeManager, Ok(_)) => WindowContent::ThemeManager,
-        (WindowKind::About, Ok(_)) => WindowContent::About(env!("CARGO_PKG_VERSION")),
+        (WindowKind::About, Ok(_)) => WindowContent::About {
+            version: env!("CARGO_PKG_VERSION"),
+            open_website,
+        },
         (_, Err(_)) => return false,
     };
     let options = WindowOptions {
@@ -484,7 +523,8 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         window.set_window_title(kind.title());
         apply_text_scale(window, text_scale);
         let main = kind == WindowKind::Main;
-        let geometry = match Geometry::install(window, main, saved.filter(|_| main)) {
+        let changes = cx.global::<Host>().appearance_changes.clone();
+        let geometry = match Geometry::install(window, main, saved.filter(|_| main), changes) {
             Ok(geometry) => main.then_some(geometry),
             Err(error) => {
                 eprintln!(
@@ -494,6 +534,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
                 None
             }
         };
+        SystemAppearance::refresh(cx);
         track_native_close(window, cx, geometry);
         cx.new(|cx| HostWindow::new(content, request_window, window, cx))
     }) {

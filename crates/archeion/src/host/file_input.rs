@@ -1,5 +1,6 @@
 use std::{io, path::PathBuf};
 
+use archeion::shell;
 use domain::operation_targets::ArchiveTargets;
 use gpui::{App, AppContext, AsyncApp, Window, WindowHandle};
 use views::{EpubDropBounds, FileInput, FileInputResult, HostWindow, WindowKind};
@@ -118,6 +119,22 @@ pub(super) fn request_file_input(input: FileInput, window: &mut Window, cx: &mut
                     Err(_) => FileInputResult::Cancelled,
                 }
             }),
+            FileInput::OpenFolder => match folder {
+                None => FileInputResult::Cancelled,
+                Some(folder) => {
+                    cx.background_spawn(async move {
+                        match ArchiveTargets::open(&folder)
+                            .and_then(|_authorized| shell::open_folder(&folder))
+                        {
+                            Ok(()) => FileInputResult::Opened,
+                            Err(error) => {
+                                input_failure("Could not open this folder in Explorer.", &error)
+                            }
+                        }
+                    })
+                    .await
+                }
+            },
         };
         cx.update(|cx| {
             let _ = owner.update(cx, |view, _, cx| view.finish_file_input(result, cx));
