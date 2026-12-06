@@ -433,3 +433,177 @@ fn translucent_publication_surfaces_are_measured_over_the_page() {
         check.ratio
     );
 }
+
+// A Windows "Night sky"-like contrast theme and a light one.
+fn contrast(dark: bool) -> ContrastColors {
+    let [window, text] = if dark {
+        ["#000000", "#FFFFFF"]
+    } else {
+        ["#FFFAEF", "#202020"]
+    };
+    ContrastColors {
+        window: hex(window),
+        window_text: hex(text),
+        highlight: hex("#8EE3F0"),
+        highlight_text: hex("#263B50"),
+        hot_light: hex("#75E9FC"),
+        gray_text: hex("#A6A6A6"),
+    }
+}
+
+fn custom_candidate() -> ThemeCandidate {
+    let mut shared = RoleOverrides::default();
+    shared.set(Role::Canvas, hex("#203040"));
+    ThemeCandidate::Custom {
+        id: "harbor".into(),
+        theme: Box::new(ResolvedTheme::resolve(
+            BuiltinTheme::Light,
+            &shared,
+            &PublicationOverrides::default(),
+        )),
+    }
+}
+
+#[test]
+fn appearance_follows_contrast_then_preview_then_the_committed_selection() {
+    use domain::preferences::ThemeSelection;
+    let system = |dark| SystemTheme {
+        dark,
+        contrast: None,
+    };
+    let none = |_: &str| None;
+    for dark in [true, false] {
+        let expected = if dark {
+            BuiltinTheme::Dark
+        } else {
+            BuiltinTheme::Light
+        };
+        // System mode resolves the current system appearance, committed or previewed.
+        let committed = resolve_appearance(&ThemeSelection::System, None, system(dark), none);
+        assert_eq!(committed.theme, ResolvedTheme::builtin(expected));
+        assert_eq!(
+            committed.source,
+            AppearanceSource::Committed { fallback: false }
+        );
+        let preview = resolve_appearance(
+            &ThemeSelection::Builtin(BuiltinTheme::Dark),
+            Some(&ThemeCandidate::System),
+            system(dark),
+            none,
+        );
+        assert_eq!(preview.theme, ResolvedTheme::builtin(expected));
+        assert_eq!(preview.source, AppearanceSource::Preview);
+    }
+
+    // A preview replaces the committed theme without changing what is saved.
+    let candidate = custom_candidate();
+    assert_eq!(
+        candidate.selection(),
+        ThemeSelection::Custom("harbor".into())
+    );
+    let ThemeCandidate::Custom { theme, .. } = &candidate else {
+        unreachable!()
+    };
+    let previewed = resolve_appearance(
+        &ThemeSelection::Builtin(BuiltinTheme::Light),
+        Some(&candidate),
+        system(true),
+        none,
+    );
+    assert_eq!(previewed.theme, **theme);
+    assert!(!previewed.contrast_override());
+
+    // An installed committed custom theme resolves; a missing one keeps its
+    // identity outside the result and shows Archeion Dark, whatever the system.
+    let saved = ThemeSelection::Custom("harbor".into());
+    let installed = resolve_appearance(&saved, None, system(false), |id| {
+        (id == "harbor").then(|| (**theme).clone())
+    });
+    assert_eq!(installed.theme, **theme);
+    let missing = resolve_appearance(&saved, None, system(false), none);
+    assert_eq!(missing.theme, ResolvedTheme::builtin(BuiltinTheme::Dark));
+    assert_eq!(
+        missing.source,
+        AppearanceSource::Committed { fallback: true }
+    );
+
+    // A system contrast theme overrides previews, custom themes and built-ins.
+    for dark in [true, false] {
+        let colors = contrast(dark);
+        let system = SystemTheme {
+            dark: !dark,
+            contrast: Some(colors),
+        };
+        for (committed, preview) in [
+            (ThemeSelection::Builtin(BuiltinTheme::Light), None),
+            (saved.clone(), None),
+            (ThemeSelection::System, Some(&candidate)),
+        ] {
+            let shown =
+                resolve_appearance(&committed, preview, system, |_| Some((**theme).clone()));
+            assert!(shown.contrast_override());
+            assert_eq!(shown.theme, ResolvedTheme::system_contrast(colors));
+            assert_eq!(
+                shown.source,
+                if preview.is_some() {
+                    AppearanceSource::Preview
+                } else {
+                    AppearanceSource::Committed { fallback: false }
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn contrast_treatment_uses_only_system_colors_and_no_subtle_fills() {
+    for dark in [true, false] {
+        let colors = contrast(dark);
+        let theme = ResolvedTheme::system_contrast(colors);
+        assert_eq!(theme.system_contrast_colors(), Some(colors));
+        assert_eq!(
+            theme.base(),
+            if dark {
+                BuiltinTheme::Dark
+            } else {
+                BuiltinTheme::Light
+            }
+        );
+        let system = [
+            colors.window,
+            colors.window_text,
+            colors.highlight,
+            colors.hot_light,
+            colors.gray_text,
+        ];
+        let roles = Role::ALL.iter().map(|&role| theme.role(role));
+        let publication = PublicationRole::ALL
+            .iter()
+            .map(|&role| theme.publication(role));
+        for color in roles.chain(publication) {
+            assert!(system.contains(&color), "{color} is not a system color");
+        }
+        for &role in DerivedRole::ALL {
+            let color = theme.derived(role);
+            assert!(
+                color.alpha == 0 || system.contains(&color),
+                "{} is a tint: {color}",
+                role.key()
+            );
+        }
+        // Text, boundaries and state are the system's own pairs.
+        for role in [Role::Text, Role::Muted, Role::Line, Role::Error] {
+            assert_eq!(theme.role(role), colors.window_text, "{}", role.key());
+        }
+        assert_eq!(theme.role(Role::Canvas), colors.window);
+        assert_eq!(theme.role(Role::Focus), colors.highlight);
+        assert_eq!(theme.derived(DerivedRole::AccentBorder), colors.highlight);
+        assert_eq!(theme.derived(DerivedRole::Selected).alpha, 0);
+        assert_eq!(theme.derived(DerivedRole::DisabledText), colors.gray_text);
+        assert_eq!(
+            theme.publication(PublicationRole::Selection),
+            colors.highlight
+        );
+        assert_eq!(theme.publication(PublicationRole::Link), colors.hot_light);
+    }
+}

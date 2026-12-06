@@ -279,7 +279,9 @@ impl HostWindow {
 const BUSY: Option<&str> = Some("Unavailable while an operation is in progress.");
 
 impl Render for HostWindow {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The host installs the theme before opening any window.
+        let theme = *cx.global::<ui::Theme>();
         let text = match &self.content {
             WindowContent::Workspace | WindowContent::ArchiveManager { .. } => "No archive is open.".into(),
             WindowContent::StartupFailed => {
@@ -308,6 +310,7 @@ impl Render for HostWindow {
                     focus,
                     unavailable: BUSY.filter(|_| busy),
                 },
+                &theme,
                 modality,
                 window,
                 activate,
@@ -321,6 +324,8 @@ impl Render for HostWindow {
             .flex()
             .flex_col()
             .overflow_y_scroll()
+            .bg(theme.canvas)
+            .text_color(theme.text)
             .text_base()
             .p_6()
             .gap_4()
@@ -377,7 +382,7 @@ impl Render for HostWindow {
                                 .border_2()
                                 .rounded_sm()
                                 .border_color(if controls.drop_hover {
-                                    gpui::black()
+                                    theme.focus
                                 } else {
                                     gpui::transparent_black()
                                 })
@@ -506,6 +511,7 @@ impl Render for HostWindow {
                                 unavailable: BUSY.filter(|_| placement_busy),
                             },
                             remember_placement,
+                            &theme,
                             modality,
                             window,
                             move |_, cx| change_window_setting(WindowSetting::ToggleRemember, cx),

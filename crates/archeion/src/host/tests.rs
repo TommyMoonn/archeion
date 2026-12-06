@@ -36,7 +36,10 @@ use windows_sys::Win32::{
 use super::*;
 
 mod accessibility;
+mod appearance;
 mod text;
+
+pub(super) use appearance::{start_appearance_commands, system_appearance};
 
 const TEST_ROOT: &str = "ARCHEION_HOST_TEST_ROOT";
 const TEST_ID: &str = "ARCHEION_HOST_TEST_ID";

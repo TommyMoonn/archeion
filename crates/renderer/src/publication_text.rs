@@ -10,7 +10,7 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    A11ySubtreeBuilder, AccessibleAction, App, Div, FocusHandle, HighlightStyle,
+    A11ySubtreeBuilder, AccessibleAction, App, Div, FocusHandle, HighlightStyle, Hsla,
     InteractiveElement, ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement,
     Styled, StyledText, TextLayout, Window,
     accesskit::{ActionData, TextSelection},
@@ -58,14 +58,27 @@ impl TextRange {
     }
 }
 
+/// The resolved theme's publication colors. The caller supplies them
+/// explicitly; the renderer does not read application appearance (RF-007).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PublicationStyle {
+    pub text: Hsla,
+    pub selection: Hsla,
+}
+
 /// Lays out `blocks` as one native text document named `label`.
 ///
 /// `selection` is the caller's current selection; `on_select` receives a
 /// selection requested by assistive technology.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each input is independent and supplied by the Reader per frame"
+)]
 pub fn publication_text(
     id: &'static str,
     label: impl Into<SharedString>,
     blocks: &[TextBlock],
+    style: PublicationStyle,
     selection: Option<TextRange>,
     focus: &FocusHandle,
     window: &Window,
@@ -88,6 +101,7 @@ pub fn publication_text(
         .track_focus(&focus.clone().tab_stop(true))
         .border_2()
         .border_color(border)
+        .text_color(style.text)
         .role(Role::Document)
         .aria_label(label)
         .on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
@@ -122,7 +136,7 @@ pub fn publication_text(
                     (
                         range,
                         HighlightStyle {
-                            background_color: Some(gpui::rgba(0x3366ff40).into()),
+                            background_color: Some(style.selection),
                             ..HighlightStyle::default()
                         },
                     )

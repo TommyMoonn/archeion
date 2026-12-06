@@ -108,6 +108,10 @@ impl Render for Probe {
                     "publication",
                     DOCUMENT,
                     &self.blocks,
+                    renderer::PublicationStyle {
+                        text: gpui::black(),
+                        selection: gpui::rgba(0x3366ff40).into(),
+                    },
                     self.selection,
                     &self.document,
                     window,

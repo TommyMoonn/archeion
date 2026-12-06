@@ -6,7 +6,7 @@ use gpui::{
     prelude::FluentBuilder,
 };
 
-use crate::FocusModality;
+use crate::{FocusModality, Theme};
 
 /// The identity, accessible text, focus and availability of a control.
 pub struct Control<'a> {
@@ -23,24 +23,26 @@ pub struct Control<'a> {
 
 pub fn button(
     control: Control,
+    theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = control.label.clone();
-    interactive(control, Role::Button, modality, window, activate).child(label)
+    interactive(control, Role::Button, theme, modality, window, activate).child(label)
 }
 
 /// A two-state control whose name stays constant while its state changes.
 pub fn switch(
     control: Control,
     on: bool,
+    theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = control.label.clone();
-    interactive(control, Role::Switch, modality, window, toggle)
+    interactive(control, Role::Switch, theme, modality, window, toggle)
         .aria_toggled(if on { Toggled::True } else { Toggled::False })
         .flex()
         .justify_between()
@@ -85,6 +87,7 @@ pub fn status(id: &'static str, message: Option<SharedString>) -> Stateful<Div> 
 fn interactive(
     control: Control,
     role: Role,
+    theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
@@ -112,7 +115,7 @@ fn interactive(
         .rounded_sm()
         .border_2()
         .border_color(if modality.indicates(focus, window) {
-            gpui::black()
+            theme.focus
         } else {
             gpui::transparent_black()
         });

@@ -1,0 +1,421 @@
+//! Application appearance coordination across windows (STR-008, ST-004,
+//! CLR-016, THM-007).
+//!
+//! One owner keeps the committed theme selection, the current system inputs
+//! and at most one temporary preview, and publishes one resolved appearance to
+//! every window at once. A preview is never persisted: keeping it saves its
+//! selection through the preferences store, and cancelling it, closing its
+//! window or failing to save never leaves a second saved theme.
+
+use std::{io, sync::Arc};
+
+use async_channel::Receiver;
+use domain::{
+    durable_commit::StaleRevision,
+    preferences::{PreferenceChange, PreferencesStore, ThemeSelection},
+    theme::{
+        BuiltinTheme, Color, EffectiveAppearance, Role, SystemTheme, ThemeCandidate,
+        resolve_appearance,
+    },
+};
+use gpui::{App, AppContext, Global, Window, WindowId};
+
+use crate::{native_window, system_appearance::SystemAppearance};
+
+/// Identifies one preview. A stale identifier never affects a later preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewId(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewError {
+    /// The current preview is being saved.
+    Saving,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepError {
+    /// The preview ended or was replaced, or the committed selection changed
+    /// after it started.
+    Stale,
+    Saving,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepOutcome {
+    Kept,
+    /// The committed selection changed first. The preview remains active.
+    Stale,
+    /// The save failed. The preview remains active so it can be kept again or
+    /// reverted.
+    Failed,
+    /// The save failed after the preview was cancelled; the committed
+    /// appearance is shown again.
+    Reverted,
+}
+
+struct Preview {
+    id: PreviewId,
+    candidate: ThemeCandidate,
+    /// The committed selection the preview replaced.
+    base: ThemeSelection,
+    window: Option<WindowId>,
+    saving: bool,
+    cancelled: bool,
+}
+
+/// The GPUI-free appearance state.
+pub struct AppearanceOwner {
+    committed: ThemeSelection,
+    system: SystemTheme,
+    preview: Option<Preview>,
+    previews: u64,
+}
+
+impl AppearanceOwner {
+    pub fn new(committed: ThemeSelection, system: SystemTheme) -> Self {
+        Self {
+            committed,
+            system,
+            preview: None,
+            previews: 0,
+        }
+    }
+
+    pub fn committed(&self) -> &ThemeSelection {
+        &self.committed
+    }
+
+    pub fn previewing(&self) -> Option<PreviewId> {
+        self.preview.as_ref().map(|preview| preview.id)
+    }
+
+    pub fn effective(&self) -> EffectiveAppearance {
+        let preview = self.preview.as_ref().map(|preview| &preview.candidate);
+        // No custom package is installed natively until the theme repository
+        // (E.3) supplies them, so a saved custom selection uses the fallback.
+        resolve_appearance(&self.committed, preview, self.system, |_| None)
+    }
+
+    pub fn set_system(&mut self, system: SystemTheme) {
+        self.system = system;
+    }
+
+    /// Adopt a selection that is already saved.
+    pub fn adopt(&mut self, selection: ThemeSelection) {
+        self.committed = selection;
+    }
+
+    /// Show `candidate` in place of any current preview.
+    pub fn preview(
+        &mut self,
+        candidate: ThemeCandidate,
+        window: Option<WindowId>,
+    ) -> Result<PreviewId, PreviewError> {
+        if self.preview.as_ref().is_some_and(|preview| preview.saving) {
+            return Err(PreviewError::Saving);
+        }
+        self.previews += 1;
+        let id = PreviewId(self.previews);
+        self.preview = Some(Preview {
+            id,
+            candidate,
+            base: self.committed.clone(),
+            window,
+            saving: false,
+            cancelled: false,
+        });
+        Ok(id)
+    }
+
+    /// Revert to the committed appearance. A preview that is being saved
+    /// reverts only if the save fails. Returns whether the preview ended.
+    pub fn cancel(&mut self, id: PreviewId) -> bool {
+        match &mut self.preview {
+            Some(preview) if preview.id == id && preview.saving => {
+                preview.cancelled = true;
+                false
+            }
+            Some(preview) if preview.id == id => {
+                self.preview = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn window_closed(&mut self, window: WindowId) -> bool {
+        match &self.preview {
+            Some(preview) if preview.window == Some(window) => self.cancel(preview.id),
+            _ => false,
+        }
+    }
+
+    /// Start saving the preview. Returns the selection the store must still
+    /// hold and the selection to save.
+    pub fn begin_keep(
+        &mut self,
+        id: PreviewId,
+    ) -> Result<(ThemeSelection, ThemeSelection), KeepError> {
+        let preview = match &mut self.preview {
+            Some(preview) if preview.id == id && !preview.cancelled => preview,
+            _ => return Err(KeepError::Stale),
+        };
+        if preview.saving {
+            return Err(KeepError::Saving);
+        }
+        if preview.base != self.committed {
+            return Err(KeepError::Stale);
+        }
+        preview.saving = true;
+        Ok((preview.base.clone(), preview.candidate.selection()))
+    }
+
+    pub fn finish_keep(&mut self, id: PreviewId, result: Result<(), KeepFailure>) -> KeepOutcome {
+        let Some(preview) = self.preview.as_mut().filter(|preview| preview.id == id) else {
+            return KeepOutcome::Stale;
+        };
+        preview.saving = false;
+        match result {
+            Ok(()) => {
+                self.committed = preview.candidate.selection();
+                self.preview = None;
+                KeepOutcome::Kept
+            }
+            Err(failure) => {
+                let outcome = match failure {
+                    KeepFailure::Stale(current) => {
+                        self.committed = current;
+                        KeepOutcome::Stale
+                    }
+                    KeepFailure::Failed => KeepOutcome::Failed,
+                };
+                if self
+                    .preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.cancelled)
+                {
+                    self.preview = None;
+                    KeepOutcome::Reverted
+                } else {
+                    outcome
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeepFailure {
+    /// The store held another selection, which is now committed.
+    Stale(ThemeSelection),
+    Failed,
+}
+
+/// The application-wide appearance owner.
+pub struct Appearance {
+    owner: AppearanceOwner,
+    store: Option<Arc<PreferencesStore>>,
+    shown: EffectiveAppearance,
+}
+
+impl Global for Appearance {}
+
+impl Appearance {
+    /// Install before the first window opens so no window shows a default
+    /// theme in place of a known saved one (CLR-003). `store` is absent when
+    /// preferences could not load; the default selection is then shown and
+    /// cannot be saved.
+    pub fn install(
+        committed: ThemeSelection,
+        store: Option<Arc<PreferencesStore>>,
+        system: SystemAppearance,
+        cx: &mut App,
+    ) {
+        let owner = AppearanceOwner::new(committed, system.theme());
+        let shown = owner.effective();
+        cx.set_global(ui_theme(&shown));
+        cx.set_global(Self {
+            owner,
+            store,
+            shown,
+        });
+        cx.observe_global::<SystemAppearance>(|cx| {
+            let system = cx.global::<SystemAppearance>().theme();
+            cx.global_mut::<Self>().owner.set_system(system);
+            publish(cx);
+        })
+        .detach();
+    }
+
+    /// Call after every native settings notification, changed or not. GPUI
+    /// resets a window's frame to the system appearance when that window
+    /// handles the notification, and Windows notifies windows one by one.
+    pub fn system_notified(cx: &mut App) {
+        cx.defer(apply_frames);
+    }
+
+    pub fn effective(&self) -> &EffectiveAppearance {
+        &self.shown
+    }
+
+    pub fn previewing(&self) -> Option<PreviewId> {
+        self.owner.previewing()
+    }
+
+    /// Match a newly opened window's native frame to the shown appearance.
+    pub fn attach(window: &Window, cx: &App) {
+        apply_frame(window, cx.global::<Self>().shown.theme.base());
+    }
+
+    /// Preview `candidate` in every window. A preview owned by `window` ends
+    /// when that window closes.
+    pub fn preview(
+        candidate: ThemeCandidate,
+        window: Option<WindowId>,
+        cx: &mut App,
+    ) -> Result<PreviewId, PreviewError> {
+        let id = cx.global_mut::<Self>().owner.preview(candidate, window)?;
+        publish(cx);
+        Ok(id)
+    }
+
+    pub fn cancel(id: PreviewId, cx: &mut App) -> bool {
+        let ended = cx.global_mut::<Self>().owner.cancel(id);
+        publish(cx);
+        ended
+    }
+
+    pub fn window_closed(window: WindowId, cx: &mut App) {
+        if cx.global_mut::<Self>().owner.window_closed(window) {
+            publish(cx);
+        }
+    }
+
+    /// Save the preview's selection. Only a save against the selection the
+    /// preview replaced succeeds, so a concurrent change is never overwritten.
+    /// The save completes even if the caller stops waiting for its outcome.
+    pub fn keep(id: PreviewId, cx: &mut App) -> Result<Receiver<KeepOutcome>, KeepError> {
+        let appearance = cx.global_mut::<Self>();
+        let (expected, selection) = appearance.owner.begin_keep(id)?;
+        let store = appearance.store.clone();
+        let write = cx.background_spawn(async move {
+            let store = store.ok_or_else(unavailable)?;
+            let current = store.snapshot()?;
+            if current.values().theme != expected {
+                return Ok(Err(current.values().theme.clone()));
+            }
+            match current.update(PreferenceChange::Theme(selection)) {
+                Ok(_) => Ok(Ok(())),
+                // Another save of the theme landed after the snapshot.
+                Err(error)
+                    if error
+                        .get_ref()
+                        .is_some_and(|inner| inner.is::<StaleRevision>()) =>
+                {
+                    Ok(Err(store.read()?.theme))
+                }
+                Err(error) => Err(error),
+            }
+        });
+        let (report, outcome) = async_channel::bounded(1);
+        cx.spawn(async move |cx| {
+            let result: io::Result<Result<(), ThemeSelection>> = write.await;
+            let result = match result {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(current)) => Err(KeepFailure::Stale(current)),
+                Err(error) => {
+                    eprintln!("Could not save the theme: {error}");
+                    Err(KeepFailure::Failed)
+                }
+            };
+            let outcome = cx.update(|cx| {
+                let outcome = cx.global_mut::<Self>().owner.finish_keep(id, result);
+                publish(cx);
+                outcome
+            });
+            report.try_send(outcome).ok();
+        })
+        .detach();
+        Ok(outcome)
+    }
+
+    /// Save `selection` directly, as Settings does (SET-002). An active
+    /// preview stays shown and can no longer be kept. The save completes even
+    /// if the caller stops waiting for its result.
+    pub fn select(selection: ThemeSelection, cx: &mut App) -> Receiver<io::Result<()>> {
+        let store = cx.global::<Self>().store.clone();
+        let saved = selection.clone();
+        let write = cx.background_spawn(async move {
+            store
+                .ok_or_else(unavailable)?
+                .update(PreferenceChange::Theme(saved))
+                .map(drop)
+        });
+        let (report, result) = async_channel::bounded(1);
+        cx.spawn(async move |cx| {
+            let saved = write.await;
+            if saved.is_ok() {
+                cx.update(|cx| {
+                    cx.global_mut::<Self>().owner.adopt(selection);
+                    publish(cx);
+                });
+            }
+            report.try_send(saved).ok();
+        })
+        .detach();
+        result
+    }
+}
+
+fn unavailable() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "preferences are unavailable")
+}
+
+/// Publish the resolved appearance to every window in the same frame.
+fn publish(cx: &mut App) {
+    let effective = cx.global::<Appearance>().owner.effective();
+    if effective == cx.global::<Appearance>().shown {
+        return;
+    }
+    cx.set_global(ui_theme(&effective));
+    cx.global_mut::<Appearance>().shown = effective;
+    // GPUI leases a window while it is being updated, so a frame pass from a
+    // window's own handler would skip that window. Run it once none is leased.
+    cx.defer(apply_frames);
+    cx.refresh_windows();
+}
+
+fn apply_frames(cx: &mut App) {
+    let base = cx.global::<Appearance>().shown.theme.base();
+    for handle in cx.windows() {
+        handle
+            .update(cx, |_, window, _| apply_frame(window, base))
+            .ok();
+    }
+}
+
+fn apply_frame(window: &Window, base: BuiltinTheme) {
+    if let Err(error) = native_window::set_dark_frame(window, base == BuiltinTheme::Dark) {
+        eprintln!("Could not match the window frame to the appearance: {error}");
+    }
+}
+
+fn ui_theme(effective: &EffectiveAppearance) -> ui::Theme {
+    let color = |color: Color| -> gpui::Hsla {
+        gpui::rgba(u32::from_be_bytes([
+            color.red,
+            color.green,
+            color.blue,
+            color.alpha,
+        ]))
+        .into()
+    };
+    ui::Theme {
+        canvas: color(effective.theme.role(Role::Canvas)),
+        text: color(effective.theme.role(Role::Text)),
+        focus: color(effective.theme.role(Role::Focus)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

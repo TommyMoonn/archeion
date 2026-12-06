@@ -21,10 +21,15 @@
 //! built-ins are defined through the same rules, so their aliased publication
 //! values come from their shared roles.
 
+mod appearance;
 mod color;
 mod contrast;
 mod manifest;
 
+pub use appearance::{
+    AppearanceSource, ContrastColors, EffectiveAppearance, SystemTheme, ThemeCandidate,
+    resolve_appearance,
+};
 pub use color::Color;
 pub use contrast::{ContrastCheck, ContrastSubject, contrast_checks};
 pub use manifest::{
@@ -218,6 +223,17 @@ macro_rules! role_index {
 
 role_index!(Role, PublicationRole, DerivedRole);
 
+trait MapRoles<R> {
+    fn map_roles<const N: usize>(&self, color: impl Fn(R) -> Color) -> [Color; N];
+}
+
+impl<R: Copy> MapRoles<R> for [R] {
+    fn map_roles<const N: usize>(&self, color: impl Fn(R) -> Color) -> [Color; N] {
+        debug_assert_eq!(self.len(), N);
+        std::array::from_fn(|index| color(self[index]))
+    }
+}
+
 /// Built-in public values that are not aliases (CLR-005 reference tables).
 struct BuiltinPalette {
     shared: [Color; Role::COUNT],
@@ -316,6 +332,7 @@ pub struct ResolvedTheme {
     shared: [Color; Role::COUNT],
     publication: [Color; PublicationRole::COUNT],
     derived: [Color; DerivedRole::COUNT],
+    contrast: Option<ContrastColors>,
 }
 
 impl ResolvedTheme {
@@ -368,7 +385,84 @@ impl ResolvedTheme {
             shared,
             publication,
             derived,
+            contrast: None,
         }
+    }
+
+    /// The accessibility treatment for an active Windows contrast theme
+    /// (A11Y-024, CLR-020): every role takes a system color, so no application
+    /// or custom palette can lower the contrast the user chose. Tints, soft
+    /// fills and shadows are transparent; selection and state are carried by
+    /// the highlight color and borders instead of subtle fills. Consumers that
+    /// paint text on the highlight pair it with `highlight_text`.
+    pub fn system_contrast(colors: ContrastColors) -> Self {
+        let ContrastColors {
+            window,
+            window_text,
+            highlight,
+            gray_text,
+            hot_light,
+            ..
+        } = colors;
+        // Equal WCAG contrast against black and white.
+        let base = if window.relative_luminance() < 0.179 {
+            BuiltinTheme::Dark
+        } else {
+            BuiltinTheme::Light
+        };
+        let shared = Role::ALL.map_roles(|role| match role {
+            Role::Accent | Role::AccentStrong | Role::Focus => highlight,
+            Role::Line
+            | Role::LineStrong
+            | Role::Text
+            | Role::TextStrong
+            | Role::Muted
+            | Role::MutedSoft
+            | Role::Success
+            | Role::Warning
+            | Role::Error
+            | Role::Info => window_text,
+            _ => window,
+        });
+        let publication = PublicationRole::ALL.map_roles(|role| match role {
+            PublicationRole::Background
+            | PublicationRole::Surface
+            | PublicationRole::CodeBackground => window,
+            PublicationRole::Focus | PublicationRole::Selection => highlight,
+            PublicationRole::Link => hot_light,
+            _ => window_text,
+        });
+        let transparent = window.with_opacity(0.0);
+        let derived = DerivedRole::ALL.map_roles(|role| match role {
+            DerivedRole::Darkening => window,
+            DerivedRole::AccentBorder => highlight,
+            DerivedRole::DisabledText => gray_text,
+            DerivedRole::VisitedLink => hot_light,
+            DerivedRole::LineSubtle
+            | DerivedRole::SuccessBorder
+            | DerivedRole::WarningBorder
+            | DerivedRole::ErrorStrong
+            | DerivedRole::ErrorBorder
+            | DerivedRole::InfoBorder
+            | DerivedRole::Danger
+            | DerivedRole::DangerStrong
+            | DerivedRole::DangerBorder
+            | DerivedRole::PublicationLineSubtle
+            | DerivedRole::Quotation => window_text,
+            _ => transparent,
+        });
+        Self {
+            base,
+            shared,
+            publication,
+            derived,
+            contrast: Some(colors),
+        }
+    }
+
+    /// The Windows contrast colors when this is the contrast treatment.
+    pub fn system_contrast_colors(&self) -> Option<ContrastColors> {
+        self.contrast
     }
 
     pub fn base(&self) -> BuiltinTheme {

@@ -7,7 +7,7 @@ use views::{EpubDropBounds, FileInput, FileInputResult, HostWindow, WindowKind};
 
 use crate::native_drop::{self, Event};
 use crate::native_input::{self, Picker};
-use crate::window_geometry::hwnd;
+use archeion::native_window::hwnd;
 
 use super::{Host, OpenOrigin, open_external};
 

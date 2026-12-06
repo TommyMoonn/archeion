@@ -1,8 +1,8 @@
 use std::{cell::Cell, io, mem::size_of, ptr::null_mut, rc::Rc};
 
+use archeion::native_window::hwnd;
 use domain::preferences::WindowPlacement;
 use gpui::Window;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -96,15 +96,6 @@ impl Geometry {
 
     pub(crate) fn request_close(window: &Window) -> io::Result<()> {
         post(hwnd(window)?, WM_CLOSE)
-    }
-}
-
-pub(crate) fn hwnd(window: &Window) -> io::Result<HWND> {
-    let native = HasWindowHandle::window_handle(window)
-        .map_err(|error| io::Error::other(error.to_string()))?;
-    match native.as_raw() {
-        RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get() as HWND),
-        _ => Err(io::Error::other("Expected a Windows window handle")),
     }
 }
 

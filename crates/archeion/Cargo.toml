@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
+ui = { path = "../ui" }
 views.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -38,6 +39,7 @@ windows = { version = "=0.62.2", features = [
 windows-core = "=0.62.2"
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Globalization",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -58,6 +60,5 @@ installed = []
 [target.'cfg(windows)'.dev-dependencies]
 renderer = { path = "../renderer" }
 tempfile = "=3.27.0"
-ui = { path = "../ui" }
 windows = { version = "=0.62.2", features = ["Win32_System_Variant", "Win32_UI_Accessibility"] }
-windows-sys = { version = "=0.61.2", features = ["Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_Xps", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse"] }
