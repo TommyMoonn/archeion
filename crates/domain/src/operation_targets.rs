@@ -1,8 +1,10 @@
 //! Windows filesystem authorization for archive and explicitly selected targets.
 
 mod epub_operations;
+mod recycle;
 
 pub use epub_operations::{EpubEffect, EpubOperations, EpubOutcome, EpubSettlement};
+pub use recycle::{NotRecycled, RecycleOutcome};
 
 use std::{
     ffi::{OsStr, OsString},

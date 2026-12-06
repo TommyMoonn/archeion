@@ -10,6 +10,8 @@ mod protection;
 mod xml;
 
 pub use container::{Container, MAX_LOCAL_EPUB_BYTES, ResourceReadError, resolve};
+#[cfg(windows)]
+pub use local_file::open as open_local_file;
 pub use metadata::SourceMetadata;
 pub use navigation::{
     Navigation, NavigationEntry, NavigationIssue, NavigationTarget, ReferenceProblem,

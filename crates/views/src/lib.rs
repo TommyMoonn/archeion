@@ -1,12 +1,8 @@
 //! Native feature views and window roots.
 
-use gpui::{Context, IntoElement, ParentElement, Render, Window, div};
+mod host_window;
 
-/// The initial native workspace window.
-pub struct Workspace;
-
-impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child("Archeion")
-    }
-}
+pub use host_window::{
+    EpubDropBounds, FileInput, FileInputResult, HostWindow, StandaloneSource, WindowContent,
+    WindowKind, WindowSetting,
+};

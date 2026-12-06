@@ -58,9 +58,10 @@ files, and build output directories. Use the commands below for GPUI work.
 The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
 Both use the root toolchain and the Windows x64 target with the same Cargo
 features and locked dependency resolution. Use a Windows desktop session for
-the startup smoke. It builds the release executable, opens its Archeion window,
-closes it through the window handle, and checks the exit status. The smoke runs
-once and records the executable checksum.
+the startup smoke. It builds and hashes the production release executable, then
+drives an optimized host harness with a disposable preference store and instance
+identity. The smoke verifies single-instance startup, standalone EPUB
+activation, and shutdown with real windows.
 
 For focused runs, append one of the CI scopes to the direct command.
 
@@ -68,10 +69,12 @@ For focused runs, append one of the CI scopes to the direct command.
 | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, and Clippy with warnings denied. |
 | `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                  |
-| `WindowsSmoke` | Locked release build and real Windows startup and close.                                                  |
+| `WindowsSmoke` | Locked release build and optimized real-window startup and shutdown tests in a disposable profile.       |
 
-The scaffold has a required startup smoke. Native Rust behavioral suites become
-required as their owning phases introduce them. Run interactive keyboard, IME,
+To exercise the native launch arguments from a development shell, run
+`cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
+The native host also accepts a single EPUB path or a local `file:` URL. Use
+`-Scope WindowsSmoke` for the disposable test workflow. Run interactive keyboard, IME,
 accessibility, performance, packaging, and signing checks separately when they apply.
 
 ### Prepare and verify offline

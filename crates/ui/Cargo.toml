@@ -8,3 +8,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+gpui.workspace = true
+unicode-segmentation = "=1.13.3"
