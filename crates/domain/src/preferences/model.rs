@@ -1,8 +1,9 @@
-use std::{collections::HashSet, ffi::OsStr, io};
+use std::{collections::HashSet, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::durable_commit::Revision;
+pub use crate::theme::BuiltinTheme;
+use crate::{durable_commit::Revision, theme::valid_theme_id};
 
 use super::shortcuts::{ShortcutChange, ShortcutOverrides, ShortcutRevisions};
 
@@ -16,7 +17,6 @@ macro_rules! choices {
 
 choices! {
     StartupBehavior { OpenLastArchive, ShowArchiveManager },
-    BuiltinTheme { Dark, Light },
     IconFamily { Lucide, Tabler, Phosphor, Iconoir, Reicon },
     Density { Comfortable, Compact },
     BookView { Grid, List },
@@ -378,18 +378,6 @@ impl Preferences {
 
 fn normalized_label(label: &str) -> bool {
     !label.is_empty() && label.trim() == label && !label.chars().any(char::is_control)
-}
-
-fn valid_theme_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    (3..=64).contains(&bytes.len())
-        && bytes
-            .first()
-            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
-        })
-        && crate::operation_targets::validate_name(OsStr::new(id)).is_ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
