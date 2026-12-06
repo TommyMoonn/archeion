@@ -210,7 +210,7 @@ fn a_utility_window_takes_focus_and_returns_it_to_its_invoking_control() {
 
 /// Windows reports keyboard focus only inside the foreground window, which the
 /// host can take only while no one else is using the desktop.
-fn in_foreground(window: HWND) {
+pub(super) fn in_foreground(window: HWND) {
     wait_for(
         "the host window in the foreground (needs an idle or dedicated interactive desktop)",
         // SAFETY: Reads the current foreground window handle.
@@ -248,7 +248,7 @@ impl Switch {
     }
 }
 
-fn focused(window: HWND, label: &str) -> bool {
+pub(super) fn focused(window: HWND, label: &str) -> bool {
     with_named_element(window, label, |element| unsafe {
         element
             .CurrentHasKeyboardFocus()

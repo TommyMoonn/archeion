@@ -56,5 +56,8 @@ windows-sys = { version = "=0.61.2", features = [
 installed = []
 
 [target.'cfg(windows)'.dev-dependencies]
+renderer = { path = "../renderer" }
 tempfile = "=3.27.0"
+ui = { path = "../ui" }
 windows = { version = "=0.62.2", features = ["Win32_System_Variant", "Win32_UI_Accessibility"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse"] }

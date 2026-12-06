@@ -36,6 +36,7 @@ use windows_sys::Win32::{
 use super::*;
 
 mod accessibility;
+mod text;
 
 const TEST_ROOT: &str = "ARCHEION_HOST_TEST_ROOT";
 const TEST_ID: &str = "ARCHEION_HOST_TEST_ID";
