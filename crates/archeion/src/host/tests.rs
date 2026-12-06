@@ -35,6 +35,8 @@ use windows_sys::Win32::{
 
 use super::*;
 
+mod accessibility;
+
 const TEST_ROOT: &str = "ARCHEION_HOST_TEST_ROOT";
 const TEST_ID: &str = "ARCHEION_HOST_TEST_ID";
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -61,6 +63,20 @@ pub(super) fn wait_for_job(name: &str) -> io::Result<bool> {
         thread::sleep(Duration::from_millis(10));
     }
     Ok(true)
+}
+
+/// Counts every request a view delivers to its owner, including requests the
+/// owner then refuses, so tests observe the control's own activation.
+pub(super) fn record_activation(name: &str) {
+    if let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from) {
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(root.join(format!("{name}-activations")))
+            .and_then(|mut log| log.write_all(b"."))
+            .unwrap();
+    }
 }
 
 pub(super) fn record_placement_write_completion() {
@@ -234,7 +250,7 @@ fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, P
                 .is_empty())
         .then_some(())
     });
-    invoke_ready_button(settings, "Remember window size and position: Off");
+    toggle_ready_switch(settings, "Remember window size and position");
     wait_for("preference write entered its worker", || {
         root.path()
             .join("placement-write-started")
@@ -278,7 +294,7 @@ fn settings_write_survives_closing_and_reopening_its_origin() {
             .first()
             .copied()
     });
-    invoke_ready_button(settings, "Remember window size and position: Off");
+    toggle_ready_switch(settings, "Remember window size and position");
     wait_for("preference write entered its worker", || {
         root.path()
             .join("placement-write-started")
@@ -341,7 +357,7 @@ fn reopened_settings_shows_a_failure_after_its_origin_closed() {
             .first()
             .copied()
     });
-    invoke_ready_button(settings, "Remember window size and position: Off");
+    toggle_ready_switch(settings, "Remember window size and position");
     wait_for("preference write started", || {
         root.path()
             .join("placement-write-started")
@@ -1013,6 +1029,16 @@ fn invoke_ready_button(window: HWND, label: &str) {
             button.GetCurrentPatternAs(UIA_InvokePatternId).ok()?;
         invoke.Invoke().unwrap();
         Some(())
+    });
+}
+
+fn toggle_ready_switch(window: HWND, label: &str) {
+    use windows::Win32::UI::Accessibility::{IUIAutomationTogglePattern, UIA_TogglePatternId};
+
+    with_named_element(window, label, |switch| unsafe {
+        let toggle: IUIAutomationTogglePattern =
+            switch.GetCurrentPatternAs(UIA_TogglePatternId).ok()?;
+        toggle.Toggle().ok()
     });
 }
 

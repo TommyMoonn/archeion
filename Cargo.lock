@@ -4696,6 +4696,9 @@ dependencies = [
 [[package]]
 name = "ui"
 version = "0.1.0"
+dependencies = [
+ "gpui",
+]
 
 [[package]]
 name = "unicode-bidi"
@@ -4847,6 +4850,7 @@ version = "0.1.0"
 dependencies = [
  "epub",
  "gpui",
+ "ui",
 ]
 
 [[package]]

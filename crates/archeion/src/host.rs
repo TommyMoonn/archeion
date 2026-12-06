@@ -680,6 +680,8 @@ fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) {
 }
 
 fn change_window_setting(action: WindowSetting, cx: &mut App) {
+    #[cfg(test)]
+    tests::record_activation("window-setting");
     let host = cx.global::<Host>();
     if host.placement_busy || host.placement_prompt {
         return;

@@ -2,9 +2,10 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use epub::Publication;
 use gpui::{
-    AccessibleAction, App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div,
+    App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Render, StatefulInteractiveElement, Styled, Window, canvas, div,
 };
+use ui::{Control, FocusModality};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
@@ -110,6 +111,7 @@ pub struct HostWindow {
     content: WindowContent,
     open: fn(WindowKind, &mut Window, &mut App),
     navigation: FocusHandle,
+    modality: FocusModality,
     utilities: Vec<(WindowKind, FocusHandle)>,
     window_settings: Option<[FocusHandle; 2]>,
     placement_error: Option<&'static str>,
@@ -180,6 +182,7 @@ impl HostWindow {
             content,
             open,
             navigation,
+            modality: FocusModality::default(),
             utilities,
         }
     }
@@ -273,8 +276,10 @@ impl HostWindow {
     }
 }
 
+const BUSY: Option<&str> = Some("Unavailable while an operation is in progress.");
+
 impl Render for HostWindow {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let text = match &self.content {
             WindowContent::Workspace | WindowContent::ArchiveManager { .. } => "No archive is open.".into(),
             WindowContent::StartupFailed => {
@@ -289,8 +294,27 @@ impl Render for HostWindow {
             WindowContent::Standalone(_) => "Reading is unavailable in this build.".into(),
         };
         let open = self.open;
-        div()
-            .id("host-window")
+        let modality = &self.modality;
+        let button = |id: &'static str,
+                      label: &'static str,
+                      focus: &FocusHandle,
+                      busy: bool,
+                      activate: Activate| {
+            ui::button(
+                Control {
+                    id,
+                    label: label.into(),
+                    description: None,
+                    focus,
+                    unavailable: BUSY.filter(|_| busy),
+                },
+                modality,
+                window,
+                activate,
+            )
+        };
+        modality
+            .track(div().id("host-window"))
             .track_focus(&self.navigation)
             .tab_group()
             .size_full()
@@ -310,7 +334,7 @@ impl Render for HostWindow {
                     cx.stop_propagation();
                 }
             })
-            .child(div().child(text))
+            .child(gpui::text!(id = "window-message", text))
             .children(self.utilities.iter().map(|(kind, focus)| {
                 let kind = *kind;
                 let label = if kind == WindowKind::Main {
@@ -318,9 +342,13 @@ impl Render for HostWindow {
                 } else {
                     kind.title()
                 };
-                host_button(label, label, focus, false, move |window, cx| {
-                    open(kind, window, cx)
-                })
+                button(
+                    label,
+                    label,
+                    focus,
+                    false,
+                    Box::new(move |window, cx| open(kind, window, cx)),
+                )
             }))
             .children(self.file_controls.iter().filter_map(|controls| {
                 let WindowContent::ArchiveManager {
@@ -332,11 +360,11 @@ impl Render for HostWindow {
                 let input = *input;
                 let drop_bounds = Rc::clone(drop_bounds);
                 let busy = controls.busy;
-                let [epub, folder, paste, copy, show] = &controls
-                    .focus
-                    .each_ref()
-                    .map(|focus| focus.clone().tab_stop(!busy));
+                let [epub, folder, paste, copy, show] = &controls.focus;
                 let accepts_drop = controls.drop_available && !busy;
+                let action = |request: fn() -> FileInput| -> Activate {
+                    Box::new(move |window, cx| input(request(), window, cx))
+                };
                 Some(
                     div()
                         .flex()
@@ -367,14 +395,12 @@ impl Render for HostWindow {
                                     .top_0()
                                     .left_0(),
                                 )
-                                .child(host_button(
+                                .child(button(
                                     "open-epub",
                                     "Open EPUB",
                                     epub,
                                     busy,
-                                    move |window, cx| {
-                                        input(FileInput::PickEpub, window, cx);
-                                    },
+                                    action(|| FileInput::PickEpub),
                                 ))
                                 .children(controls.drop_available.then(|| {
                                     div()
@@ -383,35 +409,29 @@ impl Render for HostWindow {
                                         .child(gpui::text!("Or drop one EPUB here."))
                                 })),
                         )
-                        .child(host_button(
+                        .child(button(
                             "choose-folder",
                             "Choose folder",
                             folder,
                             busy,
-                            move |window, cx| {
-                                input(FileInput::PickFolder, window, cx);
-                            },
+                            action(|| FileInput::PickFolder),
                         ))
-                        .child(host_button(
+                        .child(button(
                             "paste-folder",
                             "Paste folder path",
                             paste,
                             busy,
-                            move |window, cx| {
-                                input(FileInput::PasteFolder, window, cx);
-                            },
+                            action(|| FileInput::PasteFolder),
                         ))
                         .child(
                             div()
                                 .children(controls.folder.is_some().then(|| {
-                                    host_button(
+                                    button(
                                         "copy-folder",
                                         "Copy folder path",
                                         copy,
                                         busy,
-                                        move |window, cx| {
-                                            input(FileInput::CopyFolder, window, cx);
-                                        },
+                                        action(|| FileInput::CopyFolder),
                                     )
                                 }))
                                 .children(controls.folder.is_none().then(|| {
@@ -421,12 +441,12 @@ impl Render for HostWindow {
                         .child(
                             div()
                                 .children(controls.folder.is_some().then(|| {
-                                    host_button(
+                                    button(
                                         "show-folder",
                                         "Open in Explorer",
                                         show,
                                         busy,
-                                        move |window, cx| input(FileInput::OpenFolder, window, cx),
+                                        action(|| FileInput::OpenFolder),
                                     )
                                 }))
                                 .children(controls.folder.is_none().then(|| {
@@ -436,15 +456,10 @@ impl Render for HostWindow {
                         .child(div().min_h_6().children(controls.folder.iter().map(|path| {
                             gpui::text!(id = "selected-folder", path.display().to_string())
                         })))
-                        .child(
-                            div()
-                                .id("file-input-feedback")
-                                .min_h_6()
-                                .role(Role::Status)
-                                .children(controls.status.iter().map(|status| {
-                                    gpui::text!(id = "file-input-message", status.clone())
-                                })),
-                        ),
+                        .child(ui::status(
+                            "file-input-feedback",
+                            controls.status.clone().map(Into::into),
+                        )),
                 )
             }))
             .children(self.website.iter().filter_map(|website| {
@@ -453,24 +468,19 @@ impl Render for HostWindow {
                 };
                 Some(
                     div()
-                        .child(host_button(
+                        .child(button(
                             "open-website",
                             "Open Archeion website",
                             &website.focus,
                             website.opening,
-                            open_website,
+                            Box::new(open_website),
                         ))
-                        .child(
-                            div()
-                                .id("website-feedback")
-                                .min_h_6()
-                                .role(Role::Status)
-                                .children(
-                                    website
-                                        .failed
-                                        .then_some("Could not open the website. Try again."),
-                                ),
-                        ),
+                        .child(ui::status(
+                            "website-feedback",
+                            website
+                                .failed
+                                .then_some("Could not open the website. Try again.".into()),
+                        )),
                 )
             }))
             .children(self.window_settings.iter().filter_map(|[toggle, reset]| {
@@ -483,78 +493,39 @@ impl Render for HostWindow {
                 else {
                     return None;
                 };
-                let label = if remember_placement {
-                    "Remember window size and position: On"
-                } else {
-                    "Remember window size and position: Off"
-                };
                 Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .child(host_button(
-                            "remember-placement",
-                            label,
-                            toggle,
-                            placement_busy,
+                    ui::group("window-behavior", "Window behavior")
+                        .child(ui::switch(
+                            Control {
+                                id: "remember-placement",
+                                label: "Remember window size and position".into(),
+                                description: Some(
+                                    "Restores the previous window layout when supported.",
+                                ),
+                                focus: toggle,
+                                unavailable: BUSY.filter(|_| placement_busy),
+                            },
+                            remember_placement,
+                            modality,
+                            window,
                             move |_, cx| change_window_setting(WindowSetting::ToggleRemember, cx),
                         ))
-                        .child(host_button(
+                        .child(button(
                             "reset-placement",
                             "Reset window",
                             reset,
                             placement_busy,
-                            move |_, cx| change_window_setting(WindowSetting::Reset, cx),
+                            Box::new(move |_, cx| change_window_setting(WindowSetting::Reset, cx)),
                         ))
-                        .child(
-                            div()
-                                .id("window-setting-feedback")
-                                .role(Role::Status)
-                                .children(
-                                    self.placement_error
-                                        .or(placement_busy.then_some("Saving window settings…"))
-                                        .map(|message| {
-                                            gpui::text!(id = "window-setting-message", message)
-                                        }),
-                                ),
-                        ),
+                        .child(ui::status(
+                            "window-setting-feedback",
+                            self.placement_error
+                                .or(placement_busy.then_some("Saving window settings…"))
+                                .map(Into::into),
+                        )),
                 )
             }))
     }
 }
 
-fn host_button(
-    id: &'static str,
-    label: &'static str,
-    focus: &FocusHandle,
-    disabled: bool,
-    activate: impl Fn(&mut Window, &mut App) + Copy + 'static,
-) -> impl IntoElement {
-    let button = div()
-        .id(id)
-        .track_focus(focus)
-        .role(Role::Button)
-        .aria_label(label)
-        .p_2()
-        .rounded_sm()
-        .border_2()
-        .border_color(gpui::transparent_black())
-        .focus_visible(|style| style.border_color(gpui::black()))
-        .child(label);
-    if disabled {
-        return button.aria_description("Unavailable while an operation is in progress.");
-    }
-    button
-        .cursor_pointer()
-        .on_click(move |_, window, cx| activate(window, cx))
-        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            activate(window, cx)
-        })
-        .on_key_down(move |event, window, cx| {
-            if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                activate(window, cx);
-                cx.stop_propagation();
-            }
-        })
-}
+type Activate = Box<dyn Fn(&mut Window, &mut App)>;
