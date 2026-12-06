@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "id": "archeion-sepia",
+  "name": "Archeion Sepia",
+  "author": "Khoa Luong",
+  "description": "Warm paper tones with umber text and accents, built from the former Reader Sepia colors.",
+  "base": "light",
+  "app": {
+    "canvas": "#EEE5D2",
+    "canvasDeep": "#DDD0B6",
+    "surface": "#F8F2E5",
+    "surfaceRaised": "#F5EEDF",
+    "surfaceHover": "#E7DCC5",
+    "frame": "#E8DDC7",
+    "sidebar": "#E4D8C0",
+    "main": "#F1E9D8",
+    "mainRaised": "#F4EDDE",
+    "line": "#D1C2A7",
+    "lineStrong": "#B5A385",
+    "text": "#4B4033",
+    "textStrong": "#2E271F",
+    "muted": "#625140",
+    "mutedSoft": "#93806A",
+    "accent": "#7A5A36",
+    "accentStrong": "#5A4024",
+    "focus": "#765F43",
+    "success": "#4D7144",
+    "warning": "#835B19",
+    "error": "#9A3D4A",
+    "info": "#386C70"
+  },
+  "publication": {
+    "background": "#EEE5D2",
+    "surface": "#E4D8C0",
+    "text": "#4B4033",
+    "muted": "#6D5A47",
+    "danger": "#8F3F47",
+    "link": "#5A4024",
+    "selection": "#DCCBA8"
+  }
+}

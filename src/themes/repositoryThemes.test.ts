@@ -15,13 +15,14 @@ const ids = [
 ];
 
 describe("official repository themes", () => {
+  // `native/` holds the native app's version 2 packages, which this app rejects.
   it("publishes only the five approved optional packages alongside built-ins", () => {
     expect(
       readdirSync(themesRoot, { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => entry.name)
         .sort(),
-    ).toEqual([...ids, "built-in"]);
+    ).toEqual([...ids, "built-in", "native"]);
   });
 
   it.each(ids)("validates and audits application and Reader colors for %s", (id) => {

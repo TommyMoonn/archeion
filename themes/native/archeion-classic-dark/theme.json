@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 2,
+  "id": "archeion-classic-dark",
+  "name": "Archeion Classic Dark",
+  "author": "Khoa Luong",
+  "description": "The previous built-in dark application and reader palette.",
+  "base": "dark",
+  "app": {
+    "canvas": "#171717",
+    "canvasDeep": "#121213",
+    "surface": "#1D1D1F",
+    "surfaceRaised": "#242427",
+    "surfaceHover": "#29292D",
+    "frame": "#151516",
+    "sidebar": "#151516",
+    "main": "#1B1B1D",
+    "mainRaised": "#222225",
+    "line": "#303034",
+    "lineStrong": "#414147",
+    "text": "#D6D3D9",
+    "textStrong": "#EBE8EF",
+    "muted": "#BAB7BD",
+    "mutedSoft": "#6F6D73",
+    "accent": "#8FC1E3",
+    "accentStrong": "#B8D9EF",
+    "focus": "#C9C4EF",
+    "success": "#A0CDB0",
+    "warning": "#D1AD68",
+    "error": "#D9707E",
+    "info": "#83BDC9"
+  },
+  "publication": {
+    "background": "#171717",
+    "surface": "#1D1D1F",
+    "text": "#D6D3D9",
+    "danger": "#E77F8C",
+    "link": "#B8D9EF",
+    "selection": "#243240"
+  }
+}

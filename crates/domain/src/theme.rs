@@ -33,8 +33,9 @@ pub use appearance::{
 pub use color::Color;
 pub use contrast::{ContrastCheck, ContrastSubject, contrast_checks};
 pub use manifest::{
-    MAX_MANIFEST_BYTES, SCHEMA_VERSION, ThemeDiagnostic, ThemeDiagnosticCode, ThemeManifest,
-    parse_manifest, valid_theme_id,
+    ImportNotice, LEGACY_SCHEMA_VERSION, MAX_MANIFEST_BYTES, SCHEMA_VERSION, ThemeDiagnostic,
+    ThemeDiagnosticCode, ThemeImport, ThemeManifest, import_manifest, parse_manifest,
+    valid_theme_id,
 };
 
 use serde::{Deserialize, Serialize};
