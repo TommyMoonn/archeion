@@ -93,6 +93,10 @@ impl Geometry {
     pub(crate) fn reset(window: &Window) -> io::Result<()> {
         post(hwnd(window)?, APPLY_GEOMETRY)
     }
+
+    pub(crate) fn request_close(window: &Window) -> io::Result<()> {
+        post(hwnd(window)?, WM_CLOSE)
+    }
 }
 
 pub(crate) fn hwnd(window: &Window) -> io::Result<HWND> {

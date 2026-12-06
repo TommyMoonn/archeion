@@ -1,11 +1,20 @@
-use std::{cell::Cell, collections::HashMap, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    io,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use archeion::system_appearance::SystemAppearance;
 use domain::preferences::{
     PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
 };
 use gpui::{
-    App, AppContext, AsyncApp, DisplayId, Global, Window, WindowHandle, WindowId, WindowOptions,
+    AnyWindowHandle, App, AppContext, AsyncApp, DisplayId, Global, QuitMode, Task, Window,
+    WindowHandle, WindowId, WindowOptions,
 };
 use views::{HostWindow, StandaloneSource, WindowContent, WindowKind, WindowSetting};
 
@@ -18,6 +27,13 @@ mod file_input;
 #[cfg(test)]
 mod tests;
 
+const CLOSE_WRITE_WAIT: Duration = Duration::from_secs(5);
+
+struct PendingClose {
+    window: AnyWindowHandle,
+    deadline: Option<Task<()>>,
+}
+
 struct Services {
     store: Arc<PreferencesStore>,
     preferences: Preferences,
@@ -29,14 +45,28 @@ struct Host {
     readers: HashMap<FileIdentity, Option<WindowHandle<HostWindow>>>,
     placement_busy: bool,
     placement_prompt: bool,
+    placement_error: Option<&'static str>,
+    deferred_close: Option<PendingClose>,
+    file_input_owner: Option<WindowId>,
+    website_owner: Option<WindowId>,
     picker_owner: Option<WindowId>,
-    archive_drop_owner: Option<WindowId>,
+    archive_drop: Option<(WindowId, Task<()>)>,
+    exiting: bool,
     text_scale: f32,
+    text_scale_task: Option<Task<()>>,
     appearance_changes: async_channel::Sender<()>,
     _system_appearance: gpui::Task<()>,
 }
 
 impl Global for Host {}
+
+impl Host {
+    fn closing(&self) -> bool {
+        self.exiting
+            || (self.deferred_close.is_some()
+                && self.windows.len() + self.readers.values().flatten().count() == 1)
+    }
+}
 
 pub(crate) fn run(
     identity: &str,
@@ -50,6 +80,7 @@ pub(crate) fn run(
     let started = Rc::new(Cell::new(None));
     let started_in_app = Rc::clone(&started);
     gpui_platform::application().run(move |cx| {
+        cx.set_quit_mode(QuitMode::Explicit);
         let services = cx.background_spawn(async move {
             let store = open_preferences()?;
             let preferences = store.read()?;
@@ -58,7 +89,7 @@ pub(crate) fn run(
                 preferences,
             })
         });
-        cx.on_window_closed(retire_window).detach();
+        cx.on_window_closed(window_closed).detach();
         cx.spawn(async move |cx| {
             let services = services.await;
             let initialized = services.is_ok();
@@ -73,9 +104,15 @@ pub(crate) fn run(
                     readers: HashMap::new(),
                     placement_busy: false,
                     placement_prompt: false,
+                    placement_error: None,
+                    deferred_close: None,
+                    file_input_owner: None,
+                    website_owner: None,
                     picker_owner: None,
-                    archive_drop_owner: None,
+                    archive_drop: None,
+                    exiting: false,
                     text_scale: 1.0,
+                    text_scale_task: None,
                     appearance_changes,
                     _system_appearance: appearance,
                 });
@@ -143,17 +180,56 @@ fn retire_window(cx: &mut App, closed: WindowId) {
         .retain(|_, handle| handle.window_id() != closed);
     host.readers
         .retain(|_, handle| handle.is_none_or(|handle| handle.window_id() != closed));
+    if host
+        .archive_drop
+        .as_ref()
+        .is_some_and(|(owner, _)| *owner == closed)
+    {
+        host.archive_drop = None;
+    }
+    if host
+        .deferred_close
+        .as_ref()
+        .is_some_and(|close| close.window.window_id() == closed)
+    {
+        host.deferred_close = None;
+    }
+    if host.windows.is_empty() && host.readers.values().all(Option::is_none) {
+        host.exiting = true;
+    }
+}
+
+fn window_closed(cx: &mut App, closed: WindowId) {
+    retire_window(cx, closed);
+    quit_if_settled(cx);
+}
+
+fn quit_if_settled(cx: &mut App) {
+    let host = cx.global::<Host>();
+    if host.exiting && !host.placement_busy && cx.windows().is_empty() {
+        cx.quit();
+    }
 }
 
 fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
     let id = window.window_handle().window_id();
     window.on_window_should_close(cx, move |window, cx| {
         let host = cx.global::<Host>();
-        if host.picker_owner == Some(id)
-            || (host.placement_busy
-                && host.windows.len() + host.readers.values().flatten().count() == 1)
-        {
+        if host.picker_owner == Some(id) {
             return false;
+        }
+        if host.placement_busy
+            && (main.is_some() || host.windows.len() + host.readers.values().flatten().count() == 1)
+        {
+            defer_close_for_write(window.window_handle(), cx);
+            return false;
+        }
+        if host
+            .deferred_close
+            .as_ref()
+            .is_some_and(|close| close.window.window_id() == id)
+        {
+            cx.global_mut::<Host>().deferred_close = None;
         }
         if let Some(geometry) = &main
             && !prepare_main_close(geometry, window, cx)
@@ -176,7 +252,7 @@ fn start_text_scale(cx: &mut App) {
         }
     };
     cx.global_mut::<Host>().text_scale = scale.factor();
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         while changes.recv().await.is_ok() {
             let factor = scale.factor();
             cx.update(|cx| {
@@ -198,8 +274,8 @@ fn start_text_scale(cx: &mut App) {
                 }
             });
         }
-    })
-    .detach();
+    });
+    cx.global_mut::<Host>().text_scale_task = Some(task);
 }
 
 fn apply_text_scale(window: &mut Window, factor: f32) {
@@ -212,16 +288,36 @@ fn open_website(window: &mut Window, cx: &mut App) {
     let Some(&owner) = cx.global::<Host>().windows.get(&WindowKind::About) else {
         return;
     };
-    if owner.window_id() != id
-        || !owner
-            .update(cx, |view, _, cx| view.begin_website(cx))
-            .unwrap_or(false)
+    if cx.global::<Host>().closing()
+        || cx.global::<Host>().website_owner.is_some()
+        || owner.window_id() != id
     {
         return;
     }
+    cx.global_mut::<Host>().website_owner = Some(id);
     cx.spawn(async move |cx| {
+        let accepted = cx.update(|cx| {
+            let host = cx.global::<Host>();
+            if host.closing()
+                || host.windows.get(&WindowKind::About) != Some(&owner)
+                || !owner
+                    .update(cx, |view, _, cx| view.begin_website(cx))
+                    .unwrap_or(false)
+            {
+                finish_website(id, false, cx);
+                return false;
+            }
+            true
+        });
+        if !accepted {
+            return;
+        }
         let result = cx
             .background_spawn(async {
+                #[cfg(test)]
+                if tests::wait_for_job("website")? {
+                    return Ok(());
+                }
                 archeion::shell::open_confirmed_http("https://tommymoonn.github.io/archeion/")
             })
             .await;
@@ -229,10 +325,19 @@ fn open_website(window: &mut Window, cx: &mut App) {
             eprintln!("Could not open the Archeion website: {error}");
         }
         cx.update(|cx| {
-            let _ = owner.update(cx, |view, _, cx| view.finish_website(result.is_err(), cx));
+            finish_website(id, result.is_err(), cx);
         });
     })
     .detach();
+}
+
+fn finish_website(id: WindowId, failed: bool, cx: &mut App) {
+    let host = cx.global_mut::<Host>();
+    host.website_owner = None;
+    if let Some(owner) = host.windows.get(&WindowKind::About).copied() {
+        let failed = owner.window_id() == id && failed;
+        let _ = owner.update(cx, |view, _, cx| view.finish_website(failed, cx));
+    }
 }
 
 fn prepare_main_close(geometry: &Geometry, window: &mut Window, cx: &mut App) -> bool {
@@ -258,8 +363,11 @@ fn prepare_main_close(geometry: &Geometry, window: &mut Window, cx: &mut App) ->
     };
     let store = Arc::clone(&services.store);
     cx.global_mut::<Host>().placement_busy = true;
-    project_settings(cx, None);
+    defer_close_for_write(window.window_handle(), cx);
+    project_settings(cx);
     let task = cx.background_spawn(async move {
+        #[cfg(test)]
+        tests::wait_for_placement_write_permission()?;
         let current = store.snapshot()?;
         if !current.values().remember_window_placement {
             return Ok(None);
@@ -267,34 +375,40 @@ fn prepare_main_close(geometry: &Geometry, window: &mut Window, cx: &mut App) ->
         current.update(PreferenceChange::WindowPlacement(Some(placement)))?;
         Ok(Some(placement))
     });
-    window
-        .spawn(cx, async move |cx| {
-            let result = task.await;
-            cx.update(|window, cx| {
-                cx.global_mut::<Host>().placement_busy = false;
-                match result {
-                    Ok(saved) => {
-                        if let Ok(services) = &mut cx.global_mut::<Host>().services {
-                            services.preferences.remember_window_placement = saved.is_some();
-                            services.preferences.window_placement = saved;
-                        }
-                        retire_window(cx, window.window_handle().window_id());
-                        window.remove_window();
+    let owner = window.window_handle();
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            cx.global_mut::<Host>().placement_busy = false;
+            let success = result.is_ok();
+            match result {
+                Ok(saved) => {
+                    if let Ok(services) = &mut cx.global_mut::<Host>().services {
+                        services.preferences.remember_window_placement = saved.is_some();
+                        services.preferences.window_placement = saved;
                     }
-                    Err(error) => report_main_placement_failure(window, cx, error),
                 }
-                project_settings(cx, None);
-            })
-            .ok();
-        })
-        .detach();
+                Err(error) => {
+                    // Main cannot close while this write runs, so the owner is still open even
+                    // when the close deadline already expired.
+                    let _ = owner.update(cx, |_, window, cx| {
+                        report_main_placement_failure(window, cx, error);
+                    });
+                }
+            }
+            project_settings(cx);
+            complete_pending_close(cx, success);
+            quit_if_settled(cx);
+        });
+    })
+    .detach();
     false
 }
 
 fn report_main_placement_failure(window: &mut Window, cx: &mut App, error: io::Error) {
     eprintln!("Could not save Main window placement: {error}");
     cx.global_mut::<Host>().placement_prompt = true;
-    project_settings(cx, None);
+    project_settings(cx);
     let dialog = window.prompt(
         gpui::PromptLevel::Warning,
         "Could not save window placement",
@@ -314,7 +428,7 @@ fn report_main_placement_failure(window: &mut Window, cx: &mut App, error: io::E
                     retire_window(cx, window.window_handle().window_id());
                     window.remove_window();
                 }
-                project_settings(cx, None);
+                project_settings(cx);
             })
             .ok();
         })
@@ -322,12 +436,9 @@ fn report_main_placement_failure(window: &mut Window, cx: &mut App, error: io::E
 }
 
 fn check_warm_activation(cx: &App, deadline: Option<Instant>) -> Result<(), Failure> {
-    // GPUI has scheduled quit when the last window closes. An already queued
-    // activation or an EPUB inspection can finish before Windows delivers it.
     let host = cx.global::<Host>();
     if let Some(deadline) = deadline
-        && (Instant::now() >= deadline
-            || (host.windows.is_empty() && host.readers.values().all(Option::is_none)))
+        && (Instant::now() >= deadline || host.closing())
     {
         return Err(Failure::Unavailable);
     }
@@ -347,7 +458,9 @@ impl OpenOrigin {
             Self::Cold => Ok(()),
             Self::Warm(deadline) => check_warm_activation(cx, Some(deadline)),
             Self::Selection(owner)
-                if cx.global::<Host>().windows.get(&WindowKind::ArchiveManager) == Some(&owner) =>
+                if !cx.global::<Host>().closing()
+                    && cx.global::<Host>().windows.get(&WindowKind::ArchiveManager)
+                        == Some(&owner) =>
             {
                 Ok(())
             }
@@ -472,6 +585,9 @@ fn focus_startup_window(cx: &mut App) -> bool {
 }
 
 fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
+    if cx.global::<Host>().closing() {
+        return false;
+    }
     if let Some(handle) = cx.global::<Host>().windows.get(&kind).copied()
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -498,16 +614,19 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
             scan_on_startup: services.preferences.scan_on_startup,
             remember_placement: services.preferences.remember_window_placement,
             placement_busy: host.placement_busy || host.placement_prompt,
+            placement_error: host.placement_error,
             change_window_setting,
         },
         (WindowKind::ArchiveManager, Ok(_)) => WindowContent::ArchiveManager {
             input: file_input::request_file_input,
             drop_bounds: Default::default(),
+            input_busy: host.file_input_owner.is_some(),
         },
         (WindowKind::ThemeManager, Ok(_)) => WindowContent::ThemeManager,
         (WindowKind::About, Ok(_)) => WindowContent::About {
             version: env!("CARGO_PKG_VERSION"),
             open_website,
+            website_busy: host.website_owner.is_some(),
         },
         (_, Err(_)) => return false,
     };
@@ -544,7 +663,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
                 file_input::track_epub_drop(handle, bounds, cx);
             }
             if kind == WindowKind::Settings && cx.global::<Host>().placement_prompt {
-                project_settings(cx, None);
+                project_settings(cx);
             }
             cx.activate(true);
             true
@@ -579,14 +698,21 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
         WindowSetting::Reset => (false, PreferenceChange::Reset(PreferenceGroup::Window)),
     };
     let store = Arc::clone(&services.store);
-    cx.global_mut::<Host>().placement_busy = true;
-    cx.defer(|cx| project_settings(cx, None));
-    let task = cx.background_spawn(async move { store.update(change) });
+    let host = cx.global_mut::<Host>();
+    host.placement_busy = true;
+    host.placement_error = None;
+    cx.defer(project_settings);
+    let task = cx.background_spawn(async move {
+        #[cfg(test)]
+        tests::wait_for_placement_write_permission()?;
+        store.update(change)
+    });
     cx.spawn(async move |cx| {
         let result = task.await;
         cx.update(|cx| {
             let host = cx.global_mut::<Host>();
             host.placement_busy = false;
+            let saved = result.is_ok();
             let error = match result {
                 Ok(_) => {
                     if let Ok(services) = &mut host.services {
@@ -610,12 +736,93 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
                     Some("Could not save window settings. Try again.")
                 }
             };
-            project_settings(cx, error);
+            cx.global_mut::<Host>().placement_error = error;
+            project_settings(cx);
+            complete_pending_close(cx, saved);
+            quit_if_settled(cx);
+            #[cfg(test)]
+            tests::record_placement_write_completion();
         });
     }).detach();
 }
 
-fn project_settings(cx: &mut App, error: Option<&'static str>) {
+fn complete_pending_close(cx: &mut App, saved: bool) {
+    let host = cx.global_mut::<Host>();
+    let Some(mut close) = host.deferred_close.take() else {
+        return;
+    };
+    let owner = close.window;
+    if saved {
+        match owner.update(cx, |_, window, _| Geometry::request_close(window)) {
+            Ok(Ok(())) => {
+                close.deadline = None;
+                cx.global_mut::<Host>().deferred_close = Some(close);
+            }
+            Ok(Err(error)) => eprintln!("Could not resume window close: {error}"),
+            Err(_) => {}
+        }
+    } else if !host.placement_prompt
+        && !host
+            .windows
+            .get(&WindowKind::Settings)
+            .is_some_and(|settings| settings.window_id() == owner.window_id())
+    {
+        let _ = owner.update(cx, |_, window, cx| {
+            let notice = window.prompt(
+                gpui::PromptLevel::Warning,
+                "Could not save window settings",
+                Some("Archeion is still open. Open Settings to try again."),
+                &[gpui::PromptButton::Ok("OK".into())],
+                cx,
+            );
+            window
+                .spawn(cx, async move |_| {
+                    let _ = notice.await;
+                })
+                .detach();
+        });
+    }
+}
+
+fn defer_close_for_write(window: AnyWindowHandle, cx: &mut App) {
+    // A resumed close keeps its deferral without a deadline; a new write must restart the timer.
+    if cx
+        .global::<Host>()
+        .deferred_close
+        .as_ref()
+        .is_some_and(|close| close.deadline.is_some())
+    {
+        return;
+    }
+    let deadline = cx.background_executor().timer(CLOSE_WRITE_WAIT);
+    let task = cx.spawn(async move |cx| {
+        deadline.await;
+        cx.update(|cx| {
+            cx.global_mut::<Host>().deferred_close = None;
+            eprintln!("Window close timed out waiting for the preference write");
+            let _ = window.update(cx, |_, window, cx| {
+                let notice = window.prompt(
+                    gpui::PromptLevel::Warning,
+                    "Archeion is still saving window settings",
+                    Some("Wait for the save to finish, then close Archeion again."),
+                    &[gpui::PromptButton::Ok("OK".into())],
+                    cx,
+                );
+                window
+                    .spawn(cx, async move |_| {
+                        let _ = notice.await;
+                    })
+                    .detach();
+            });
+        });
+    });
+    cx.global_mut::<Host>().deferred_close = Some(PendingClose {
+        window,
+        deadline: Some(task),
+    });
+}
+
+fn project_settings(cx: &mut App) {
     let host = cx.global::<Host>();
     if let Some(settings) = host.windows.get(&WindowKind::Settings).copied()
         && let Ok(services) = &host.services
@@ -625,7 +832,7 @@ fn project_settings(cx: &mut App, error: Option<&'static str>) {
         let status = if host.placement_prompt {
             Some("Dismiss the window placement message to change these settings.")
         } else {
-            error
+            host.placement_error
         };
         settings
             .update(cx, |view, _, cx| {

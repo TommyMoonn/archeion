@@ -24,8 +24,7 @@ pub(super) fn track_epub_drop(owner: WindowHandle<HostWindow>, area: EpubDropBou
     }) else {
         return;
     };
-    cx.global_mut::<Host>().archive_drop_owner = Some(owner.window_id());
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         while let Ok(event) = events.recv().await {
             if cx
                 .update(|cx| {
@@ -41,13 +40,16 @@ pub(super) fn track_epub_drop(owner: WindowHandle<HostWindow>, area: EpubDropBou
                 break;
             }
         }
-    })
-    .detach();
+    });
+    cx.global_mut::<Host>().archive_drop = Some((owner.window_id(), task));
 }
 
 pub(super) fn release_epub_drop(window: &Window, cx: &mut App) {
-    let registered = &mut cx.global_mut::<Host>().archive_drop_owner;
-    if *registered != Some(window.window_handle().window_id()) {
+    let registered = &mut cx.global_mut::<Host>().archive_drop;
+    if !registered
+        .as_ref()
+        .is_some_and(|(owner, _)| *owner == window.window_handle().window_id())
+    {
         return;
     }
     *registered = None;
@@ -60,18 +62,20 @@ pub(super) fn request_file_input(input: FileInput, window: &mut Window, cx: &mut
     let id = window.window_handle().window_id();
     cx.spawn(async move |cx| {
         let Some((owner, folder)) = cx.update(|cx| {
-            let owner = *cx
-                .global::<Host>()
-                .windows
-                .get(&WindowKind::ArchiveManager)?;
+            let host = cx.global::<Host>();
+            if host.closing() || host.file_input_owner.is_some() {
+                return None;
+            }
+            let owner = *host.windows.get(&WindowKind::ArchiveManager)?;
             if owner.window_id() != id {
                 return None;
             }
-            owner
+            let folder = owner
                 .update(cx, |view, _, cx| view.begin_file_input(cx))
                 .ok()
-                .flatten()
-                .map(|folder| (owner, folder))
+                .flatten()?;
+            cx.global_mut::<Host>().file_input_owner = Some(id);
+            Some((owner, folder))
         }) else {
             return;
         };
@@ -137,7 +141,16 @@ pub(super) fn request_file_input(input: FileInput, window: &mut Window, cx: &mut
             },
         };
         cx.update(|cx| {
-            let _ = owner.update(cx, |view, _, cx| view.finish_file_input(result, cx));
+            let host = cx.global_mut::<Host>();
+            host.file_input_owner = None;
+            if let Some(current) = host.windows.get(&WindowKind::ArchiveManager).copied() {
+                let result = if current == owner {
+                    result
+                } else {
+                    FileInputResult::Cancelled
+                };
+                let _ = current.update(cx, |view, _, cx| view.finish_file_input(result, cx));
+            }
         });
     })
     .detach();

@@ -33,18 +33,21 @@ pub enum WindowContent {
     ArchiveManager {
         input: fn(FileInput, &mut Window, &mut App),
         drop_bounds: EpubDropBounds,
+        input_busy: bool,
     },
     Settings {
         startup: &'static str,
         scan_on_startup: bool,
         remember_placement: bool,
         placement_busy: bool,
+        placement_error: Option<&'static str>,
         change_window_setting: fn(WindowSetting, &mut App),
     },
     ThemeManager,
     About {
         version: &'static str,
         open_website: fn(&mut Window, &mut App),
+        website_busy: bool,
     },
     Standalone(Box<StandaloneSource>),
 }
@@ -145,24 +148,35 @@ impl HostWindow {
         let navigation = cx.focus_handle();
         window.focus(&navigation, cx);
         Self {
-            file_controls: matches!(content, WindowContent::ArchiveManager { .. }).then(|| {
-                FileControls {
+            file_controls: if let WindowContent::ArchiveManager { input_busy, .. } = &content {
+                Some(FileControls {
                     focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
                     folder: None,
                     status: None,
-                    busy: false,
+                    busy: *input_busy,
                     drop_hover: false,
                     drop_available: true,
-                }
-            }),
+                })
+            } else {
+                None
+            },
             window_settings: matches!(content, WindowContent::Settings { .. })
                 .then(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true))),
-            placement_error: None,
-            website: matches!(content, WindowContent::About { .. }).then(|| WebsiteControl {
-                focus: cx.focus_handle().tab_stop(true),
-                opening: false,
-                failed: false,
-            }),
+            placement_error: match &content {
+                WindowContent::Settings {
+                    placement_error, ..
+                } => *placement_error,
+                _ => None,
+            },
+            website: if let WindowContent::About { website_busy, .. } = &content {
+                Some(WebsiteControl {
+                    focus: cx.focus_handle().tab_stop(true),
+                    opening: *website_busy,
+                    failed: false,
+                })
+            } else {
+                None
+            },
             content,
             open,
             navigation,
@@ -309,7 +323,10 @@ impl Render for HostWindow {
                 })
             }))
             .children(self.file_controls.iter().filter_map(|controls| {
-                let WindowContent::ArchiveManager { input, drop_bounds } = &self.content else {
+                let WindowContent::ArchiveManager {
+                    input, drop_bounds, ..
+                } = &self.content
+                else {
                     return None;
                 };
                 let input = *input;
@@ -491,10 +508,16 @@ impl Render for HostWindow {
                             move |_, cx| change_window_setting(WindowSetting::Reset, cx),
                         ))
                         .child(
-                            div().children(
-                                self.placement_error
-                                    .or(placement_busy.then_some("Saving window settings…")),
-                            ),
+                            div()
+                                .id("window-setting-feedback")
+                                .role(Role::Status)
+                                .children(
+                                    self.placement_error
+                                        .or(placement_busy.then_some("Saving window settings…"))
+                                        .map(|message| {
+                                            gpui::text!(id = "window-setting-message", message)
+                                        }),
+                                ),
                         ),
                 )
             }))

@@ -40,6 +40,37 @@ const TEST_ID: &str = "ARCHEION_HOST_TEST_ID";
 const TIMEOUT: Duration = Duration::from_secs(15);
 const STARTUP_FAILURE: i32 = 17;
 
+pub(super) fn wait_for_placement_write_permission() -> io::Result<()> {
+    wait_for_job("placement-write").map(|_| ())
+}
+
+pub(super) fn wait_for_job(name: &str) -> io::Result<bool> {
+    let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from) else {
+        return Ok(false);
+    };
+    if !root.join(format!("hold-{name}")).exists() {
+        return Ok(false);
+    }
+    fs::write(root.join(format!("{name}-started")), [])?;
+    let resume = root.join(format!("resume-{name}"));
+    let started = Instant::now();
+    while !resume.exists() {
+        if started.elapsed() >= TIMEOUT {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(true)
+}
+
+pub(super) fn record_placement_write_completion() {
+    if let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from)
+        && root.join("hold-placement-write").exists()
+    {
+        fs::write(root.join("placement-write-finished"), []).unwrap();
+    }
+}
+
 #[test]
 #[ignore = "child process entry point"]
 fn child() {
@@ -60,6 +91,349 @@ fn child() {
 }
 
 struct Process(Child);
+
+#[test]
+fn last_window_closes_after_an_accepted_preference_write() {
+    let (root, identity, mut process, settings) = close_last_settings_during_write("shutdown");
+    assert_eq!(process.windows(WindowKind::Settings.title()), [settings]);
+    Process::spawn(root.path(), &identity).expect_error("Archeion is starting or closing");
+    let released = Instant::now();
+    fs::write(root.path().join("resume-placement-write"), []).unwrap();
+    assert!(process.exit().success());
+    let close_millis = released.elapsed().as_millis();
+    let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    assert!(reopened.read().unwrap().remember_window_placement);
+    eprintln!("pending placement write release to process exit: {close_millis} ms");
+}
+
+#[test]
+fn last_window_close_times_out_without_abandoning_the_write() {
+    let (root, _, mut process, settings) = close_last_settings_during_write("shutdown-timeout");
+    let notice = wait_for("close timeout notice", || {
+        process.windows("Warning").first().copied()
+    });
+    assert_eq!(process.windows(WindowKind::Settings.title()), [settings]);
+    fs::write(root.path().join("resume-placement-write"), []).unwrap();
+    let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    wait_for("held write completes after close times out", || {
+        reopened
+            .read()
+            .unwrap()
+            .remember_window_placement
+            .then_some(())
+    });
+    assert_eq!(process.windows(WindowKind::Settings.title()), [settings]);
+    invoke_ready_button(notice, "OK");
+    wait_for("timeout notice dismissed", || {
+        process.windows("Warning").is_empty().then_some(())
+    });
+    close(settings);
+    assert!(process.exit().success());
+}
+
+#[test]
+fn first_main_close_times_out_and_reports_a_late_placement_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let identity = format!(
+        "com.archeion.native.test.main-timeout.{}",
+        std::process::id()
+    );
+    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    store
+        .update(PreferenceChange::RememberWindowPlacement(true))
+        .unwrap();
+    fs::write(root.path().join("hold-placement-write"), []).unwrap();
+    let mut process = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&process);
+    close(manager);
+    wait_for("only Main remains", || {
+        process
+            .windows(WindowKind::ArchiveManager.title())
+            .is_empty()
+            .then_some(())
+    });
+    let bounds = outer_bounds(main);
+    let moved = RECT {
+        left: bounds.left + 8,
+        right: bounds.right + 8,
+        ..bounds
+    };
+    move_for_test(main, moved);
+    wait_for("new Main placement", || {
+        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
+    });
+    close(main);
+    wait_for("Main placement write started", || {
+        root.path()
+            .join("placement-write-started")
+            .exists()
+            .then_some(())
+    });
+    Process::spawn(root.path(), &identity).expect_error("Archeion is starting or closing");
+    let notice = wait_for("first Main close timeout warning", || {
+        process.windows("Warning").first().copied()
+    });
+    invoke_ready_button(notice, "OK");
+    wait_for("Main timeout warning dismissed", || {
+        process.windows("Warning").is_empty().then_some(())
+    });
+    let record = root
+        .path()
+        .join(Installation::Development.identity())
+        .join("data/records/preferences.json");
+    let good = fs::read(&record).unwrap();
+    fs::write(&record, b"{broken").unwrap();
+    fs::remove_file(root.path().join("hold-placement-write")).unwrap();
+    fs::write(root.path().join("resume-placement-write"), []).unwrap();
+    let failure = wait_for("late Main placement failure is reported", || {
+        process.windows("Warning").first().copied()
+    });
+    assert_eq!(fs::read(&record).unwrap(), b"{broken");
+    assert_eq!(process.windows(WindowKind::Main.title()), [main]);
+    fs::write(&record, good).unwrap();
+    invoke_ready_button(failure, "Keep open");
+    // Main refuses to close until the dismissed prompt's callback clears its guard, which
+    // follows the dialog window's destruction asynchronously.
+    let status = wait_for("Main closes after its failure prompt settles", || {
+        let status = process.0.try_wait().expect("child status");
+        if status.is_none() {
+            // SAFETY: The test owns this window; posting to a destroyed handle only fails.
+            unsafe { PostMessageW(main, WM_CLOSE, 0, 0) };
+        }
+        status
+    });
+    assert!(status.success());
+    assert!(
+        store
+            .read()
+            .unwrap()
+            .window_placement
+            .is_some_and(|bounds| bounds.x == moved.left)
+    );
+}
+
+fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, Process, HWND) {
+    let root = tempfile::tempdir().unwrap();
+    let identity = format!("com.archeion.native.test.{case}.{}", std::process::id());
+    fs::write(root.path().join("hold-placement-write"), []).unwrap();
+    let process = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&process);
+    invoke_ready_button(main, "Settings");
+    let settings = wait_for("Settings window", || {
+        process
+            .windows(WindowKind::Settings.title())
+            .first()
+            .copied()
+    });
+    close(manager);
+    close(main);
+    wait_for("Settings is the only remaining window", || {
+        (process.windows(WindowKind::Main.title()).is_empty()
+            && process
+                .windows(WindowKind::ArchiveManager.title())
+                .is_empty())
+        .then_some(())
+    });
+    invoke_ready_button(settings, "Remember window size and position: Off");
+    wait_for("preference write entered its worker", || {
+        root.path()
+            .join("placement-write-started")
+            .exists()
+            .then_some(())
+    });
+    let mut result = 0;
+    // SAFETY: The disposable child owns this window. A synchronous close
+    // request proves the UI responds while its write is held.
+    assert_ne!(
+        unsafe {
+            SendMessageTimeoutW(
+                settings,
+                WM_CLOSE,
+                0,
+                0,
+                SMTO_ABORTIFHUNG,
+                2000,
+                &mut result,
+            )
+        },
+        0
+    );
+    (root, identity, process, settings)
+}
+
+#[test]
+fn settings_write_survives_closing_and_reopening_its_origin() {
+    let root = tempfile::tempdir().unwrap();
+    let identity = format!(
+        "com.archeion.native.test.settings-lifetime.{}",
+        std::process::id()
+    );
+    fs::write(root.path().join("hold-placement-write"), []).unwrap();
+    let mut process = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&process);
+    invoke_ready_button(main, "Settings");
+    let settings = wait_for("first Settings window", || {
+        process
+            .windows(WindowKind::Settings.title())
+            .first()
+            .copied()
+    });
+    invoke_ready_button(settings, "Remember window size and position: Off");
+    wait_for("preference write entered its worker", || {
+        root.path()
+            .join("placement-write-started")
+            .exists()
+            .then_some(())
+    });
+    close(settings);
+    wait_for("first Settings window closed", || {
+        process
+            .windows(WindowKind::Settings.title())
+            .is_empty()
+            .then_some(())
+    });
+    invoke_ready_button(main, "Settings");
+    let replacement = wait_for("replacement Settings window", || {
+        process
+            .windows(WindowKind::Settings.title())
+            .first()
+            .copied()
+    });
+    fs::write(root.path().join("resume-placement-write"), []).unwrap();
+    let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    wait_for("accepted write settles after Settings reopens", || {
+        reopened
+            .read()
+            .unwrap()
+            .remember_window_placement
+            .then_some(())
+    });
+    assert_eq!(process.windows(WindowKind::Settings.title()), [replacement]);
+    close(replacement);
+    close(manager);
+    close(main);
+    assert!(process.exit().success());
+}
+
+#[test]
+fn reopened_settings_shows_a_failure_after_its_origin_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let identity = format!(
+        "com.archeion.native.test.settings-failure.{}",
+        std::process::id()
+    );
+    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    store
+        .update(PreferenceChange::ScanOnStartup(false))
+        .unwrap();
+    let record = root
+        .path()
+        .join(Installation::Development.identity())
+        .join("data/records/preferences.json");
+    let good = fs::read(&record).unwrap();
+    fs::write(root.path().join("hold-placement-write"), []).unwrap();
+    let mut process = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&process);
+    invoke_ready_button(main, "Settings");
+    let settings = wait_for("first Settings window", || {
+        process
+            .windows(WindowKind::Settings.title())
+            .first()
+            .copied()
+    });
+    invoke_ready_button(settings, "Remember window size and position: Off");
+    wait_for("preference write started", || {
+        root.path()
+            .join("placement-write-started")
+            .exists()
+            .then_some(())
+    });
+    close(settings);
+    wait_for("first Settings closed", || {
+        process
+            .windows(WindowKind::Settings.title())
+            .is_empty()
+            .then_some(())
+    });
+    fs::write(&record, b"{broken").unwrap();
+    fs::write(root.path().join("resume-placement-write"), []).unwrap();
+    wait_for("failed preference write settles before reopening", || {
+        root.path()
+            .join("placement-write-finished")
+            .exists()
+            .then_some(())
+    });
+    assert_eq!(fs::read(&record).unwrap(), b"{broken");
+    fs::write(&record, good).unwrap();
+    invoke_ready_button(main, "Settings");
+    let replacement = wait_for("replacement Settings", || {
+        process
+            .windows(WindowKind::Settings.title())
+            .first()
+            .copied()
+    });
+    with_named_element(
+        replacement,
+        "Could not save window settings. Try again.",
+        |_| Some(()),
+    );
+    close(replacement);
+    close(manager);
+    close(main);
+    assert!(process.exit().success());
+}
+
+#[test]
+fn reopened_about_tracks_the_previous_window_operation_until_it_settles() {
+    use windows::Win32::UI::Accessibility::{IUIAutomationInvokePattern, UIA_InvokePatternId};
+
+    let root = tempfile::tempdir().unwrap();
+    let identity = format!(
+        "com.archeion.native.test.about-lifetime.{}",
+        std::process::id()
+    );
+    fs::write(root.path().join("hold-website"), []).unwrap();
+    let mut process = Process::spawn(root.path(), &identity);
+    let (manager, main) = open_main(&process);
+    invoke_ready_button(main, "About Archeion");
+    let about = wait_for("first About window", || {
+        process.windows(WindowKind::About.title()).first().copied()
+    });
+    invoke_ready_button(about, "Open Archeion website");
+    wait_for("website worker started", || {
+        root.path().join("website-started").exists().then_some(())
+    });
+    close(about);
+    wait_for("first About closed", || {
+        process
+            .windows(WindowKind::About.title())
+            .is_empty()
+            .then_some(())
+    });
+    invoke_ready_button(main, "About Archeion");
+    let replacement = wait_for("replacement About", || {
+        process.windows(WindowKind::About.title()).first().copied()
+    });
+    with_named_element(replacement, "Open Archeion website", |element| {
+        assert!(
+            unsafe {
+                element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+            }
+            .is_err()
+        );
+        Some(())
+    });
+    fs::write(root.path().join("resume-website"), []).unwrap();
+    with_named_element(replacement, "Open Archeion website", |element| {
+        unsafe { element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }
+            .ok()
+            .map(|_| ())
+    });
+    close(replacement);
+    close(manager);
+    close(main);
+    assert!(process.exit().success());
+}
 
 impl Process {
     fn spawn(root: &Path, identity: &str) -> Self {
@@ -632,6 +1006,21 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
 }
 
 fn invoke_ready_button(window: HWND, label: &str) {
+    use windows::Win32::UI::Accessibility::{IUIAutomationInvokePattern, UIA_InvokePatternId};
+
+    with_named_element(window, label, |button| unsafe {
+        let invoke: IUIAutomationInvokePattern =
+            button.GetCurrentPatternAs(UIA_InvokePatternId).ok()?;
+        invoke.Invoke().unwrap();
+        Some(())
+    });
+}
+
+fn with_named_element<T>(
+    window: HWND,
+    label: &str,
+    mut inspect: impl FnMut(windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<T>,
+) -> T {
     use windows::{
         Win32::{
             Foundation::HWND as AutomationWindow,
@@ -643,8 +1032,7 @@ fn invoke_ready_button(window: HWND, label: &str) {
                 Variant::VARIANT,
             },
             UI::Accessibility::{
-                CUIAutomation, IUIAutomation, IUIAutomationInvokePattern, TreeScope_Descendants,
-                UIA_InvokePatternId, UIA_NamePropertyId,
+                CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_NamePropertyId,
             },
         },
         core::BSTR,
@@ -669,15 +1057,12 @@ fn invoke_ready_button(window: HWND, label: &str) {
     let condition =
         unsafe { automation.CreatePropertyCondition(UIA_NamePropertyId, &name) }.unwrap();
     // A visible HWND can precede the GPUI frame and any pending modal settlement.
-    let invoke: IUIAutomationInvokePattern = wait_for(label, || unsafe {
+    wait_for(label, || unsafe {
         let root = automation
             .ElementFromHandle(AutomationWindow(window))
             .ok()?;
-        let button = root.FindFirst(TreeScope_Descendants, &condition).ok()?;
-        button.GetCurrentPatternAs(UIA_InvokePatternId).ok()
-    });
-    // SAFETY: The pattern belongs to the named control in the live test window.
-    unsafe { invoke.Invoke().unwrap() };
+        inspect(root.FindFirst(TreeScope_Descendants, &condition).ok()?)
+    })
 }
 
 fn open_main(owner: &Process) -> (HWND, HWND) {
