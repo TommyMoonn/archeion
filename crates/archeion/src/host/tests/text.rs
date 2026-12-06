@@ -243,7 +243,10 @@ fn text_field_edits_unicode_by_grapheme_and_exposes_value_caret_and_selection() 
     assert!(process.exit().success());
 }
 
+/// Run where the Japanese input language is installed:
+/// `cargo test -p archeion -- --ignored --exact host::tests::text::ime_composition_commits_and_cancels_in_the_text_field`
 #[test]
+#[ignore = "requires the Microsoft Japanese IME (Japanese input language installed)"]
 fn ime_composition_commits_and_cancels_in_the_text_field() {
     let (mut process, window) = open_probe();
     keys(window, &[VK_TAB]);

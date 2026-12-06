@@ -99,10 +99,12 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
 
     // While the write is pending the switch keeps focus and its committed
     // state, and refuses automation, keyboard and pointer input.
-    let busy = wait_for("unavailable switch", || {
-        let switch = Switch::read(settings);
-        (!switch.enabled).then_some(switch)
+    wait_for("unavailable switch", || {
+        (!Switch::read(settings).enabled).then_some(())
     });
+    // One read is several UIA calls and can straddle an update, so the
+    // asserted state is read after the change has been observed.
+    let busy = Switch::read(settings);
     assert_eq!(busy.state, ToggleState_Off);
     assert!(busy.focused);
     assert!(
@@ -145,10 +147,10 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
     );
 
     fs::write(root.path().join("resume-placement-write"), []).unwrap();
-    let saved = wait_for("settled switch", || {
-        let switch = Switch::read(settings);
-        switch.enabled.then_some(switch)
+    wait_for("settled switch", || {
+        Switch::read(settings).enabled.then_some(())
     });
+    let saved = Switch::read(settings);
     // Exactly the first request took effect.
     assert_eq!(saved.state, ToggleState_On);
     assert_eq!(saved.description, available.description);
