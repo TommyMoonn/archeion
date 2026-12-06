@@ -121,8 +121,9 @@ try {
 
         $startupTest = 'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
         $activationTest = 'host::tests::external_epubs_launch_and_reuse_real_windows_without_opening_the_library'
-        $startupResults = Invoke-Cargo -Arguments @('test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion', '--target', $target, '--', '--format', 'pretty', '--test-threads', '1')
-        $startupResults | Write-Host
+        # Streamed, so a failing test's report reaches the log before Cargo's status throws.
+        Invoke-Cargo -Arguments @('test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion', '--target', $target, '--', '--format', 'pretty', '--test-threads', '1') |
+            Tee-Object -Variable startupResults | Write-Host
         if ($startupResults -cnotcontains "test $startupTest ... ok") {
             throw 'Windows startup smoke did not report a passing execution'
         }
