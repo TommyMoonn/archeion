@@ -58,12 +58,16 @@ impl TextRange {
     }
 }
 
-/// The resolved theme's publication colors. The caller supplies them
-/// explicitly; the renderer does not read application appearance (RF-007).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The resolved publication colors and font family. The caller supplies
+/// them explicitly; the renderer does not read application appearance or
+/// fonts (RF-007, ARDR-014).
+#[derive(Clone, Debug, PartialEq)]
 pub struct PublicationStyle {
     pub text: Hsla,
     pub selection: Hsla,
+    /// An available family. Characters it lacks use the Windows font
+    /// fallback.
+    pub font: SharedString,
 }
 
 /// Lays out `blocks` as one native text document named `label`.
@@ -102,6 +106,7 @@ pub fn publication_text(
         .border_2()
         .border_color(border)
         .text_color(style.text)
+        .font_family(style.font.clone())
         .role(Role::Document)
         .aria_label(label)
         .on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {

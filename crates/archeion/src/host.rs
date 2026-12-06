@@ -82,6 +82,11 @@ pub(crate) fn run(
     let application = gpui_platform::application().with_assets(ui::Assets);
     application.run(move |cx| {
         cx.set_quit_mode(QuitMode::Explicit);
+        // The bundled families must resolve before the first window lays out
+        // text. Without them, text uses the Windows fallback face.
+        if let Err(error) = ui::register_fonts(cx) {
+            eprintln!("Could not load the bundled fonts: {error:#}");
+        }
         let services = cx.background_spawn(async move {
             let store = open_preferences()?;
             let preferences = store.read()?;

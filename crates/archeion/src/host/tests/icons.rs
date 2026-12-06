@@ -74,7 +74,7 @@ struct Specimen {
 
 impl Render for Specimen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *cx.global::<ui::Theme>();
+        let theme = cx.global::<ui::Theme>().clone();
         let button = |index: usize| {
             let (label, role) = CONTROLS[index];
             let button = ui::icon_button(

@@ -297,6 +297,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Native application fonts
+
+The native application embeds these unmodified fonts. Each family directory contains the upstream license. `crates/ui/assets/fonts/fonts.json` records the pinned releases, commits and file hashes. Each family is licensed under the SIL Open Font License 1.1, whose full text appears in the Inter notice above.
+
+- Inter Variable 4.1: `crates/ui/assets/fonts/inter/InterVariable.ttf`. Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter). Upstream license copy: `crates/ui/assets/fonts/inter/LICENSE.txt`.
+- Source Serif 4 Variable 4.005: `crates/ui/assets/fonts/source-serif-4/SourceSerif4Variable-Roman.ttf`. Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. Source is a trademark of Adobe in the United States and/or other countries. Upstream license copy: `crates/ui/assets/fonts/source-serif-4/LICENSE.md`.
+- Literata 3.103: `crates/ui/assets/fonts/literata/`. Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata). Upstream license copy: `crates/ui/assets/fonts/literata/OFL.txt`.
+- Atkinson Hyperlegible 1.006: `crates/ui/assets/fonts/atkinson-hyperlegible/`. Copyright 2020 Braille Institute of America, Inc. Upstream license copy: `crates/ui/assets/fonts/atkinson-hyperlegible/OFL.txt`.
+
 ## Tailwind CSS
 
 - Packages: `tailwindcss`, `@tailwindcss/vite`, `@tailwindcss/node`, and `@tailwindcss/oxide` 4.3.5

@@ -20,7 +20,11 @@ use domain::{
 };
 use gpui::{App, AppContext, Global, Window, WindowId};
 
-use crate::{native_window, system_appearance::SystemAppearance};
+use crate::{
+    fonts::{self, AppFonts},
+    native_window,
+    system_appearance::SystemAppearance,
+};
 
 /// Identifies one preview. A stale identifier never affects a later preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +221,7 @@ pub struct Appearance {
     store: Option<Arc<PreferencesStore>>,
     shown: EffectiveAppearance,
     icons: ui::IconFamily,
+    fonts: AppFonts,
 }
 
 impl Global for Appearance {}
@@ -235,12 +240,14 @@ impl Appearance {
         let owner = AppearanceOwner::new(saved.theme.clone(), system.theme());
         let shown = owner.effective();
         let icons = shown_icons(saved);
-        cx.set_global(ui_theme(&shown, icons));
+        let fonts = AppFonts::resolve(saved, fonts::installed);
+        cx.set_global(ui_theme(&shown, icons, &fonts));
         cx.set_global(Self {
             owner,
             store,
             shown,
             icons,
+            fonts,
         });
         cx.observe_global::<SystemAppearance>(|cx| {
             let system = cx.global::<SystemAppearance>().theme();
@@ -261,16 +268,24 @@ impl Appearance {
         &self.shown
     }
 
-    /// Show the icon family of preferences that are already saved in every
-    /// window (THM-010).
-    pub fn adopt_icons(saved: &Preferences, cx: &mut App) {
+    /// The shown application fonts, including whether a saved installed
+    /// family is unavailable (THM-003).
+    pub fn fonts(&self) -> &AppFonts {
+        &self.fonts
+    }
+
+    /// Show the icon family and application fonts of preferences that are
+    /// already saved in every window (THM-002, THM-010).
+    pub fn adopt_preferences(saved: &Preferences, cx: &mut App) {
         let icons = shown_icons(saved);
+        let fonts = AppFonts::resolve(saved, fonts::installed);
         let appearance = cx.global_mut::<Self>();
-        if appearance.icons == icons {
+        if appearance.icons == icons && appearance.fonts == fonts {
             return;
         }
         appearance.icons = icons;
-        let theme = ui_theme(&appearance.shown, icons);
+        appearance.fonts = fonts;
+        let theme = ui_theme(&appearance.shown, icons, &appearance.fonts);
         cx.set_global(theme);
         cx.refresh_windows();
     }
@@ -394,7 +409,9 @@ fn publish(cx: &mut App) {
     if effective == cx.global::<Appearance>().shown {
         return;
     }
-    cx.set_global(ui_theme(&effective, cx.global::<Appearance>().icons));
+    let appearance = cx.global::<Appearance>();
+    let theme = ui_theme(&effective, appearance.icons, &appearance.fonts);
+    cx.set_global(theme);
     cx.global_mut::<Appearance>().shown = effective;
     // GPUI leases a window while it is being updated, so a frame pass from a
     // window's own handler would skip that window. Run it once none is leased.
@@ -435,7 +452,7 @@ fn shown_icons(saved: &Preferences) -> ui::IconFamily {
     bundled(saved.effective_icon_family(|family| bundled(family).is_some())).unwrap_or_default()
 }
 
-fn ui_theme(effective: &EffectiveAppearance, icons: ui::IconFamily) -> ui::Theme {
+fn ui_theme(effective: &EffectiveAppearance, icons: ui::IconFamily, fonts: &AppFonts) -> ui::Theme {
     let color = |color: Color| -> gpui::Hsla {
         gpui::rgba(u32::from_be_bytes([
             color.red,
@@ -450,6 +467,9 @@ fn ui_theme(effective: &EffectiveAppearance, icons: ui::IconFamily) -> ui::Theme
         text: color(effective.theme.role(Role::Text)),
         focus: color(effective.theme.role(Role::Focus)),
         icons,
+        interface: fonts.interface.family.clone(),
+        display: fonts.display.family.clone(),
+        monospace: fonts.monospace.clone(),
     }
 }
 

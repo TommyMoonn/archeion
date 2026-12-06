@@ -281,7 +281,7 @@ const BUSY: Option<&str> = Some("Unavailable while an operation is in progress."
 impl Render for HostWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The host installs the theme before opening any window.
-        let theme = *cx.global::<ui::Theme>();
+        let theme = cx.global::<ui::Theme>().clone();
         let text = match &self.content {
             WindowContent::Workspace | WindowContent::ArchiveManager { .. } => "No archive is open.".into(),
             WindowContent::StartupFailed => {
@@ -326,6 +326,7 @@ impl Render for HostWindow {
             .overflow_y_scroll()
             .bg(theme.canvas)
             .text_color(theme.text)
+            .font_family(theme.interface.clone())
             .text_base()
             .p_6()
             .gap_4()

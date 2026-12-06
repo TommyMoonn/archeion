@@ -127,8 +127,9 @@ fn run(root: &Path, command: &str, cx: &mut App) {
                 icon_family: family,
                 ..Preferences::default()
             };
-            Appearance::adopt_icons(&saved, cx);
+            Appearance::adopt_preferences(&saved, cx);
         }
+        ["fonts"] => report(root, super::fonts::report(cx)),
         ["select", theme] => {
             let task = Appearance::select(candidate(theme).selection(), cx);
             let root = root.to_owned();
@@ -207,7 +208,7 @@ impl Fixture {
         });
     }
 
-    fn outcome(&self, command: &str) -> String {
+    pub(super) fn outcome(&self, command: &str) -> String {
         self.command(command);
         let path = self.path().join(OUTCOME);
         let outcome = wait_for("theme save outcome", || fs::read_to_string(&path).ok());
