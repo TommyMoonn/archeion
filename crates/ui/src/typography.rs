@@ -9,7 +9,7 @@
 //! publication text has its own size, line height and family under the
 //! Reader preferences (TYP-013) and never uses these roles.
 
-use gpui::{FontFeatures, FontWeight, Pixels, Rems, SharedString, Styled, relative, rems};
+use gpui::{FontFeatures, FontWeight, Pixels, Rems, SharedString, Styled, Window, relative, rems};
 
 use crate::Theme;
 
@@ -39,6 +39,24 @@ pub struct TypeStyle {
     /// A multiple of `size`.
     pub line_height: f32,
     pub weight: FontWeight,
+}
+
+/// The reference measure of long application copy, in characters (TYP-016).
+const MEASURE: f32 = 65.;
+
+impl TypeStyle {
+    /// The width of the reference measure in this role's face at the
+    /// window's current text size, as CSS `ch` defines it: the advance of
+    /// `0`. Measuring the face keeps the measure right after a font, size or
+    /// scale change (TYP-017). `None` when the face has no metrics.
+    pub fn measure(self, theme: &Theme, window: &Window) -> Option<Pixels> {
+        let mut font = gpui::font(self.font.family(theme));
+        font.weight = self.weight;
+        let text = window.text_system();
+        let size = self.size.to_pixels(window.rem_size());
+        let ch = text.ch_advance(text.resolve_font(&font), size).ok()?;
+        Some(ch * MEASURE)
+    }
 }
 
 const fn style(font: FontRole, size: f32, line_height: f32, weight: FontWeight) -> TypeStyle {

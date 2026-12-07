@@ -577,6 +577,43 @@ mod tests {
     }
 
     #[test]
+    fn reference_sizes_follow_display_scaling_within_the_work_area() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let work = RECT {
+            bottom: 1040,
+            ..screen
+        };
+        for dpi in [96, 120, 144] {
+            let display = Monitor { screen, work, dpi };
+            let physical = |logical: i32| logical * dpi as i32 / 96;
+            let (width, height) = display.minimum();
+            // The 900x600 logical client plus the native frame, unless the
+            // work area is smaller.
+            assert!(width >= physical(900).min(1920), "{dpi} DPI minimum width");
+            assert!(
+                height >= physical(600).min(1040),
+                "{dpi} DPI minimum height"
+            );
+            assert!(
+                width <= 1920 && height <= 1040,
+                "{dpi} DPI minimum exceeds the work area"
+            );
+            let initial = display.default_main();
+            assert!(
+                display.usable(rect(initial)),
+                "{dpi} DPI initial bounds {initial:?}"
+            );
+            assert!(initial.width >= width as u32 && initial.height >= height as u32);
+            assert!(!initial.maximized);
+        }
+    }
+
+    #[test]
     fn shrinking_work_area_requires_recovery_even_with_a_reachable_caption() {
         let display = monitor_with_taskbar();
         let bounds = WindowPlacement {

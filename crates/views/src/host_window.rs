@@ -3,7 +3,7 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 use epub::Publication;
 use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, StatefulInteractiveElement, Styled, Window, canvas, div,
+    Render, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
 use ui::{Control, FocusModality, Typography};
 
@@ -316,28 +316,14 @@ impl Render for HostWindow {
                 activate,
             )
         };
-        modality
-            .track(div().id("host-window"))
-            .track_focus(&self.navigation)
-            .tab_group()
-            .size_full()
+        let body = ui::TypeRole::Body.style();
+        let content = div()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .bg(theme.canvas)
-            .text_color(theme.text)
-            .typography(ui::TypeRole::Body.style(), &theme)
-            .p(theme.density.content_inset())
             .gap_4()
-            .on_key_down(|event, window, cx| {
-                if event.keystroke.key == "tab" {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    cx.stop_propagation();
-                }
+            // Long copy keeps a readable line length in a wide window (TYP-016).
+            .when_some(body.measure(&theme, window), |content, measure| {
+                content.max_w(measure)
             })
             .child(gpui::text!(id = "window-message", text))
             .children(self.utilities.iter().map(|(kind, focus)| {
@@ -539,7 +525,30 @@ impl Render for HostWindow {
                             &theme,
                         )),
                 )
-            }))
+            }));
+        // The native caption frames the window; the content below it is the
+        // window's single scroll owner (LAY-001, LAY-012).
+        modality
+            .track(div().id("host-window"))
+            .track_focus(&self.navigation)
+            .tab_group()
+            .size_full()
+            .overflow_y_scroll()
+            .bg(theme.canvas)
+            .text_color(theme.text)
+            .typography(body, &theme)
+            .p(theme.density.content_inset())
+            .on_key_down(|event, window, cx| {
+                if event.keystroke.key == "tab" {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
+            .child(content)
     }
 }
 
