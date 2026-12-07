@@ -14,6 +14,7 @@ use crate::{
     controls::{Look, Paint, Ring, activatable, base, glyph, transparent},
     layout::{BORDER, radius, reference},
     popup::{self, Opening, Popup},
+    tooltip::Hint,
 };
 
 /// One action of a menu. The menu shows only the actions its owner passes,
@@ -106,9 +107,17 @@ pub fn menu_button(
         origin: trigger.clone(),
         trigger: true,
     };
-    let base = base(control, Role::Button, true, modality, window, |node| {
-        node.set_has_popup(HasPopup::Menu)
-    });
+    let hint = if is_open { Hint::Held } else { Hint::Name };
+    let base = base(
+        control,
+        Role::Button,
+        true,
+        hint,
+        theme,
+        modality,
+        window,
+        |node| node.set_has_popup(HasPopup::Menu),
+    );
     let element = activatable(base, look, Ring::Outside, theme, {
         let popup = popup.clone();
         let opening = opening.clone();
@@ -371,7 +380,16 @@ fn row(
         focus,
         availability: item.availability,
     };
-    let base = base(control, Role::MenuItem, false, modality, window, |_| {});
+    let base = base(
+        control,
+        Role::MenuItem,
+        false,
+        Hint::Reason,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
     let popup = popup.clone();
     let run = item.run;
     activatable(base, look, Ring::Inside, theme, move |window, cx| {

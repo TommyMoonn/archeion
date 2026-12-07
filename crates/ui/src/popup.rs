@@ -11,9 +11,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Anchor, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Pixels, Point, ScrollHandle, Stateful, Styled,
-    Window, anchored, canvas, deferred, div, point, px,
+    Anchor, Anchored, App, Bounds, BoxShadow, Context, Deferred, Div, ElementId, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, ScrollHandle,
+    Stateful, Styled, Window, anchored, canvas, deferred, div, point, px,
 };
 
 use crate::{
@@ -21,9 +21,14 @@ use crate::{
     layout::{BORDER, radius, reference},
 };
 
-/// How far a popup keeps from the window's edges and from its trigger.
-const MARGIN: Pixels = px(8.);
+/// How far a popup or tooltip keeps from the window's edges and from its
+/// trigger.
+pub(crate) const MARGIN: Pixels = px(8.);
 const GAP: Pixels = px(6.);
+/// Tooltips draw in front of popups, since a hint may belong to a popup's
+/// item.
+const POPUP_LAYER: usize = 1;
+pub(crate) const TOOLTIP_LAYER: usize = 2;
 
 /// An action an item or option runs.
 pub(crate) type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -314,13 +319,30 @@ pub(crate) fn place(frame: impl IntoElement, popup: &Popup) -> impl IntoElement 
     let at = popup.open.as_ref().and_then(|opening| opening.at);
     let placed = match (at, popup.anchor.get()) {
         (Some(at), _) => anchored().position(at),
-        (None, Some(anchor)) => anchored()
-            .attach(anchor, Anchor::BottomLeft)
-            .anchor(Anchor::TopLeft)
-            .offset(point(px(0.), GAP)),
+        (None, Some(anchor)) => below(anchor, false),
         (None, None) => anchored(),
     };
-    deferred(placed.snap_to_window_with_margin(MARGIN).child(frame)).with_priority(1)
+    in_front(placed, POPUP_LAYER, frame)
+}
+
+/// Below `anchor`, aligned to its left edge or centered on it, or above it
+/// when there is more room there.
+pub(crate) fn below(anchor: Bounds<Pixels>, centered: bool) -> Anchored {
+    let (corner, own) = if centered {
+        (Anchor::BottomCenter, Anchor::TopCenter)
+    } else {
+        (Anchor::BottomLeft, Anchor::TopLeft)
+    };
+    anchored()
+        .attach(anchor, corner)
+        .anchor(own)
+        .offset(point(px(0.), GAP))
+}
+
+/// Draws `child` at `placed` after the rest of the window, so no scroll area
+/// clips it, always inside the window.
+pub(crate) fn in_front(placed: Anchored, layer: usize, child: impl IntoElement) -> Deferred {
+    deferred(placed.snap_to_window_with_margin(MARGIN).child(child)).with_priority(layer)
 }
 
 #[cfg(test)]

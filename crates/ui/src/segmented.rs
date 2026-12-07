@@ -12,6 +12,7 @@ use crate::{
     Typography,
     controls::{Look, Paint, Ring, activatable, base, glyph, transparent},
     layout::{BORDER, radius, reference},
+    tooltip::Hint,
 };
 
 /// One choice of a segmented control.
@@ -184,6 +185,11 @@ fn choices<T: Copy + PartialEq + 'static>(
                 control,
                 Role::RadioButton,
                 entry == Some(index),
+                match content {
+                    Content::Icon(_) => Hint::Name,
+                    Content::Text(_) => Hint::Reason,
+                },
+                theme,
                 modality,
                 window,
                 |_| {},

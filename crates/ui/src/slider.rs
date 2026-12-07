@@ -15,6 +15,7 @@ use crate::{
     Control, FocusModality, Theme, TypeRole, Typography,
     controls::{Base, Ring, base, faded, focus_ring},
     layout::reference,
+    tooltip::Hint,
 };
 
 /// The values a slider allows: from `min` to `max` in whole steps from `min`.
@@ -99,9 +100,16 @@ pub fn slider(
         element,
         unavailable,
         indicated,
-    } = base(control, Role::Slider, true, modality, window, move |node| {
-        node.set_numeric_value_jump(large)
-    });
+    } = base(
+        control,
+        Role::Slider,
+        true,
+        Hint::Reason,
+        theme,
+        modality,
+        window,
+        move |node| node.set_numeric_value_jump(large),
+    );
     let unavailable = unavailable.is_some();
     let [track, fill, thumb] = match (unavailable, c.contrast) {
         (true, true) => [c.disabled; 3],

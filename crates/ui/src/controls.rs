@@ -13,6 +13,7 @@ use gpui::{
 use crate::{
     ControlSize, FocusModality, IconRole, Palette, Theme, TypeRole, Typography, icon,
     layout::{BORDER, radius, reference},
+    tooltip::{self, Hint},
 };
 
 /// The identity, accessible text, focus and availability of a control.
@@ -100,6 +101,7 @@ pub fn button(
     interactive(
         control,
         Role::Button,
+        Hint::Reason,
         look,
         Ring::Outside,
         theme,
@@ -135,6 +137,7 @@ pub fn icon_button(
     square(interactive(
         control,
         Role::Button,
+        Hint::Name,
         look,
         Ring::Outside,
         theme,
@@ -176,6 +179,7 @@ pub fn icon_toggle(
     square(interactive(
         control,
         Role::Button,
+        Hint::Name,
         look,
         Ring::Outside,
         theme,
@@ -242,6 +246,7 @@ pub fn switch(
     interactive(
         control,
         Role::Switch,
+        Hint::Reason,
         Look::fixed(text),
         Ring::Outside,
         theme,
@@ -274,6 +279,7 @@ pub fn checkbox(
     interactive(
         control,
         Role::CheckBox,
+        Hint::Reason,
         Look::fixed(text),
         Ring::Outside,
         theme,
@@ -324,6 +330,7 @@ pub fn list_row(
     interactive(
         control,
         Role::ListBoxOption,
+        Hint::Reason,
         look,
         Ring::Inside,
         theme,
@@ -362,11 +369,20 @@ pub fn nav_item(
             pressed: Paint::new(c.pressed, transparent(), c.text),
         }
     };
-    let base = base(control, Role::Button, true, modality, window, move |node| {
-        if current {
-            node.set_aria_current(accesskit::AriaCurrent::Page);
-        }
-    });
+    let base = base(
+        control,
+        Role::Button,
+        true,
+        Hint::Reason,
+        theme,
+        modality,
+        window,
+        move |node| {
+            if current {
+                node.set_aria_current(accesskit::AriaCurrent::Page);
+            }
+        },
+    );
     activatable(base, look, Ring::Inside, theme, open)
         .w_full()
         .gap(theme.density.control_gap())
@@ -640,11 +656,15 @@ pub(crate) struct Base {
 
 /// `tab_stop` is false for the options of a composite other than its entry
 /// point; they still take focus from arrow keys, the pointer and assistive
-/// technology. `node` sets accessible properties GPUI has no builder for.
+/// technology. `hint` chooses the control's tooltip (CMP-023). `node` sets
+/// accessible properties GPUI has no builder for.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn base(
     control: Control,
     role: Role,
     tab_stop: bool,
+    hint: Hint,
+    theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     node: impl FnOnce(&mut accesskit::Node) + 'static,
@@ -657,6 +677,14 @@ pub(crate) fn base(
         availability,
     } = control;
     let unavailable = availability.reason();
+    // The tooltip repeats text that assistive technology already has: the
+    // name, and the reason in the description (COPY-008).
+    let lines: Vec<SharedString> = match hint {
+        Hint::Reason => unavailable.into_iter().map(SharedString::from).collect(),
+        Hint::Name | Hint::Held => std::iter::once(label.clone())
+            .chain(unavailable.map(SharedString::from))
+            .collect(),
+    };
     let description = match (description, unavailable) {
         (Some(description), Some(reason)) => Some(format!("{description} {reason}").into()),
         (description, reason) => description.or(reason).map(SharedString::from),
@@ -685,6 +713,10 @@ pub(crate) fn base(
             }
             node(own);
         });
+    // A control without a hint still reports its focus, so one it gains while
+    // focused does not count as freshly focused.
+    let held = lines.is_empty() || matches!(hint, Hint::Held);
+    let element = tooltip::attach(element, lines, held, focus, modality, theme, window);
     let indicated = modality.indicates(focus, window);
     let focus = focus.clone();
     let press_focus = focus.clone();
@@ -730,6 +762,7 @@ pub(crate) fn base(
 fn interactive(
     control: Control,
     role: Role,
+    hint: Hint,
     look: Look,
     ring: Ring,
     theme: &Theme,
@@ -737,7 +770,7 @@ fn interactive(
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let base = base(control, role, true, modality, window, |_| {});
+    let base = base(control, role, true, hint, theme, modality, window, |_| {});
     activatable(base, look, ring, theme, activate)
 }
 

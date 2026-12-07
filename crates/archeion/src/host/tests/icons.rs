@@ -113,13 +113,21 @@ impl Render for Specimen {
             .text_color(theme.colors.text)
             // The shown family, so the test knows which frame it inspects.
             .child(gpui::text!(id = "icon-family", theme.icons.name()))
-            .child(div().flex().gap_2().children((0..3).map(button)))
+            // One line of controls with nothing below it: an assistive
+            // technology focuses Delete before invoking it, and the keyboard
+            // tooltip that follows (CMP-023) must not cover another glyph.
             .child(
                 div()
-                    .id("reader-toolbar")
                     .flex()
-                    .gap_2()
-                    .children((3..CONTROLS.len()).map(button)),
+                    .gap_8()
+                    .child(div().flex().gap_2().children((0..3).map(button)))
+                    .child(
+                        div()
+                            .id("reader-toolbar")
+                            .flex()
+                            .gap_2()
+                            .children((3..CONTROLS.len()).map(button)),
+                    ),
             )
     }
 }

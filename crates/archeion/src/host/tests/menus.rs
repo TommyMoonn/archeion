@@ -607,7 +607,7 @@ impl Shown {
     }
 }
 
-fn outset(rect: RECT, margin: i32) -> RECT {
+pub(super) fn outset(rect: RECT, margin: i32) -> RECT {
     RECT {
         left: rect.left - margin,
         top: rect.top - margin,
@@ -626,7 +626,7 @@ fn post_button(window: HWND, down: u32, up: u32, flag: usize, (x, y): (i32, i32)
 }
 
 /// Posts one wheel notch at a point in client coordinates.
-fn wheel(window: HWND, (x, y): (i32, i32)) {
+pub(super) fn wheel(window: HWND, (x, y): (i32, i32)) {
     let mut point = POINT { x, y };
     // SAFETY: Converts a point of this test's own window to the screen
     // coordinates a wheel message carries, and posts ordinary wheel input.
@@ -640,7 +640,7 @@ fn wheel(window: HWND, (x, y): (i32, i32)) {
     }
 }
 
-fn left_click(window: HWND, at: (i32, i32)) {
+pub(super) fn left_click(window: HWND, at: (i32, i32)) {
     post_button(window, WM_LBUTTONDOWN, WM_LBUTTONUP, 0x0001, at);
 }
 
@@ -648,11 +648,11 @@ fn right_click(window: HWND, at: (i32, i32)) {
     post_button(window, WM_RBUTTONDOWN, WM_RBUTTONUP, 0x0002, at);
 }
 
-fn center(rect: RECT) -> (i32, i32) {
+pub(super) fn center(rect: RECT) -> (i32, i32) {
     ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
 }
 
-fn inside(outer: RECT, inner: RECT) -> bool {
+pub(super) fn inside(outer: RECT, inner: RECT) -> bool {
     inner.left >= outer.left
         && inner.top >= outer.top
         && inner.right <= outer.right
@@ -687,7 +687,11 @@ type IUIAutomationElementRoot = windows::Win32::UI::Accessibility::IUIAutomation
 
 /// How many elements of this control type, and of this name if given, the
 /// probe exposes now.
-fn present(window: HWND, label: Option<&str>, control_type: UIA_CONTROLTYPE_ID) -> usize {
+pub(super) fn present(
+    window: HWND,
+    label: Option<&str>,
+    control_type: UIA_CONTROLTYPE_ID,
+) -> usize {
     with_automation(window, |automation, root| {
         // SAFETY: Builds conditions and queries the probe's window on this thread.
         unsafe {
@@ -715,7 +719,7 @@ fn present(window: HWND, label: Option<&str>, control_type: UIA_CONTROLTYPE_ID) 
     })
 }
 
-fn wait_for_count(
+pub(super) fn wait_for_count(
     window: HWND,
     description: &str,
     label: Option<&str>,
@@ -821,7 +825,7 @@ fn selected(window: HWND, label: &str) -> bool {
     })
 }
 
-fn description(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> String {
+pub(super) fn description(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> String {
     // SAFETY: Reads a property of an element of the probe's window.
     find(window, label, control_type, |element| unsafe {
         let value = element

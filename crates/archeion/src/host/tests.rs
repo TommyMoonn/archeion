@@ -46,6 +46,7 @@ mod layout;
 mod menus;
 mod selection;
 mod text;
+mod tooltips;
 
 pub(super) use appearance::{start_appearance_commands, system_appearance};
 pub(super) use icons::open_icon_specimen;

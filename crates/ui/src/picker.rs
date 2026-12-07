@@ -21,6 +21,7 @@ use crate::{
     layout::{radius, reference},
     popup::{self, Ends, Next, Opening, Popup},
     text_input::Backspace,
+    tooltip::Hint,
 };
 
 /// One choice of a select or picker.
@@ -510,6 +511,8 @@ fn trigger(
         control,
         Role::ComboBox,
         true,
+        Hint::Reason,
+        theme,
         modality,
         window,
         move |node| node.set_value(shown.to_string()),
@@ -617,6 +620,8 @@ fn rows<T: Clone + PartialEq + 'static>(
                 control,
                 Role::ListBoxOption,
                 false,
+                Hint::Reason,
+                theme,
                 modality,
                 window,
                 |_| {},

@@ -14,6 +14,7 @@ mod slider;
 mod text;
 mod text_input;
 mod theme;
+mod tooltip;
 mod typography;
 
 pub use brand::logo;
