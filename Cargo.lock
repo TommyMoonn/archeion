@@ -137,6 +137,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "domain",
+ "embed-resource",
  "epub",
  "gpui",
  "gpui_platform",
@@ -4704,6 +4705,10 @@ name = "ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "resvg",
+ "serde_json",
+ "sha2",
+ "ttf-parser",
  "unicode-segmentation",
 ]
 

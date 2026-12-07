@@ -1,8 +1,9 @@
-use std::{collections::HashSet, ffi::OsStr, io};
+use std::{collections::HashSet, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::durable_commit::Revision;
+pub use crate::theme::BuiltinTheme;
+use crate::{durable_commit::Revision, theme::valid_theme_id};
 
 use super::shortcuts::{ShortcutChange, ShortcutOverrides, ShortcutRevisions};
 
@@ -16,7 +17,6 @@ macro_rules! choices {
 
 choices! {
     StartupBehavior { OpenLastArchive, ShowArchiveManager },
-    BuiltinTheme { Dark, Light },
     IconFamily { Lucide, Tabler, Phosphor, Iconoir, Reicon },
     Density { Comfortable, Compact },
     BookView { Grid, List },
@@ -255,19 +255,6 @@ impl Preferences {
         f64::from(self.reader_line_height_tenths) / 10.0
     }
 
-    pub fn effective_theme(
-        &self,
-        system: BuiltinTheme,
-        available: impl FnOnce(&str) -> bool,
-    ) -> EffectiveTheme<'_> {
-        match &self.theme {
-            ThemeSelection::Builtin(theme) => EffectiveTheme::Builtin(*theme),
-            ThemeSelection::System => EffectiveTheme::Builtin(system),
-            ThemeSelection::Custom(id) if available(id) => EffectiveTheme::Custom(id),
-            ThemeSelection::Custom(_) => EffectiveTheme::Builtin(BuiltinTheme::Dark),
-        }
-    }
-
     pub fn effective_app_fonts(
         &self,
         installed: impl Fn(&str) -> bool,
@@ -378,24 +365,6 @@ impl Preferences {
 
 fn normalized_label(label: &str) -> bool {
     !label.is_empty() && label.trim() == label && !label.chars().any(char::is_control)
-}
-
-fn valid_theme_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    (3..=64).contains(&bytes.len())
-        && bytes
-            .first()
-            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
-        })
-        && crate::operation_targets::validate_name(OsStr::new(id)).is_ok()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EffectiveTheme<'a> {
-    Builtin(BuiltinTheme),
-    Custom(&'a str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

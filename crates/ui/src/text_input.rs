@@ -10,7 +10,11 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text::{Line, Runs};
+use crate::{
+    ControlSize,
+    layout::radius,
+    text::{Line, Runs},
+};
 
 actions!(
     text_input,
@@ -574,10 +578,12 @@ impl Render for TextInput {
                     // Text longer than the field is clipped; scrolling the
                     // caret into view is F.2's.
                     .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .min_h(ControlSize::Standard.height())
                     .px_2()
-                    .py_1()
                     .border_2()
-                    .rounded_sm()
+                    .rounded(radius::CONTROL)
                     // Like a text input's :focus-visible, the field shows
                     // focus however it received it.
                     .border_color(if focused {

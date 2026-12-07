@@ -3,9 +3,9 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 use epub::Publication;
 use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, StatefulInteractiveElement, Styled, Window, canvas, div,
+    Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
-use ui::{Control, FocusModality};
+use ui::{Control, FocusModality, Typography};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
@@ -277,9 +277,13 @@ impl HostWindow {
 }
 
 const BUSY: Option<&str> = Some("Unavailable while an operation is in progress.");
+/// The in-app product name is text, never the README wordmark (DSN-007).
+const PRODUCT: &str = "Archeion";
 
 impl Render for HostWindow {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The host installs the theme before opening any window.
+        let theme = cx.global::<ui::Theme>().clone();
         let text = match &self.content {
             WindowContent::Workspace | WindowContent::ArchiveManager { .. } => "No archive is open.".into(),
             WindowContent::StartupFailed => {
@@ -290,8 +294,14 @@ impl Render for HostWindow {
                 format!("Startup: {startup}\nScan on startup: {scan}")
             }
             WindowContent::ThemeManager => "Theme management is unavailable in this build.".into(),
-            WindowContent::About { version, .. } => format!("Archeion {version}"),
+            WindowContent::About { version, .. } => format!("Version {version}"),
             WindowContent::Standalone(_) => "Reading is unavailable in this build.".into(),
+        };
+        // About and Archive Manager open with the product identity (DSN-007).
+        let logo = match self.content {
+            WindowContent::About { .. } => Some(ui::layout::ABOUT_LOGO),
+            WindowContent::ArchiveManager { .. } => Some(ui::layout::ARCHIVE_MANAGER_LOGO),
+            _ => None,
         };
         let open = self.open;
         let modality = &self.modality;
@@ -308,32 +318,38 @@ impl Render for HostWindow {
                     focus,
                     unavailable: BUSY.filter(|_| busy),
                 },
+                &theme,
                 modality,
                 window,
                 activate,
             )
         };
-        modality
-            .track(div().id("host-window"))
-            .track_focus(&self.navigation)
-            .tab_group()
-            .size_full()
+        let body = ui::TypeRole::Body.style();
+        let content = div()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .text_base()
-            .p_6()
             .gap_4()
-            .on_key_down(|event, window, cx| {
-                if event.keystroke.key == "tab" {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    cx.stop_propagation();
-                }
+            // Long copy keeps a readable line length in a wide window (TYP-016).
+            .when_some(body.measure(&theme, window), |content, measure| {
+                content.max_w(measure)
             })
+            .children(logo.map(|logo| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(ui::logo(logo, &theme))
+                    .child(
+                        div()
+                            .id("product-name")
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(PRODUCT)
+                            .typography(ui::TypeRole::PageTitle.style(), &theme)
+                            .child(PRODUCT),
+                    )
+            }))
             .child(gpui::text!(id = "window-message", text))
             .children(self.utilities.iter().map(|(kind, focus)| {
                 let kind = *kind;
@@ -375,9 +391,9 @@ impl Render for HostWindow {
                                 .id("open-epub-drop")
                                 .relative()
                                 .border_2()
-                                .rounded_sm()
+                                .rounded(ui::layout::radius::CONTROL)
                                 .border_color(if controls.drop_hover {
-                                    gpui::black()
+                                    theme.focus
                                 } else {
                                     gpui::transparent_black()
                                 })
@@ -434,9 +450,12 @@ impl Render for HostWindow {
                                         action(|| FileInput::CopyFolder),
                                     )
                                 }))
-                                .children(controls.folder.is_none().then(|| {
-                                    div().p_2().border_2().invisible().child("Copy folder path")
-                                })),
+                                .children(
+                                    controls
+                                        .folder
+                                        .is_none()
+                                        .then(|| div().min_h(ui::ControlSize::Standard.height())),
+                                ),
                         )
                         .child(
                             div()
@@ -449,9 +468,12 @@ impl Render for HostWindow {
                                         action(|| FileInput::OpenFolder),
                                     )
                                 }))
-                                .children(controls.folder.is_none().then(|| {
-                                    div().p_2().border_2().invisible().child("Open in Explorer")
-                                })),
+                                .children(
+                                    controls
+                                        .folder
+                                        .is_none()
+                                        .then(|| div().min_h(ui::ControlSize::Standard.height())),
+                                ),
                         )
                         .child(div().min_h_6().children(controls.folder.iter().map(|path| {
                             gpui::text!(id = "selected-folder", path.display().to_string())
@@ -459,6 +481,7 @@ impl Render for HostWindow {
                         .child(ui::status(
                             "file-input-feedback",
                             controls.status.clone().map(Into::into),
+                            &theme,
                         )),
                 )
             }))
@@ -480,6 +503,7 @@ impl Render for HostWindow {
                             website
                                 .failed
                                 .then_some("Could not open the website. Try again.".into()),
+                            &theme,
                         )),
                 )
             }))
@@ -494,7 +518,7 @@ impl Render for HostWindow {
                     return None;
                 };
                 Some(
-                    ui::group("window-behavior", "Window behavior")
+                    ui::group("window-behavior", "Window behavior", &theme)
                         .child(ui::switch(
                             Control {
                                 id: "remember-placement",
@@ -506,6 +530,7 @@ impl Render for HostWindow {
                                 unavailable: BUSY.filter(|_| placement_busy),
                             },
                             remember_placement,
+                            &theme,
                             modality,
                             window,
                             move |_, cx| change_window_setting(WindowSetting::ToggleRemember, cx),
@@ -522,9 +547,33 @@ impl Render for HostWindow {
                             self.placement_error
                                 .or(placement_busy.then_some("Saving window settings…"))
                                 .map(Into::into),
+                            &theme,
                         )),
                 )
-            }))
+            }));
+        // The native caption frames the window; the content below it is the
+        // window's single scroll owner (LAY-001, LAY-012).
+        modality
+            .track(div().id("host-window"))
+            .track_focus(&self.navigation)
+            .tab_group()
+            .size_full()
+            .overflow_y_scroll()
+            .bg(theme.canvas)
+            .text_color(theme.text)
+            .typography(body, &theme)
+            .p(theme.density.content_inset())
+            .on_key_down(|event, window, cx| {
+                if event.keystroke.key == "tab" {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
+            .child(content)
     }
 }
 

@@ -3,4 +3,6 @@
 mod publication_text;
 mod text;
 
-pub use publication_text::{BlockKind, TextBlock, TextLocation, TextRange, publication_text};
+pub use publication_text::{
+    BlockKind, PublicationStyle, TextBlock, TextLocation, TextRange, publication_text,
+};

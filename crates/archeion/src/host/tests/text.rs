@@ -108,6 +108,11 @@ impl Render for Probe {
                     "publication",
                     DOCUMENT,
                     &self.blocks,
+                    renderer::PublicationStyle {
+                        text: gpui::black(),
+                        selection: gpui::rgba(0x3366ff40).into(),
+                        font: ui::LITERATA.into(),
+                    },
                     self.selection,
                     &self.document,
                     window,
@@ -125,7 +130,7 @@ impl Render for Probe {
                 .flex_col()
                 .gap_2(),
             )
-            .child(ui::status("selection", status))
+            .child(ui::status("selection", status, cx.global::<ui::Theme>()))
     }
 }
 
@@ -134,7 +139,9 @@ impl Render for Probe {
 fn probe() {
     configure_dpi().unwrap();
     gpui_platform::application().run(|cx| {
+        ui::register_fonts(cx).unwrap();
         ui::bind_text_input_keys(cx);
+        cx.set_global(super::controls::probe_theme(ui::Density::Comfortable));
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(gpui::Bounds::centered(

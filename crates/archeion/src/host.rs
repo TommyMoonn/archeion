@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use archeion::system_appearance::SystemAppearance;
+use archeion::{appearance::Appearance, system_appearance::SystemAppearance};
 use domain::preferences::{
     PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
 };
@@ -79,8 +79,14 @@ pub(crate) fn run(
     configure_dpi()?;
     let started = Rc::new(Cell::new(None));
     let started_in_app = Rc::clone(&started);
-    gpui_platform::application().run(move |cx| {
+    let application = gpui_platform::application().with_assets(ui::Assets);
+    application.run(move |cx| {
         cx.set_quit_mode(QuitMode::Explicit);
+        // The bundled families must resolve before the first window lays out
+        // text. Without them, text uses the Windows fallback face.
+        if let Err(error) = ui::register_fonts(cx) {
+            eprintln!("Could not load the bundled fonts: {error:#}");
+        }
         let services = cx.background_spawn(async move {
             let store = open_preferences()?;
             let preferences = store.read()?;
@@ -97,7 +103,24 @@ pub(crate) fn run(
                 eprintln!("Archeion preferences initialization failed: {error}");
             }
             cx.update(|cx| {
-                let (appearance, appearance_changes) = SystemAppearance::observe(cx);
+                let (appearance, appearance_changes) =
+                    SystemAppearance::observe(read_system, Appearance::system_notified, cx);
+                let (preferences, store) = match &services {
+                    Ok(services) => (&services.preferences, Some(Arc::clone(&services.store))),
+                    Err(_) => (&Preferences::default(), None),
+                };
+                SystemAppearance::refresh(read_system, cx);
+                // Without a reading, follow the default Dark appearance until
+                // the first native notification.
+                let system =
+                    cx.try_global::<SystemAppearance>()
+                        .copied()
+                        .unwrap_or(SystemAppearance {
+                            dark: true,
+                            contrast: None,
+                            reduced_motion: false,
+                        });
+                Appearance::install(preferences, store, system, cx);
                 cx.set_global(Host {
                     services,
                     windows: HashMap::new(),
@@ -117,6 +140,10 @@ pub(crate) fn run(
                     _system_appearance: appearance,
                 });
                 start_text_scale(cx);
+                #[cfg(test)]
+                tests::start_appearance_commands(cx);
+                #[cfg(test)]
+                tests::open_icon_specimen(cx);
             });
             match request {
                 Request::Normal => {
@@ -174,7 +201,17 @@ pub(crate) fn run(
         .unwrap_or_else(|| Err(io::Error::other("Archeion closed during startup")))
 }
 
+/// The Windows appearance, or controlled values in an isolated test.
+fn read_system() -> io::Result<SystemAppearance> {
+    #[cfg(test)]
+    if let Some(appearance) = tests::system_appearance()? {
+        return Ok(appearance);
+    }
+    SystemAppearance::read()
+}
+
 fn retire_window(cx: &mut App, closed: WindowId) {
+    Appearance::window_closed(closed, cx);
     let host = cx.global_mut::<Host>();
     host.windows
         .retain(|_, handle| handle.window_id() != closed);
@@ -539,7 +576,8 @@ async fn open_external(
                 if let Err(error) = Geometry::install(window, false, None, changes) {
                     eprintln!("Could not set up the Reader window frame: {error}");
                 }
-                SystemAppearance::refresh(cx);
+                SystemAppearance::refresh(read_system, cx);
+                Appearance::attach(window, cx);
                 track_native_close(window, cx, None);
                 cx.new(|cx| {
                     HostWindow::new(
@@ -653,7 +691,8 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
                 None
             }
         };
-        SystemAppearance::refresh(cx);
+        SystemAppearance::refresh(read_system, cx);
+        Appearance::attach(window, cx);
         track_native_close(window, cx, geometry);
         cx.new(|cx| HostWindow::new(content, request_window, window, cx))
     }) {

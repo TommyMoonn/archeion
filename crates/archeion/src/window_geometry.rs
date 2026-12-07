@@ -1,8 +1,8 @@
 use std::{cell::Cell, io, mem::size_of, ptr::null_mut, rc::Rc};
 
+use archeion::native_window::hwnd;
 use domain::preferences::WindowPlacement;
 use gpui::Window;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -96,15 +96,6 @@ impl Geometry {
 
     pub(crate) fn request_close(window: &Window) -> io::Result<()> {
         post(hwnd(window)?, WM_CLOSE)
-    }
-}
-
-pub(crate) fn hwnd(window: &Window) -> io::Result<HWND> {
-    let native = HasWindowHandle::window_handle(window)
-        .map_err(|error| io::Error::other(error.to_string()))?;
-    match native.as_raw() {
-        RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get() as HWND),
-        _ => Err(io::Error::other("Expected a Windows window handle")),
     }
 }
 
@@ -583,6 +574,43 @@ mod tests {
             },
         );
         assert!(!display.caption_reachable(rect(saved)));
+    }
+
+    #[test]
+    fn reference_sizes_follow_display_scaling_within_the_work_area() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let work = RECT {
+            bottom: 1040,
+            ..screen
+        };
+        for dpi in [96, 120, 144] {
+            let display = Monitor { screen, work, dpi };
+            let physical = |logical: i32| logical * dpi as i32 / 96;
+            let (width, height) = display.minimum();
+            // The 900x600 logical client plus the native frame, unless the
+            // work area is smaller.
+            assert!(width >= physical(900).min(1920), "{dpi} DPI minimum width");
+            assert!(
+                height >= physical(600).min(1040),
+                "{dpi} DPI minimum height"
+            );
+            assert!(
+                width <= 1920 && height <= 1040,
+                "{dpi} DPI minimum exceeds the work area"
+            );
+            let initial = display.default_main();
+            assert!(
+                display.usable(rect(initial)),
+                "{dpi} DPI initial bounds {initial:?}"
+            );
+            assert!(initial.width >= width as u32 && initial.height >= height as u32);
+            assert!(!initial.maximized);
+        }
     }
 
     #[test]

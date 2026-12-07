@@ -1,0 +1,56 @@
+{
+  "families": {
+    "Inter Variable": {
+      "registered": "Inter Variable Text",
+      "role": "application",
+      "repository": "https://github.com/rsms/inter",
+      "release": "v4.1",
+      "commit": "e3a3d4c57d5ecc01453a575621882a384c1995a3",
+      "download": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "license": "inter/LICENSE.txt",
+      "files": {
+        "inter/InterVariable.ttf": "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf"
+      }
+    },
+    "Source Serif 4 Variable": {
+      "registered": "Source Serif 4 Variable",
+      "role": "application",
+      "repository": "https://github.com/adobe-fonts/source-serif",
+      "release": "4.005R",
+      "commit": "2823e993c53fca27c5c8749f529b56a5a7c77b6b",
+      "download": "https://github.com/adobe-fonts/source-serif/releases/download/4.005R/source-serif-4.005_Desktop.zip",
+      "license": "source-serif-4/LICENSE.md",
+      "files": {
+        "source-serif-4/SourceSerif4Variable-Roman.ttf": "14d360ee1b76655da9276628b229e11671bc1f5d1083636144db6677d452cf55"
+      }
+    },
+    "Literata": {
+      "registered": "Literata 12pt",
+      "role": "reader",
+      "repository": "https://github.com/googlefonts/literata",
+      "release": "3.103",
+      "commit": "0c2761b727a1b3a7cffd313c37f0f5163dfc7a63",
+      "download": "https://github.com/googlefonts/literata/releases/download/3.103/3.103.zip",
+      "license": "literata/OFL.txt",
+      "files": {
+        "literata/Literata[opsz,wght].ttf": "b41138c9373112f32abb589cc22e8674b06ed4048b0c513be922bdd26f274440",
+        "literata/Literata-Italic[opsz,wght].ttf": "d483dfaeba9cbf4ce71d32a52ee65df82f7e35b15fff8d1011cdb242d1fcd465"
+      }
+    },
+    "Atkinson Hyperlegible": {
+      "registered": "Atkinson Hyperlegible",
+      "role": "reader",
+      "repository": "https://github.com/googlefonts/atkinson-hyperlegible",
+      "release": "1.006",
+      "commit": "1cb311624b2ddf88e9e37873999d165a8cd28b46",
+      "download": "https://github.com/googlefonts/atkinson-hyperlegible/tree/1cb311624b2ddf88e9e37873999d165a8cd28b46/fonts/ttf",
+      "license": "atkinson-hyperlegible/OFL.txt",
+      "files": {
+        "atkinson-hyperlegible/AtkinsonHyperlegible-Regular.ttf": "7fb917c89019896d0b52ee84b7cbb3304c18cb90b19a62f5e32712bd23e97669",
+        "atkinson-hyperlegible/AtkinsonHyperlegible-Italic.ttf": "021beda4d3c6edfc78872e436d74009f9a1bcb294331908fe5747c61d3dcc514",
+        "atkinson-hyperlegible/AtkinsonHyperlegible-Bold.ttf": "5a3b0c8cc8ca545155150b4512a1fa248298df121c50d6557e651e61fbdab92f",
+        "atkinson-hyperlegible/AtkinsonHyperlegible-BoldItalic.ttf": "7a46f1b0ef2f64b61065c1a6b5a11fcb9b019b44062d88ba121a083cc39e86bf"
+      }
+    }
+  }
+}

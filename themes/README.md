@@ -34,5 +34,8 @@ do not update installed copies: import the updated manifest and confirm replacem
 or edit the installed copy via **Open themes folder**, then choose **Reload themes**.
 Use Theme Manager's **Remove** action to delete an installed package.
 
+The [`native/`](native/README.md) folder holds version 2 packages for the
+upcoming native app, including Archeion Sepia. This release cannot import them.
+
 See [Custom themes](../docs/custom-themes.md) for the schema, storage rules, contrast
 diagnostics, and the Moon Ink and Paper Light examples.

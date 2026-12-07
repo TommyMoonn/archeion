@@ -1,7 +1,11 @@
 //! Native host services.
 
 #[cfg(windows)]
-pub mod installed_fonts;
+pub mod appearance;
+#[cfg(windows)]
+pub mod fonts;
+#[cfg(windows)]
+pub mod native_window;
 #[cfg(windows)]
 pub mod shell;
 #[cfg(windows)]

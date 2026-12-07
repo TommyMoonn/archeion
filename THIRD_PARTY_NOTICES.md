@@ -151,7 +151,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Lucide Icons
 
-- Package: `lucide-react` 1.27.0
+- Package: `lucide-react` 1.73.0
 - Source: [lucide-icons/lucide](https://github.com/lucide-icons/lucide)
 - License: ISC, with Feather-derived icons covered by MIT
 
@@ -215,6 +215,96 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Native application icon families
+
+The native application bundles unmodified SVG glyphs from these releases. Each family directory contains the upstream license. `crates/ui/assets/icons/icons.json` records the pinned commits and the glyphs used.
+
+- Lucide 1.73.0: `crates/ui/assets/icons/lucide/`. License: ISC, with Feather-derived icons covered by MIT, as in the Lucide Icons notice above. Upstream license copy: `crates/ui/assets/icons/lucide/LICENSE`.
+- Tabler Icons v3.52.0: `crates/ui/assets/icons/tabler/`. License: MIT.
+- Phosphor Core v2.0.8: `crates/ui/assets/icons/phosphor/`. License: MIT.
+- Iconoir v7.12.2: `crates/ui/assets/icons/iconoir/`. License: MIT.
+
+```text
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+```text
+MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+```text
+MIT License
+
+Copyright (c) 2021 Luca Burgio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Native application fonts
+
+The native application embeds these unmodified fonts. Each family directory contains the upstream license. `crates/ui/assets/fonts/fonts.json` records the pinned releases, commits and file hashes. Each family is licensed under the SIL Open Font License 1.1, whose full text appears in the Inter notice above.
+
+- Inter Variable 4.1: `crates/ui/assets/fonts/inter/InterVariable.ttf`. Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter). Upstream license copy: `crates/ui/assets/fonts/inter/LICENSE.txt`.
+- Source Serif 4 Variable 4.005: `crates/ui/assets/fonts/source-serif-4/SourceSerif4Variable-Roman.ttf`. Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. Source is a trademark of Adobe in the United States and/or other countries. Upstream license copy: `crates/ui/assets/fonts/source-serif-4/LICENSE.md`.
+- Literata 3.103: `crates/ui/assets/fonts/literata/`. Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata). Upstream license copy: `crates/ui/assets/fonts/literata/OFL.txt`.
+- Atkinson Hyperlegible 1.006: `crates/ui/assets/fonts/atkinson-hyperlegible/`. Copyright 2020 Braille Institute of America, Inc. Upstream license copy: `crates/ui/assets/fonts/atkinson-hyperlegible/OFL.txt`.
 
 ## Tailwind CSS
 

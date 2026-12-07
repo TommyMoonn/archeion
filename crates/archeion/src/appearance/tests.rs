@@ -1,0 +1,217 @@
+use domain::theme::{AppearanceSource, BuiltinTheme, ContrastColors, ResolvedTheme};
+
+use super::*;
+
+const DARK: ThemeSelection = ThemeSelection::Builtin(BuiltinTheme::Dark);
+const LIGHT: ThemeSelection = ThemeSelection::Builtin(BuiltinTheme::Light);
+
+fn system(dark: bool) -> SystemTheme {
+    SystemTheme {
+        dark,
+        contrast: None,
+    }
+}
+
+fn shows(owner: &AppearanceOwner, theme: BuiltinTheme, source: AppearanceSource) {
+    let effective = owner.effective();
+    assert_eq!(effective.theme, ResolvedTheme::builtin(theme));
+    assert_eq!(effective.source, source);
+}
+
+const COMMITTED: AppearanceSource = AppearanceSource::Committed { fallback: false };
+
+#[test]
+fn cancelling_or_closing_a_preview_resolves_the_selection_against_the_current_system() {
+    let mut owner = AppearanceOwner::new(ThemeSelection::System, system(true));
+    let window = WindowId::from(7);
+    let id = owner
+        .preview(ThemeCandidate::Builtin(BuiltinTheme::Light), Some(window))
+        .unwrap();
+    shows(&owner, BuiltinTheme::Light, AppearanceSource::Preview);
+    // The system changes during the preview; reverting must not restore the
+    // palette that was shown when the preview began.
+    owner.set_system(system(false));
+    owner.set_system(system(true));
+    owner.set_system(system(false));
+    assert!(!owner.window_closed(WindowId::from(8)));
+    assert!(owner.window_closed(window));
+    shows(&owner, BuiltinTheme::Light, COMMITTED);
+    assert_eq!(owner.committed(), &ThemeSelection::System);
+
+    let id2 = owner
+        .preview(ThemeCandidate::Builtin(BuiltinTheme::Dark), None)
+        .unwrap();
+    assert!(
+        !owner.cancel(id),
+        "an ended preview cannot cancel its successor"
+    );
+    shows(&owner, BuiltinTheme::Dark, AppearanceSource::Preview);
+    owner.set_system(system(true));
+    assert!(owner.cancel(id2));
+    shows(&owner, BuiltinTheme::Dark, COMMITTED);
+    assert_eq!(owner.previewing(), None);
+}
+
+#[test]
+fn a_replaced_or_outdated_preview_cannot_be_kept() {
+    let mut owner = AppearanceOwner::new(DARK, system(true));
+    let first = owner
+        .preview(ThemeCandidate::Builtin(BuiltinTheme::Light), None)
+        .unwrap();
+    let second = owner.preview(ThemeCandidate::System, None).unwrap();
+    assert_eq!(owner.begin_keep(first), Err(KeepError::Stale));
+    assert_eq!(owner.finish_keep(first, Ok(())), KeepOutcome::Stale);
+    assert_eq!(owner.committed(), &DARK);
+
+    // The committed selection changed after the preview began.
+    owner.adopt(LIGHT);
+    shows(&owner, BuiltinTheme::Dark, AppearanceSource::Preview);
+    assert_eq!(owner.begin_keep(second), Err(KeepError::Stale));
+    assert!(owner.cancel(second));
+    shows(&owner, BuiltinTheme::Light, COMMITTED);
+}
+
+#[test]
+fn keeping_saves_only_against_the_replaced_selection_and_survives_failure() {
+    let mut owner = AppearanceOwner::new(DARK, system(false));
+    let id = owner.preview(ThemeCandidate::System, None).unwrap();
+    assert_eq!(owner.begin_keep(id), Ok((DARK, ThemeSelection::System)));
+    assert_eq!(owner.begin_keep(id), Err(KeepError::Saving));
+    assert_eq!(
+        owner.preview(ThemeCandidate::Builtin(BuiltinTheme::Dark), None),
+        Err(PreviewError::Saving)
+    );
+
+    // A failed save keeps the preview so it can be kept again or reverted.
+    assert_eq!(
+        owner.finish_keep(id, Err(KeepFailure::Failed)),
+        KeepOutcome::Failed
+    );
+    shows(&owner, BuiltinTheme::Light, AppearanceSource::Preview);
+    assert_eq!(owner.committed(), &DARK);
+
+    // The store held another selection: it becomes committed, the preview stays.
+    owner.begin_keep(id).unwrap();
+    assert_eq!(
+        owner.finish_keep(id, Err(KeepFailure::Stale(LIGHT))),
+        KeepOutcome::Stale
+    );
+    assert_eq!(owner.committed(), &LIGHT);
+    assert_eq!(owner.begin_keep(id), Err(KeepError::Stale));
+
+    let id = owner.preview(ThemeCandidate::System, None).unwrap();
+    owner.begin_keep(id).unwrap();
+    assert_eq!(owner.finish_keep(id, Ok(())), KeepOutcome::Kept);
+    assert_eq!(owner.committed(), &ThemeSelection::System);
+    shows(&owner, BuiltinTheme::Light, COMMITTED);
+    owner.set_system(system(true));
+    shows(&owner, BuiltinTheme::Dark, COMMITTED);
+}
+
+#[test]
+fn cancelling_while_saving_reverts_only_if_the_save_fails() {
+    let mut owner = AppearanceOwner::new(DARK, system(true));
+    let window = WindowId::from(3);
+    let id = owner
+        .preview(ThemeCandidate::Builtin(BuiltinTheme::Light), Some(window))
+        .unwrap();
+    owner.begin_keep(id).unwrap();
+    assert!(!owner.window_closed(window));
+    shows(&owner, BuiltinTheme::Light, AppearanceSource::Preview);
+    assert_eq!(
+        owner.finish_keep(id, Err(KeepFailure::Failed)),
+        KeepOutcome::Reverted
+    );
+    shows(&owner, BuiltinTheme::Dark, COMMITTED);
+
+    let id = owner
+        .preview(ThemeCandidate::Builtin(BuiltinTheme::Light), None)
+        .unwrap();
+    owner.begin_keep(id).unwrap();
+    assert!(!owner.cancel(id));
+    assert_eq!(owner.finish_keep(id, Ok(())), KeepOutcome::Kept);
+    shows(&owner, BuiltinTheme::Light, COMMITTED);
+}
+
+#[test]
+fn every_bundled_family_shows_itself_and_an_unbundled_choice_shows_lucide() {
+    let shown = |icon_family| {
+        shown_icons(&Preferences {
+            icon_family,
+            ..Preferences::default()
+        })
+    };
+    let bundled = [
+        IconFamily::Lucide,
+        IconFamily::Tabler,
+        IconFamily::Phosphor,
+        IconFamily::Iconoir,
+    ]
+    .map(shown);
+    assert_eq!(bundled, ui::IconFamily::ALL);
+    assert_eq!(shown(IconFamily::Reicon), ui::IconFamily::Lucide);
+}
+
+#[test]
+fn the_saved_density_is_published_with_the_theme() {
+    let effective = AppearanceOwner::new(DARK, system(true)).effective();
+    let published = |density| {
+        let saved = Preferences {
+            density,
+            ..Preferences::default()
+        };
+        ui_theme(&effective, &Presentation::resolve(&saved), false).density
+    };
+    assert_eq!(published(Density::Comfortable), ui::Density::Comfortable);
+    assert_eq!(published(Density::Compact), ui::Density::Compact);
+}
+
+#[test]
+fn motion_plays_only_with_animations_on_and_no_system_reduced_motion() {
+    let effective = AppearanceOwner::new(DARK, system(true)).effective();
+    let animate = |animations, reduced_motion| {
+        let saved = Preferences {
+            animations,
+            ..Preferences::default()
+        };
+        ui_theme(&effective, &Presentation::resolve(&saved), reduced_motion).animate
+    };
+    // Animations are off by default (THM-004, DSN-008).
+    assert!(!Preferences::default().animations);
+    assert!(!animate(false, false));
+    assert!(!animate(false, true));
+    assert!(!animate(true, true));
+    assert!(animate(true, false));
+}
+
+#[test]
+fn artwork_follows_the_shown_base_including_a_contrast_theme() {
+    let presentation = Presentation::resolve(&Preferences::default());
+    let dark = |owner: AppearanceOwner| ui_theme(&owner.effective(), &presentation, false).dark;
+    assert!(dark(AppearanceOwner::new(DARK, system(false))));
+    assert!(!dark(AppearanceOwner::new(LIGHT, system(true))));
+    assert!(dark(AppearanceOwner::new(
+        ThemeSelection::System,
+        system(true)
+    )));
+    let contrast = |window, window_text| SystemTheme {
+        dark: false,
+        contrast: Some(ContrastColors {
+            window,
+            window_text,
+            highlight: Color::opaque(0x1AEBFF),
+            highlight_text: Color::BLACK,
+            hot_light: Color::opaque(0xFFFF00),
+            gray_text: Color::opaque(0x3FF23F),
+        }),
+    };
+    // A black contrast window has a dark base even under a light selection.
+    assert!(dark(AppearanceOwner::new(
+        LIGHT,
+        contrast(Color::BLACK, Color::WHITE)
+    )));
+    assert!(!dark(AppearanceOwner::new(
+        DARK,
+        contrast(Color::WHITE, Color::BLACK)
+    )));
+}

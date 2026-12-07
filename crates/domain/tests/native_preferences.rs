@@ -1,6 +1,13 @@
 use std::{fs, io::ErrorKind, os::windows::fs::OpenOptionsExt, path::Path};
 
-use domain::{durable_commit::StaleRevision, preferences::*, reading_records::BookLayout};
+use domain::{
+    durable_commit::StaleRevision,
+    preferences::*,
+    reading_records::BookLayout,
+    theme::{
+        AppearanceSource, EffectiveAppearance, ResolvedTheme, SystemTheme, resolve_appearance,
+    },
+};
 use serde_json::{Value, json};
 
 fn open(root: &Path) -> PreferencesStore {
@@ -461,9 +468,16 @@ fn saved_selections_survive_missing_and_returning_resources() {
     let path = record_path(root);
     let before = fs::read(&path).unwrap();
     let saved = open(root).read().unwrap();
+    let light = SystemTheme {
+        dark: false,
+        contrast: None,
+    };
     assert_eq!(
-        saved.effective_theme(BuiltinTheme::Light, |_| false),
-        EffectiveTheme::Builtin(BuiltinTheme::Dark)
+        resolve_appearance(&saved.theme, None, light, |_| None),
+        EffectiveAppearance {
+            theme: ResolvedTheme::builtin(BuiltinTheme::Dark),
+            source: AppearanceSource::Committed { fallback: true },
+        }
     );
     assert_eq!(
         saved.effective_app_fonts(|_| false),
@@ -480,9 +494,18 @@ fn saved_selections_survive_missing_and_returning_resources() {
     assert_eq!(fs::read(&path).unwrap(), before);
 
     let restored = open(root).read().unwrap();
+    let moon_ink = ResolvedTheme::resolve(
+        BuiltinTheme::Light,
+        &Default::default(),
+        &Default::default(),
+    );
     assert_eq!(
-        restored.effective_theme(BuiltinTheme::Dark, |id| id == "moon-ink"),
-        EffectiveTheme::Custom("moon-ink")
+        resolve_appearance(&restored.theme, None, light, |id| (id == "moon-ink")
+            .then(|| moon_ink.clone())),
+        EffectiveAppearance {
+            theme: moon_ink.clone(),
+            source: AppearanceSource::Committed { fallback: false },
+        }
     );
     assert_eq!(
         restored.effective_app_fonts(|name| ["Interface Face", "Display Face"].contains(&name)),
@@ -506,10 +529,14 @@ fn saved_selections_survive_missing_and_returning_resources() {
         .update(Change::DisplayFont(DisplayFont::FollowInterface))
         .unwrap();
     let follow = open(root).read().unwrap();
-    for system in [BuiltinTheme::Dark, BuiltinTheme::Light] {
+    for dark in [true, false] {
+        let system = SystemTheme {
+            dark,
+            contrast: None,
+        };
         assert_eq!(
-            follow.effective_theme(system, |_| false),
-            EffectiveTheme::Builtin(system)
+            resolve_appearance(&follow.theme, None, system, |_| None).theme,
+            ResolvedTheme::builtin(system.builtin())
         );
     }
     assert_eq!(
