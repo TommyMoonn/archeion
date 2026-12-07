@@ -7,10 +7,18 @@ use crate::{Density, IconFamily};
 /// once (STR-008).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// Whether the palette has a dark base. Artwork with dark and light
+    /// variants, such as the logo, follows it (DSN-007).
+    pub dark: bool,
     pub canvas: Hsla,
     pub text: Hsla,
     /// Focus indicators and other essential highlights.
     pub focus: Hsla,
+    /// Whether nonessential motion may play: the Animations preference is on
+    /// and Windows does not ask for reduced motion (THM-004, A11Y-026). When
+    /// false, transitions resolve immediately and busy feedback uses its
+    /// static form (INT-024, STATE-046).
+    pub animate: bool,
     pub icons: IconFamily,
     /// Spacing density (LAY-009); it never changes type or hit areas.
     pub density: Density,

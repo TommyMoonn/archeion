@@ -1,4 +1,4 @@
-use domain::theme::{AppearanceSource, BuiltinTheme, ResolvedTheme};
+use domain::theme::{AppearanceSource, BuiltinTheme, ContrastColors, ResolvedTheme};
 
 use super::*;
 
@@ -160,8 +160,58 @@ fn the_saved_density_is_published_with_the_theme() {
             density,
             ..Preferences::default()
         };
-        ui_theme(&effective, &Presentation::resolve(&saved)).density
+        ui_theme(&effective, &Presentation::resolve(&saved), false).density
     };
     assert_eq!(published(Density::Comfortable), ui::Density::Comfortable);
     assert_eq!(published(Density::Compact), ui::Density::Compact);
+}
+
+#[test]
+fn motion_plays_only_with_animations_on_and_no_system_reduced_motion() {
+    let effective = AppearanceOwner::new(DARK, system(true)).effective();
+    let animate = |animations, reduced_motion| {
+        let saved = Preferences {
+            animations,
+            ..Preferences::default()
+        };
+        ui_theme(&effective, &Presentation::resolve(&saved), reduced_motion).animate
+    };
+    // Animations are off by default (THM-004, DSN-008).
+    assert!(!Preferences::default().animations);
+    assert!(!animate(false, false));
+    assert!(!animate(false, true));
+    assert!(!animate(true, true));
+    assert!(animate(true, false));
+}
+
+#[test]
+fn artwork_follows_the_shown_base_including_a_contrast_theme() {
+    let presentation = Presentation::resolve(&Preferences::default());
+    let dark = |owner: AppearanceOwner| ui_theme(&owner.effective(), &presentation, false).dark;
+    assert!(dark(AppearanceOwner::new(DARK, system(false))));
+    assert!(!dark(AppearanceOwner::new(LIGHT, system(true))));
+    assert!(dark(AppearanceOwner::new(
+        ThemeSelection::System,
+        system(true)
+    )));
+    let contrast = |window, window_text| SystemTheme {
+        dark: false,
+        contrast: Some(ContrastColors {
+            window,
+            window_text,
+            highlight: Color::opaque(0x1AEBFF),
+            highlight_text: Color::BLACK,
+            hot_light: Color::opaque(0xFFFF00),
+            gray_text: Color::opaque(0x3FF23F),
+        }),
+    };
+    // A black contrast window has a dark base even under a light selection.
+    assert!(dark(AppearanceOwner::new(
+        LIGHT,
+        contrast(Color::BLACK, Color::WHITE)
+    )));
+    assert!(!dark(AppearanceOwner::new(
+        DARK,
+        contrast(Color::WHITE, Color::BLACK)
+    )));
 }

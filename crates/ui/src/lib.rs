@@ -1,5 +1,6 @@
 //! Shared native presentation and interaction components.
 
+mod brand;
 mod controls;
 mod focus;
 mod fonts;
@@ -10,6 +11,7 @@ mod text_input;
 mod theme;
 mod typography;
 
+pub use brand::logo;
 pub use controls::{Control, button, group, icon_button, status, switch};
 pub use focus::FocusModality;
 pub use fonts::{ATKINSON_HYPERLEGIBLE, INTER_VARIABLE, LITERATA, SOURCE_SERIF_4, register_fonts};

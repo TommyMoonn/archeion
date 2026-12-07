@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString, Styled, Svg, prelude::FluentBuilder, svg};
 
-use crate::{ControlSize, Theme};
+use crate::{ControlSize, Theme, brand};
 
 /// The bundled icon families. Lucide is the default (THM-010).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -176,23 +176,30 @@ fn resolve(family: IconFamily, role: IconRole) -> Option<&'static str> {
         .map(|glyph| glyph.2)
 }
 
-/// Serves the embedded glyphs to GPUI. Install it on the application before
-/// any window renders an icon.
+/// Serves the embedded glyphs and brand artwork to GPUI. Install it on the
+/// application before any window renders an icon or the logo.
 pub struct Assets;
+
+impl Assets {
+    fn files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+        GLYPHS
+            .iter()
+            .map(|glyph| (glyph.2, glyph.3))
+            .chain(brand::FILES)
+    }
+}
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(GLYPHS
-            .iter()
-            .find(|glyph| glyph.2 == path)
-            .map(|glyph| Cow::Borrowed(glyph.3)))
+        Ok(Self::files()
+            .find(|(file, _)| *file == path)
+            .map(|(_, data)| Cow::Borrowed(data)))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(GLYPHS
-            .iter()
-            .filter(|glyph| glyph.2.starts_with(path))
-            .map(|glyph| glyph.2.into())
+        Ok(Self::files()
+            .filter(|(file, _)| file.starts_with(path))
+            .map(|(file, _)| file.into())
             .collect())
     }
 }

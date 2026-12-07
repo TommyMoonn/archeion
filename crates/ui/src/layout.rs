@@ -118,6 +118,10 @@ pub const DIALOG_PADDING: Rems = reference(24.);
 /// The margin that keeps a popup inside the available area (LAY-019).
 pub const OVERLAY_INSET: Rems = reference(16.);
 
+/// The logo beside the product name in About and Archive Manager (DSN-007).
+pub const ABOUT_LOGO: Rems = reference(64.);
+pub const ARCHIVE_MANAGER_LOGO: Rems = reference(68.);
+
 /// The expanded Library sidebar (LAY-003). A usable saved width takes
 /// precedence.
 pub const SIDEBAR_WIDTH: Pixels = px(248.);

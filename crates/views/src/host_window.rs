@@ -3,7 +3,7 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 use epub::Publication;
 use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+    Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
 use ui::{Control, FocusModality, Typography};
 
@@ -277,6 +277,8 @@ impl HostWindow {
 }
 
 const BUSY: Option<&str> = Some("Unavailable while an operation is in progress.");
+/// The in-app product name is text, never the README wordmark (DSN-007).
+const PRODUCT: &str = "Archeion";
 
 impl Render for HostWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -292,8 +294,14 @@ impl Render for HostWindow {
                 format!("Startup: {startup}\nScan on startup: {scan}")
             }
             WindowContent::ThemeManager => "Theme management is unavailable in this build.".into(),
-            WindowContent::About { version, .. } => format!("Archeion {version}"),
+            WindowContent::About { version, .. } => format!("Version {version}"),
             WindowContent::Standalone(_) => "Reading is unavailable in this build.".into(),
+        };
+        // About and Archive Manager open with the product identity (DSN-007).
+        let logo = match self.content {
+            WindowContent::About { .. } => Some(ui::layout::ABOUT_LOGO),
+            WindowContent::ArchiveManager { .. } => Some(ui::layout::ARCHIVE_MANAGER_LOGO),
+            _ => None,
         };
         let open = self.open;
         let modality = &self.modality;
@@ -325,6 +333,23 @@ impl Render for HostWindow {
             .when_some(body.measure(&theme, window), |content, measure| {
                 content.max_w(measure)
             })
+            .children(logo.map(|logo| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(ui::logo(logo, &theme))
+                    .child(
+                        div()
+                            .id("product-name")
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(PRODUCT)
+                            .typography(ui::TypeRole::PageTitle.style(), &theme)
+                            .child(PRODUCT),
+                    )
+            }))
             .child(gpui::text!(id = "window-message", text))
             .children(self.utilities.iter().map(|(kind, focus)| {
                 let kind = *kind;

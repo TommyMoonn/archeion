@@ -11,7 +11,7 @@ use archeion::{
 };
 use domain::{
     preferences::{IconFamily, Preferences, ThemeSelection},
-    theme::{BuiltinTheme, ThemeCandidate},
+    theme::{BuiltinTheme, Color, ThemeCandidate},
 };
 use windows_sys::Win32::{
     Graphics::{
@@ -32,8 +32,8 @@ const COMMANDS: &str = "appearance-commands";
 const COMMAND: &str = "appearance-command";
 const OUTCOME: &str = "appearance-outcome";
 // Independent of the production palette: the CLR-005 canvas values.
-const DARK_CANVAS: u32 = 0x0B0B0C;
-const LIGHT_CANVAS: u32 = 0xF7F8F7;
+pub(super) const DARK_CANVAS: u32 = 0x0B0B0C;
+pub(super) const LIGHT_CANVAS: u32 = 0xF7F8F7;
 
 pub(in crate::host) fn system_appearance() -> io::Result<Option<SystemAppearance>> {
     let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from) else {
@@ -44,10 +44,11 @@ pub(in crate::host) fn system_appearance() -> io::Result<Option<SystemAppearance
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    let words: Vec<&str> = value.split_whitespace().collect();
     Ok(Some(SystemAppearance {
-        dark: value.starts_with("dark"),
-        contrast: value.ends_with("contrast").then(contrast_colors),
-        reduced_motion: false,
+        dark: words.contains(&"dark"),
+        contrast: words.contains(&"contrast").then(contrast_colors),
+        reduced_motion: words.contains(&"reduced-motion"),
     }))
 }
 
@@ -130,6 +131,14 @@ fn run(root: &Path, command: &str, cx: &mut App) {
             Appearance::adopt_preferences(&saved, cx);
         }
         ["fonts"] => report(root, super::fonts::report(cx)),
+        ["animations", setting] => {
+            let saved = Preferences {
+                animations: setting == "on",
+                ..Preferences::default()
+            };
+            Appearance::adopt_preferences(&saved, cx);
+        }
+        ["motion"] => report(root, cx.global::<ui::Theme>().animate.to_string()),
         ["select", theme] => {
             let task = Appearance::select(candidate(theme).selection(), cx);
             let root = root.to_owned();
@@ -440,6 +449,82 @@ fn failed_and_stale_saves_keep_one_saved_theme_and_a_recoverable_preview() {
         false,
         "cancel shows the new selection",
     );
+
+    close(manager);
+    close(main);
+    assert!(process.exit().success());
+}
+
+#[test]
+fn windows_reduced_motion_overrides_the_animations_preference_without_changing_the_theme() {
+    let fixture = Fixture::new("dark", ThemeSelection::System);
+    let identity = format!(
+        "com.archeion.native.test.appearance-motion.{}",
+        std::process::id()
+    );
+    let mut process = Process::spawn(fixture.path(), &identity);
+    let (manager, main) = open_main(&process);
+    let windows = [manager, main];
+    let motion = |expected: &str, description| {
+        wait_for(description, || {
+            (fixture.outcome("motion") == expected).then_some(())
+        })
+    };
+    motion("false", "Animations are off by default");
+    fixture.command("animations on");
+    motion("true", "Animations on plays motion");
+
+    fixture.set_system("dark reduced-motion", manager);
+    motion("false", "Windows reduced motion stops motion");
+    expect_all(&windows, DARK_CANVAS, true, "the theme is unchanged");
+    fixture.command("animations off");
+    fixture.command("animations on");
+    motion("false", "reduced motion outlasts a preference change");
+
+    fixture.set_system("dark", main);
+    motion("true", "motion returns with the system setting");
+
+    close(manager);
+    close(main);
+    assert!(process.exit().success());
+}
+
+#[test]
+fn a_contrast_theme_draws_text_and_keyboard_focus_in_its_system_colors() {
+    // The saved dark palette must not suppress the system colors (CLR-020).
+    let fixture = Fixture::new(
+        "light contrast",
+        ThemeSelection::Builtin(BuiltinTheme::Dark),
+    );
+    let identity = format!(
+        "com.archeion.native.test.appearance-contrast.{}",
+        std::process::id()
+    );
+    let mut process = Process::spawn(fixture.path(), &identity);
+    let (manager, main) = open_main(&process);
+    let rgb = |color: Color| u32::from_be_bytes([0, color.red, color.green, color.blue]);
+    let colors = contrast_colors();
+    let [window, text, highlight] = [colors.window, colors.window_text, colors.highlight].map(rgb);
+    assert!(window != text && window != highlight && text != highlight);
+    let count = |capture: &Capture, color| {
+        capture
+            .pixels
+            .iter()
+            .filter(|&&pixel| pixel == color)
+            .count()
+    };
+    let unfocused = wait_for("the contrast canvas and text", || {
+        let capture = capture(main)?;
+        (capture.pixel(capture.width - 8, capture.height - 8) == window
+            && count(&capture, text) > 40)
+            .then(|| count(&capture, highlight))
+    });
+    press(main, 0x09);
+    // A 2-pixel border around a control adds well over 40 highlight pixels.
+    wait_for("the focus indicator in the highlight color", || {
+        let capture = capture(main)?;
+        (count(&capture, highlight) >= unfocused + 40).then_some(())
+    });
 
     close(manager);
     close(main);

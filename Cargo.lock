@@ -137,6 +137,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "domain",
+ "embed-resource",
  "epub",
  "gpui",
  "gpui_platform",

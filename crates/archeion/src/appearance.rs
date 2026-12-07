@@ -223,14 +223,16 @@ pub struct Appearance {
     store: Option<Arc<PreferencesStore>>,
     shown: EffectiveAppearance,
     presentation: Presentation,
+    /// Windows asks for reduced motion (A11Y-026).
+    reduced_motion: bool,
 }
 
 /// The saved presentation preferences shown with every theme.
-#[derive(PartialEq)]
 struct Presentation {
     icons: ui::IconFamily,
     density: ui::Density,
     fonts: AppFonts,
+    animations: bool,
 }
 
 impl Presentation {
@@ -242,6 +244,7 @@ impl Presentation {
                 Density::Compact => ui::Density::Compact,
             },
             fonts: AppFonts::resolve(saved, fonts::installed),
+            animations: saved.animations,
         }
     }
 }
@@ -261,18 +264,22 @@ impl Appearance {
     ) {
         let owner = AppearanceOwner::new(saved.theme.clone(), system.theme());
         let shown = owner.effective();
-        let presentation = Presentation::resolve(saved);
-        cx.set_global(ui_theme(&shown, &presentation));
-        cx.set_global(Self {
+        let appearance = Self {
             owner,
             store,
             shown,
-            presentation,
-        });
+            presentation: Presentation::resolve(saved),
+            reduced_motion: system.reduced_motion,
+        };
+        cx.set_global(appearance.ui_theme());
+        cx.set_global(appearance);
         cx.observe_global::<SystemAppearance>(|cx| {
-            let system = cx.global::<SystemAppearance>().theme();
-            cx.global_mut::<Self>().owner.set_system(system);
+            let system = *cx.global::<SystemAppearance>();
+            let appearance = cx.global_mut::<Self>();
+            appearance.owner.set_system(system.theme());
+            appearance.reduced_motion = system.reduced_motion;
             publish(cx);
+            present(cx);
         })
         .detach();
     }
@@ -294,18 +301,16 @@ impl Appearance {
         &self.presentation.fonts
     }
 
-    /// Show the icon family, density and application fonts of preferences
-    /// that are already saved in every window (THM-002, THM-010, LAY-009).
+    /// Show the icon family, density, application fonts and Animations
+    /// preference that are already saved in every window (THM-002, THM-004,
+    /// THM-010, LAY-009).
     pub fn adopt_preferences(saved: &Preferences, cx: &mut App) {
-        let presentation = Presentation::resolve(saved);
-        let appearance = cx.global_mut::<Self>();
-        if appearance.presentation == presentation {
-            return;
-        }
-        appearance.presentation = presentation;
-        let theme = ui_theme(&appearance.shown, &appearance.presentation);
-        cx.set_global(theme);
-        cx.refresh_windows();
+        cx.global_mut::<Self>().presentation = Presentation::resolve(saved);
+        present(cx);
+    }
+
+    fn ui_theme(&self) -> ui::Theme {
+        ui_theme(&self.shown, &self.presentation, self.reduced_motion)
     }
 
     pub fn previewing(&self) -> Option<PreviewId> {
@@ -427,14 +432,23 @@ fn publish(cx: &mut App) {
     if effective == cx.global::<Appearance>().shown {
         return;
     }
-    let appearance = cx.global::<Appearance>();
-    let theme = ui_theme(&effective, &appearance.presentation);
-    cx.set_global(theme);
     cx.global_mut::<Appearance>().shown = effective;
+    let theme = cx.global::<Appearance>().ui_theme();
+    cx.set_global(theme);
     // GPUI leases a window while it is being updated, so a frame pass from a
     // window's own handler would skip that window. Run it once none is leased.
     cx.defer(apply_frames);
     cx.refresh_windows();
+}
+
+/// Show the current presentation and motion with the shown theme in every
+/// window.
+fn present(cx: &mut App) {
+    let theme = cx.global::<Appearance>().ui_theme();
+    if *cx.global::<ui::Theme>() != theme {
+        cx.set_global(theme);
+        cx.refresh_windows();
+    }
 }
 
 fn apply_frames(cx: &mut App) {
@@ -470,7 +484,11 @@ fn shown_icons(saved: &Preferences) -> ui::IconFamily {
     bundled(saved.effective_icon_family(|family| bundled(family).is_some())).unwrap_or_default()
 }
 
-fn ui_theme(effective: &EffectiveAppearance, presentation: &Presentation) -> ui::Theme {
+fn ui_theme(
+    effective: &EffectiveAppearance,
+    presentation: &Presentation,
+    reduced_motion: bool,
+) -> ui::Theme {
     let fonts = &presentation.fonts;
     let color = |color: Color| -> gpui::Hsla {
         gpui::rgba(u32::from_be_bytes([
@@ -482,9 +500,12 @@ fn ui_theme(effective: &EffectiveAppearance, presentation: &Presentation) -> ui:
         .into()
     };
     ui::Theme {
+        dark: effective.theme.base() == BuiltinTheme::Dark,
         canvas: color(effective.theme.role(Role::Canvas)),
         text: color(effective.theme.role(Role::Text)),
         focus: color(effective.theme.role(Role::Focus)),
+        // Windows reduced motion applies even when Animations is on.
+        animate: presentation.animations && !reduced_motion,
         icons: presentation.icons,
         density: presentation.density,
         interface: fonts.interface.family.clone(),

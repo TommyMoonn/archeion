@@ -35,9 +35,11 @@ const NUMBERS: [(&str, &str, bool); 4] = [
 /// The theme a probe shows: the production defaults on a plain canvas.
 pub(super) fn probe_theme(density: Density) -> ui::Theme {
     ui::Theme {
+        dark: false,
         canvas: gpui::white(),
         text: gpui::black(),
         focus: gpui::blue(),
+        animate: false,
         icons: ui::IconFamily::default(),
         density,
         interface: ui::INTER_VARIABLE.into(),

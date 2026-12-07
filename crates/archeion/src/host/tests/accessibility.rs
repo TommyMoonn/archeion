@@ -1,5 +1,6 @@
 //! Representative native controls through Windows UI Automation.
 
+use domain::preferences::ThemeSelection;
 use windows::{
     Win32::{
         System::{
@@ -11,8 +12,9 @@ use windows::{
             IUIAutomationInvokePattern, IUIAutomationTogglePattern, LiveSetting, Polite,
             ToggleState, ToggleState_Off, ToggleState_On, TreeScope_Descendants,
             UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_FullDescriptionPropertyId,
-            UIA_GroupControlTypeId, UIA_InvokePatternId, UIA_LiveSettingPropertyId,
-            UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_StatusBarControlTypeId, UIA_TogglePatternId,
+            UIA_GroupControlTypeId, UIA_ImageControlTypeId, UIA_InvokePatternId,
+            UIA_LiveSettingPropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID,
+            UIA_StatusBarControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId,
         },
     },
     core::BSTR,
@@ -208,6 +210,112 @@ fn a_utility_window_takes_focus_and_returns_it_to_its_invoking_control() {
     });
     close(main);
     assert!(process.exit().success());
+}
+
+#[test]
+fn about_and_archive_manager_name_the_product_in_text_beside_a_decorative_logo() {
+    let fixture = appearance::Fixture::new("dark", ThemeSelection::System);
+    let identity = format!(
+        "com.archeion.native.test.a11y-identity.{}",
+        std::process::id()
+    );
+    let mut process = Process::spawn(fixture.path(), &identity);
+    let (manager, main) = open_main(&process);
+    invoke_ready_button(main, "About Archeion");
+    let about = wait_for("About window", || {
+        process.windows(WindowKind::About.title()).first().copied()
+    });
+    // The dark logo is a dark tile and the light logo a light one, so the
+    // artwork's mean brightness shows which variant is drawn.
+    for (preview, canvas, dark) in [
+        (None, appearance::DARK_CANVAS, true),
+        (Some("preview light"), appearance::LIGHT_CANVAS, false),
+    ] {
+        if let Some(preview) = preview {
+            fixture.command(preview);
+        }
+        for window in [manager, about] {
+            let top = product_name_top(window);
+            wait_for("the logo for the base above the product name", || {
+                logo_brightness(window, top, canvas)
+                    .filter(|&brightness| (brightness < 128) == dark)
+            });
+        }
+    }
+    close(about);
+    close(manager);
+    close(main);
+    assert!(process.exit().success());
+}
+
+/// The product name's top edge in client pixels. The name is a heading, and
+/// the logo beside it adds no image to the accessibility tree. AccessKit's
+/// UI Automation adapter reports headings as text of the "heading" type but
+/// does not report their level.
+fn product_name_top(window: HWND) -> i32 {
+    // SAFETY: Both UI Automation and the conversion below use physical pixels.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let mut point = with_named_element(window, "Archeion", |heading| unsafe {
+        assert_eq!(heading.CurrentControlType().ok()?, UIA_TextControlTypeId);
+        assert_eq!(
+            heading.CurrentLocalizedControlType().ok()?.to_string(),
+            "heading"
+        );
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let root = automation
+            .ElementFromHandle(windows::Win32::Foundation::HWND(window))
+            .ok()?;
+        let images = root
+            .FindAll(
+                TreeScope_Descendants,
+                &condition(
+                    UIA_ControlTypePropertyId,
+                    VARIANT::from(UIA_ImageControlTypeId.0),
+                ),
+            )
+            .ok()?;
+        assert_eq!(images.Length().ok()?, 0, "the logo is exposed");
+        let bounds = heading.CurrentBoundingRectangle().ok()?;
+        Some(POINT {
+            x: bounds.left,
+            y: bounds.top,
+        })
+    });
+    // SAFETY: Converts physical screen coordinates into this window's client
+    // area.
+    assert_ne!(unsafe { ScreenToClient(window, &mut point) }, 0);
+    point.y
+}
+
+/// The mean brightness (0–255) of the artwork in the rows above the product
+/// name, where nothing else is drawn, once the window shows `canvas` and
+/// enough artwork. A missing image paints only canvas.
+fn logo_brightness(window: HWND, top: i32, canvas: u32) -> Option<u64> {
+    let capture = appearance::capture(window)?;
+    if capture.pixel(capture.width - 8, capture.height - 8) != canvas {
+        return None;
+    }
+    let painted: Vec<u32> = (0..top.min(capture.height))
+        .flat_map(|y| (0..capture.width).map(move |x| (x, y)))
+        .map(|(x, y)| capture.pixel(x, y))
+        .filter(|&pixel| pixel != canvas)
+        .collect();
+    // Half the logo's area at 100% scale.
+    if painted.len() <= 64 * 64 / 2 {
+        return None;
+    }
+    let sum: u64 = painted
+        .iter()
+        .map(|pixel| {
+            pixel.to_be_bytes()[1..]
+                .iter()
+                .map(|&c| u64::from(c))
+                .sum::<u64>()
+                / 3
+        })
+        .sum();
+    Some(sum / painted.len() as u64)
 }
 
 /// Windows reports keyboard focus only inside the foreground window, which the
