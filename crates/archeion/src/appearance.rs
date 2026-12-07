@@ -548,6 +548,9 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         field: hsla(role(Role::Surface)),
         error: hsla(derived(DerivedRole::ErrorStrong)),
         track: hsla(deep),
+        raised: hsla(role(Role::SurfaceRaised)),
+        raised_text: hsla(role(Role::TextStrong)),
+        divider: hsla(role(Role::Line)),
         box_line: hsla(role(Role::MutedSoft)),
         box_fill: hsla(if theme.base() == BuiltinTheme::Dark {
             role(Role::LineStrong)
@@ -570,6 +573,8 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         danger_pressed: hsla(system.window_text),
         selected: hsla(system.highlight),
         selected_text: hsla(system.highlight_text),
+        raised: hsla(system.highlight),
+        raised_text: hsla(system.highlight_text),
         on_accent: hsla(system.highlight_text),
         box_fill: window,
         contrast: true,

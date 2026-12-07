@@ -37,6 +37,7 @@ use super::*;
 
 mod accessibility;
 mod appearance;
+mod choices;
 mod commands;
 mod controls;
 mod fonts;

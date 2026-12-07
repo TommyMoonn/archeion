@@ -1,9 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, App, CursorStyle, Div, FocusHandle, Hsla, InteractiveElement, MouseButton,
-    ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Toggled, Window, accesskit::Live, div, prelude::FluentBuilder, px,
+    AccessibleAction, App, CursorStyle, Div, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Toggled, Window,
+    accesskit::{self, Live},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 
 use crate::{
@@ -333,6 +337,123 @@ pub fn list_row(
     .px_3()
 }
 
+/// A navigation item that switches the content beside it, such as a Settings
+/// section (CMP-010). The current item keeps a full-item raised fill and is
+/// exposed as the current page; its label and icon never move. Navigation
+/// changes only what is shown, never a preference.
+pub fn nav_item(
+    control: Control,
+    icon: IconRole,
+    current: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    let label = control.label.clone();
+    let unavailable = control.availability.reason().is_some();
+    let look = if current {
+        Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
+    } else {
+        Look {
+            rest: Paint::new(transparent(), transparent(), c.muted),
+            hover: Paint::new(c.hover, transparent(), c.text),
+            pressed: Paint::new(c.pressed, transparent(), c.text),
+        }
+    };
+    let base = base(control, Role::Button, true, modality, window, move |node| {
+        if current {
+            node.set_aria_current(accesskit::AriaCurrent::Page);
+        }
+    });
+    activatable(base, look, Ring::Inside, theme, open)
+        .w_full()
+        .gap(theme.density.control_gap())
+        .px_3()
+        .typography(TypeRole::Body.style(), theme)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .justify_center()
+                .size(reference(18.))
+                .child(glyph(icon, look, unavailable, theme)),
+        )
+        .child(div().min_w_0().child(label))
+}
+
+/// A preference: its label, an optional description and its control
+/// (CMP-018). Every preference row aligns these the same way, in Settings
+/// navigation and search alike. When the row is too narrow for both, the
+/// control moves below the label. There every control without a fixed width
+/// stretches to the row's width, as a choice should; a slider or switch keeps
+/// its width. Rows with plain action buttons arrive with their consumers
+/// (O.9–O.11).
+pub fn preference_row(
+    id: &'static str,
+    label: &'static str,
+    description: Option<&'static str>,
+    theme: &Theme,
+    control: impl IntoElement,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(label)
+        .when_some(description, |row, description| {
+            row.aria_description(description)
+        })
+        .flex()
+        .flex_wrap()
+        .content_center()
+        .items_center()
+        .gap_x(reference(24.))
+        .gap_y(reference(8.))
+        .min_h(reference(64.))
+        .py(reference(11.))
+        .border_b(BORDER)
+        .border_color(c.divider)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(reference(4.))
+                // With this basis the control wraps below the label once the
+                // row is narrower than 320 reference pixels plus the control's
+                // own width: about 560 for a 240-pixel slider. The weight keeps
+                // nearly all free space beside the control, while a control
+                // alone on its line takes all of it.
+                .flex_basis(reference(296.))
+                .flex_grow(10_000.)
+                .min_w_0()
+                .child(
+                    div()
+                        .typography(TypeRole::ControlLabel.style(), theme)
+                        .text_color(c.text)
+                        .child(label),
+                )
+                .when_some(description, |meta, description| {
+                    meta.child(
+                        div()
+                            .max_w(reference(432.))
+                            .typography(TypeRole::SupportingBody.style(), theme)
+                            .text_color(c.muted)
+                            .child(description),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_grow(1.)
+                .min_w_0()
+                .child(control),
+        )
+}
+
 /// A named group introduced by its visible heading.
 pub fn group(id: &'static str, label: &'static str, theme: &Theme) -> Stateful<Div> {
     div()
@@ -375,28 +496,28 @@ const GROUP: &str = "ui-control";
 
 /// What a control paints in one state.
 #[derive(Clone, Copy)]
-struct Paint {
+pub(crate) struct Paint {
     fill: Hsla,
     line: Hsla,
     text: Hsla,
 }
 
 impl Paint {
-    fn new(fill: Hsla, line: Hsla, text: Hsla) -> Self {
+    pub(crate) fn new(fill: Hsla, line: Hsla, text: Hsla) -> Self {
         Self { fill, line, text }
     }
 }
 
 /// A control's paint at rest, under the pointer and while pressed.
 #[derive(Clone, Copy)]
-struct Look {
-    rest: Paint,
-    hover: Paint,
-    pressed: Paint,
+pub(crate) struct Look {
+    pub rest: Paint,
+    pub hover: Paint,
+    pub pressed: Paint,
 }
 
 impl Look {
-    fn fixed(paint: Paint) -> Self {
+    pub(crate) fn fixed(paint: Paint) -> Self {
         Self {
             rest: paint,
             hover: paint,
@@ -413,7 +534,7 @@ pub(crate) enum Ring {
     Inside,
 }
 
-fn transparent() -> Hsla {
+pub(crate) fn transparent() -> Hsla {
     gpui::transparent_black()
 }
 
@@ -425,7 +546,7 @@ fn square(control: Stateful<Div>) -> Stateful<Div> {
 }
 
 /// A control's glyph in the foreground role of its state (CLR-011).
-fn glyph(role: IconRole, look: Look, unavailable: bool, theme: &Theme) -> gpui::Svg {
+pub(crate) fn glyph(role: IconRole, look: Look, unavailable: bool, theme: &Theme) -> gpui::Svg {
     let c = &theme.colors;
     let glyph = icon(role, theme);
     if unavailable {
@@ -507,6 +628,104 @@ fn contrast_disabled(rest: Paint, c: &Palette) -> Paint {
     }
 }
 
+/// A control's identity, accessible text, focus and availability, which every
+/// control shares whatever its look and input.
+pub(crate) struct Base {
+    pub element: Stateful<Div>,
+    /// Why the control cannot be used now, if it cannot.
+    pub unavailable: Option<&'static str>,
+    /// Whether the keyboard focus indicator must show.
+    pub indicated: bool,
+}
+
+/// `tab_stop` is false for the options of a composite other than its entry
+/// point; they still take focus from arrow keys, the pointer and assistive
+/// technology. `node` sets accessible properties GPUI has no builder for.
+pub(crate) fn base(
+    control: Control,
+    role: Role,
+    tab_stop: bool,
+    modality: &FocusModality,
+    window: &Window,
+    node: impl FnOnce(&mut accesskit::Node) + 'static,
+) -> Base {
+    let Control {
+        id,
+        label,
+        description,
+        focus,
+        availability,
+    } = control;
+    let unavailable = availability.reason();
+    let description = match (description, unavailable) {
+        (Some(description), Some(reason)) => Some(format!("{description} {reason}").into()),
+        (description, reason) => description.or(reason).map(SharedString::from),
+    };
+    let disabled = unavailable.is_some();
+    let excluded = matches!(availability, Availability::Unavailable(_));
+    // An unavailable control takes no focus from any input method, including
+    // assistive technology; focus it already holds stays (A11Y-002).
+    let tracked = !excluded || focus.is_focused(window);
+    let element = div()
+        .id(id)
+        .relative()
+        .when(tracked, |element| {
+            element.track_focus(&focus.clone().tab_stop(tab_stop && !excluded))
+        })
+        .role(role)
+        .aria_label(label)
+        .when_some(description, |element, description| {
+            element.aria_description(description)
+        })
+        // GPUI has no disabled property; set it on this control's own node.
+        .a11y_synthetic_children(move |tree| {
+            let own = tree.parent_node();
+            if disabled {
+                own.set_disabled();
+            }
+            node(own);
+        });
+    let indicated = modality.indicates(focus, window);
+    let focus = focus.clone();
+    let press_focus = focus.clone();
+    let modality = modality.clone();
+    // A press belongs to the control under it alone. A containing row that
+    // also recorded the press would hold it once this control handled the
+    // release, and could activate on a later release elsewhere (CMP-036).
+    // GPUI runs this after the control's own press and click bookkeeping but
+    // before its focus transfer, so the control moves focus itself.
+    let element = element.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        cx.stop_propagation();
+        if !excluded {
+            window.focus(&press_focus, cx);
+        }
+        window.prevent_default();
+    });
+    let element = match availability {
+        Availability::Unavailable(_) => element
+            // Preventing every press keeps GPUI and any focusable ancestor
+            // from moving focus onto it (A11Y-002).
+            .on_any_mouse_down(|_, window, _| window.prevent_default()),
+        Availability::Available | Availability::Blocked(_) => {
+            element.on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
+                modality.set(true, window);
+                window.focus(&focus, cx);
+            })
+        }
+    };
+    // Without click or action listeners no input method can activate an
+    // unavailable control (CMP-020).
+    let element = match unavailable {
+        Some(_) => element.cursor(CursorStyle::OperationNotAllowed),
+        None => element,
+    };
+    Base {
+        element,
+        unavailable,
+        indicated,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn interactive(
     control: Control,
@@ -518,19 +737,25 @@ fn interactive(
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let Control {
-        id,
-        label,
-        description,
-        focus,
-        availability,
-    } = control;
+    let base = base(control, role, true, modality, window, |_| {});
+    activatable(base, look, ring, theme, activate)
+}
+
+/// Paints a control in its look and gives an available one its single
+/// activation path.
+pub(crate) fn activatable(
+    base: Base,
+    look: Look,
+    ring: Ring,
+    theme: &Theme,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let c = &theme.colors;
-    let unavailable = availability.reason();
-    let description = match (description, unavailable) {
-        (Some(description), Some(reason)) => Some(format!("{description} {reason}").into()),
-        (description, reason) => description.or(reason).map(SharedString::from),
-    };
+    let Base {
+        element,
+        unavailable,
+        indicated,
+    } = base;
     let rest = match unavailable {
         Some(_) if c.contrast => contrast_disabled(look.rest, c),
         // Content the caller adds inherits the faded text color.
@@ -547,25 +772,8 @@ fn interactive(
         Ring::Inside if rest.fill == c.focus => c.selected_text,
         _ => c.focus,
     };
-    // An unavailable control takes no focus from any input method, including
-    // assistive technology; focus it already holds stays (A11Y-002).
-    let tracked = !matches!(availability, Availability::Unavailable(_)) || focus.is_focused(window);
-    let element = div()
-        .id(id)
+    let element = element
         .group(GROUP)
-        .relative()
-        .when(tracked, |element| {
-            element.track_focus(
-                &focus
-                    .clone()
-                    .tab_stop(!matches!(availability, Availability::Unavailable(_))),
-            )
-        })
-        .role(role)
-        .aria_label(label)
-        .when_some(description, |element, description| {
-            element.aria_description(description)
-        })
         .flex()
         .items_center()
         .min_h(ControlSize::Standard.height())
@@ -577,32 +785,11 @@ fn interactive(
         .border_color(rest.line)
         .bg(rest.fill)
         .text_color(rest.text)
-        .when(modality.indicates(focus, window), |element| {
+        .when(indicated, |element| {
             element.child(focus_ring(ring, ring_color))
         });
-    let focus = focus.clone();
-    let modality = modality.clone();
-    let accessible_focus = move |element: Stateful<Div>| {
-        element.on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
-            modality.set(true, window);
-            window.focus(&focus, cx);
-        })
-    };
     if unavailable.is_some() {
-        // GPUI has no disabled property; set it on this control's own node.
-        // Without click or action listeners no input method can activate it.
-        // Stopping the release keeps a containing row from activating
-        // instead (CMP-020).
-        let element = element
-            .cursor(CursorStyle::OperationNotAllowed)
-            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
-        return match availability {
-            Availability::Blocked(_) => accessible_focus(element),
-            // Preventing the default press keeps GPUI (and any focusable
-            // ancestor) from moving focus onto it (A11Y-002).
-            _ => element.on_any_mouse_down(|_, window, _| window.prevent_default()),
-        };
+        return element;
     }
     let activate = Rc::new(activate);
     let click = Rc::clone(&activate);
@@ -628,7 +815,6 @@ fn interactive(
             cx.stop_propagation();
             click(window, cx)
         })
-        .map(accessible_focus)
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
             activate(window, cx)
         })

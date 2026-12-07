@@ -267,6 +267,11 @@ fn control_palettes_keep_text_and_boundaries_legible() {
             ("hovered text", 4.5, colors.text_strong, colors.hover),
             ("pressed text", 4.5, colors.text_strong, colors.pressed),
             ("selected text", 4.5, colors.selected_text, colors.selected),
+            // Segmented controls and navigation items (CMP-009, CMP-010) and
+            // the slider thumb that identifies its value (CMP-017).
+            ("chosen segment", 4.5, colors.raised_text, colors.raised),
+            ("segment label", 4.5, colors.muted, colors.track),
+            ("slider thumb", 3., colors.accent, colors.canvas),
             ("checkbox edge", 3., colors.box_line, colors.canvas),
             ("focus indicator", 3., colors.focus, colors.canvas),
             // Text fields (CMP-012, COPY-007): text, placeholder and
@@ -308,6 +313,9 @@ fn a_contrast_theme_fills_control_states_from_the_system_colors() {
     assert_eq!(colors.line, system_color(system.window_text));
     assert_eq!(colors.selected, system_color(system.highlight));
     assert_eq!(colors.selected_text, system_color(system.highlight_text));
+    assert_eq!(colors.raised, system_color(system.highlight));
+    assert_eq!(colors.raised_text, system_color(system.highlight_text));
+    assert_eq!(colors.divider, system_color(system.window_text));
     assert_eq!(colors.accent, system_color(system.highlight));
     assert_eq!(colors.on_accent, system_color(system.highlight_text));
     assert_eq!(colors.accent_strong, system_color(system.highlight));

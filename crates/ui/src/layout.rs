@@ -106,6 +106,9 @@ pub mod radius {
     pub const SMALL: Rems = reference(4.);
     /// Ordinary controls.
     pub const CONTROL: Rems = reference(6.);
+    /// A segment inside a segmented control's frame: the control radius less
+    /// the frame's inset and border.
+    pub const SEGMENT: Rems = reference(2.);
     /// Menus and popovers.
     pub const MENU: Rems = reference(8.);
     pub const DIALOG: Rems = reference(8.);

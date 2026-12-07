@@ -26,7 +26,11 @@ use windows::{
     },
     core::BSTR,
 };
-use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::ClientToScreen};
+use windows_sys::Win32::{
+    Foundation::POINT,
+    Graphics::Gdi::ClientToScreen,
+    UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP},
+};
 
 use super::{
     accessibility::click,
@@ -377,6 +381,25 @@ impl Shown {
     }
 }
 
+/// Posts a press and release at the center of each control, back to back.
+fn burst(window: HWND, labels: &[&str]) {
+    let points: Vec<isize> = labels
+        .iter()
+        .map(|&label| {
+            let rect = bounds(window, label);
+            let (x, y) = ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+            ((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize
+        })
+        .collect();
+    for position in points {
+        // SAFETY: Posts ordinary pointer input to this test's own window.
+        unsafe {
+            assert_ne!(PostMessageW(window, WM_LBUTTONDOWN, 1, position), 0);
+            assert_ne!(PostMessageW(window, WM_LBUTTONUP, 0, position), 0);
+        }
+    }
+}
+
 /// A control's bounds in physical client coordinates.
 pub(super) fn bounds(window: HWND, label: &str) -> RECT {
     let mut origin = POINT { x: 0, y: 0 };
@@ -604,16 +627,17 @@ fn controls_expose_state_activate_once_and_keep_their_geometry() {
     wait_for("the pointer to hide the focus indicator", || {
         (magenta(&shown.capture()) == 0).then_some(())
     });
-    for label in [REVEAL, MOVE, RENAME] {
-        click(window, label);
-    }
+    // Clicks posted in one burst reach the same frame, so a press that a
+    // containing row recorded would still be pending at the next release.
+    burst(window, &[REVEAL, MOVE, RENAME, MORE[0], RENAME]);
     // Input is handled in order; the barrier proves the earlier clicks ran.
     click(window, SELECT_ALL);
     wait_for_toggle(window, SELECT_ALL, ToggleState_Off);
     shown.expect(
-        "clicks on unavailable controls activate nothing",
+        "clicks on unavailable and nested controls activate no row",
         &[
             (REVEAL, 0),
+            (MORE[0], 2),
             (ROWS[0], 1),
             (ROWS[1], 1),
             (SELECT_ALL, 2),

@@ -71,8 +71,16 @@ pub struct Palette {
     pub field: Hsla,
     /// Validation messages and the boundary of a field holding invalid text.
     pub error: Hsla,
-    /// The well of a switch track that is off.
+    /// A recessed well: a switch track that is off and the inside of a
+    /// segmented control's frame.
     pub track: Hsla,
+    /// The neutral raised fill of a chosen segment or the current navigation
+    /// item, and the text and glyphs on it.
+    pub raised: Hsla,
+    pub raised_text: Hsla,
+    /// Subtle dividers between rows and groups, and a segmented control's
+    /// frame.
+    pub divider: Hsla,
     /// The boundary of an unchecked box or a text field, which identifies
     /// the input at 3:1 or more (A11Y-024), and the fill of an unchecked box.
     pub box_line: Hsla,
