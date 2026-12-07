@@ -545,6 +545,8 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         danger_strong: hsla(derived(DerivedRole::DangerStrong)),
         danger_pressed: hsla(pressed(derived(DerivedRole::DangerStrong), deep)),
         on_danger: hsla(role(Role::Surface)),
+        field: hsla(role(Role::Surface)),
+        error: hsla(derived(DerivedRole::ErrorStrong)),
         track: hsla(deep),
         box_line: hsla(role(Role::MutedSoft)),
         box_fill: hsla(if theme.base() == BuiltinTheme::Dark {

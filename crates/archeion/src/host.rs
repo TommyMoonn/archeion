@@ -87,6 +87,8 @@ pub(crate) fn run(
         if let Err(error) = ui::register_fonts(cx) {
             eprintln!("Could not load the bundled fonts: {error:#}");
         }
+        // Every text field shares these editing keys (A11Y-006).
+        ui::bind_text_input_keys(cx);
         let services = cx.background_spawn(async move {
             let store = open_preferences()?;
             let preferences = store.read()?;

@@ -408,7 +408,7 @@ impl Look {
 /// Where the keyboard focus indicator sits. Inside keeps it visible in a
 /// list that clips its rows.
 #[derive(Clone, Copy)]
-enum Ring {
+pub(crate) enum Ring {
     Outside,
     Inside,
 }
@@ -486,7 +486,7 @@ fn mark(state: CheckState, unavailable: bool, theme: &Theme) -> Div {
 /// A color of an unavailable control outside a contrast theme (CMP-020). Each
 /// color fades instead of the whole control, so the keyboard focus indicator
 /// on an explained, focusable control stays at full strength (A11Y-003).
-fn faded(color: Hsla) -> Hsla {
+pub(crate) fn faded(color: Hsla) -> Hsla {
     color.opacity(0.55)
 }
 
@@ -636,7 +636,7 @@ fn interactive(
 
 /// The keyboard focus indicator: a 2-pixel ring in the focus role, drawn over
 /// the control's edge without changing its layout (A11Y-003, INT-007).
-fn focus_ring(ring: Ring, color: Hsla) -> Div {
+pub(crate) fn focus_ring(ring: Ring, color: Hsla) -> Div {
     const WIDTH: Pixels = px(2.);
     let offset = match ring {
         // One pixel clear of the control's border.

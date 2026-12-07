@@ -269,6 +269,21 @@ fn control_palettes_keep_text_and_boundaries_legible() {
             ("selected text", 4.5, colors.selected_text, colors.selected),
             ("checkbox edge", 3., colors.box_line, colors.canvas),
             ("focus indicator", 3., colors.focus, colors.canvas),
+            // Text fields (CMP-012, COPY-007): text, placeholder and
+            // validation message, and the field's boundary in each state.
+            ("field text", 4.5, colors.text, colors.field),
+            ("field placeholder", 4.5, colors.muted, colors.field),
+            ("field boundary", 3., colors.box_line, colors.field),
+            ("focused field boundary", 3., colors.accent, colors.field),
+            ("invalid field boundary", 3., colors.error, colors.field),
+            ("validation message", 4.5, colors.error, colors.canvas),
+            // The message and the Required marker on a surface, such as a dialog.
+            (
+                "validation message on a surface",
+                4.5,
+                colors.error,
+                colors.field,
+            ),
         ] {
             let shown = ratio(foreground, background);
             assert!(shown >= minimum, "{theme:?} {name}: {shown:.2}");
@@ -309,7 +324,9 @@ fn a_contrast_theme_fills_control_states_from_the_system_colors() {
         colors.box_fill,
         colors.canvas,
         colors.on_danger,
+        colors.field,
     ] {
         assert_eq!(fill, system_color(system.window));
     }
+    assert_eq!(colors.error, system_color(system.window_text));
 }

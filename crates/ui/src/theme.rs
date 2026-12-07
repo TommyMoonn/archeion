@@ -67,9 +67,14 @@ pub struct Palette {
     pub danger_strong: Hsla,
     pub danger_pressed: Hsla,
     pub on_danger: Hsla,
+    /// The fill of a text field.
+    pub field: Hsla,
+    /// Validation messages and the boundary of a field holding invalid text.
+    pub error: Hsla,
     /// The well of a switch track that is off.
     pub track: Hsla,
-    /// The boundary and fill of an unchecked box.
+    /// The boundary of an unchecked box or a text field, which identifies
+    /// the input at 3:1 or more (A11Y-024), and the fill of an unchecked box.
     pub box_line: Hsla,
     pub box_fill: Hsla,
     /// Text and boundaries of unavailable controls under a contrast theme.

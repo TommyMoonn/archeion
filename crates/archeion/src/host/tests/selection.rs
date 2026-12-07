@@ -69,7 +69,7 @@ const H_REVEAL: usize = 10;
 const H_PINNED: usize = 11;
 
 /// Distinct system colors, as a Windows contrast theme supplies them.
-const SYSTEM: ContrastColors = ContrastColors {
+pub(super) const SYSTEM: ContrastColors = ContrastColors {
     window: Color::opaque(0x000000),
     window_text: Color::opaque(0xFFFFFF),
     highlight: Color::opaque(0x1AEBFF),
@@ -78,7 +78,7 @@ const SYSTEM: ContrastColors = ContrastColors {
     gray_text: Color::opaque(0x3FF23F),
 };
 
-fn rgb(color: Color) -> u32 {
+pub(super) fn rgb(color: Color) -> u32 {
     u32::from_be_bytes([0, color.red, color.green, color.blue])
 }
 
@@ -378,7 +378,7 @@ impl Shown {
 }
 
 /// A control's bounds in physical client coordinates.
-fn bounds(window: HWND, label: &str) -> RECT {
+pub(super) fn bounds(window: HWND, label: &str) -> RECT {
     let mut origin = POINT { x: 0, y: 0 };
     // SAFETY: Converts the client origin of this test's own live window.
     assert_ne!(unsafe { ClientToScreen(window, &mut origin) }, 0);
@@ -476,7 +476,7 @@ fn wait_for_selection(window: HWND, selection: [bool; 2]) {
 }
 
 /// Pixels of `color` inside a client rectangle.
-fn count(capture: &Capture, area: RECT, color: u32) -> usize {
+pub(super) fn count(capture: &Capture, area: RECT, color: u32) -> usize {
     pixels(capture, area)
         .filter(|&pixel| pixel == color)
         .count()

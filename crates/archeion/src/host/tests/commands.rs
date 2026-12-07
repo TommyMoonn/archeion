@@ -251,10 +251,11 @@ fn probe() {
             // A second tab stop, so Tab can leave the field.
             let navigation = cx.focus_handle().tab_stop(true);
             window.focus(&navigation, cx);
+            let modality = FocusModality::default();
             cx.new(|cx| Probe {
                 navigation,
-                field: cx.new(|cx| TextInput::new("archive-name", FIELD, cx)),
-                modality: FocusModality::default(),
+                field: cx.new(|cx| TextInput::new("archive-name", FIELD, &modality, cx)),
+                modality,
             })
         })
         .unwrap();
