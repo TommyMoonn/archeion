@@ -42,6 +42,7 @@ mod controls;
 mod fonts;
 mod icons;
 mod layout;
+mod selection;
 mod text;
 
 pub(super) use appearance::{start_appearance_commands, system_appearance};

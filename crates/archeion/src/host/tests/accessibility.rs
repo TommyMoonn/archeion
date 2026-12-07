@@ -386,7 +386,7 @@ fn with_status<T>(window: HWND, mut check: impl FnMut(String, LiveSetting) -> Op
 }
 
 /// Posts a left click at the centre of a named control, in client coordinates.
-fn click(window: HWND, label: &str) {
+pub(super) fn click(window: HWND, label: &str) {
     // SAFETY: Both UI Automation and the conversion below use physical pixels.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mut point = with_named_element(window, label, |element| unsafe {

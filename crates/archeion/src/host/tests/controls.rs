@@ -8,11 +8,15 @@
 //! changes spacing only, and tabular figures. It never checks incidental
 //! pixels or glyph shapes.
 
+use domain::theme::{BuiltinTheme, ResolvedTheme};
 use gpui::{
     AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
     StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, px, size,
 };
-use ui::{Control, ControlSize, Density, FocusModality, IconRole, TypeRole, Typography};
+use ui::{
+    Availability, ButtonVariant, Control, ControlSize, Density, FocusModality, IconRole, TypeRole,
+    Typography,
+};
 
 use super::*;
 
@@ -32,13 +36,11 @@ const NUMBERS: [(&str, &str, bool); 4] = [
     ("Proportional eights", "8888", false),
 ];
 
-/// The theme a probe shows: the production defaults on a plain canvas.
+/// The theme a probe shows: the production defaults and Light palette.
 pub(super) fn probe_theme(density: Density) -> ui::Theme {
     ui::Theme {
         dark: false,
-        canvas: gpui::white(),
-        text: gpui::black(),
-        focus: gpui::blue(),
+        colors: archeion::appearance::palette(&ResolvedTheme::builtin(BuiltinTheme::Light)),
         animate: false,
         icons: ui::IconFamily::default(),
         density,
@@ -61,7 +63,7 @@ impl Render for Probe {
             label: label.into(),
             description: None,
             focus,
-            unavailable: None,
+            availability: Availability::Available,
         };
         let gap = theme.density.control_gap();
         div()
@@ -70,8 +72,8 @@ impl Render for Probe {
             .flex_col()
             .gap(gap)
             .p(theme.density.content_inset())
-            .bg(theme.canvas)
-            .text_color(theme.text)
+            .bg(theme.colors.canvas)
+            .text_color(theme.colors.text)
             .typography(TypeRole::Body.style(), &theme)
             .child(
                 div()
@@ -79,6 +81,7 @@ impl Render for Probe {
                     .gap(gap)
                     .child(ui::button(
                         control("button", BUTTON, &self.focus[0]),
+                        ButtonVariant::Secondary,
                         &theme,
                         &self.modality,
                         window,
@@ -95,6 +98,7 @@ impl Render for Probe {
             )
             .child(div().w(px(NARROW)).child(ui::button(
                 control("wrapped", WRAPPED, &self.focus[2]),
+                ButtonVariant::Secondary,
                 &theme,
                 &self.modality,
                 window,

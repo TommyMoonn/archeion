@@ -10,10 +10,7 @@ pub struct Theme {
     /// Whether the palette has a dark base. Artwork with dark and light
     /// variants, such as the logo, follows it (DSN-007).
     pub dark: bool,
-    pub canvas: Hsla,
-    pub text: Hsla,
-    /// Focus indicators and other essential highlights.
-    pub focus: Hsla,
+    pub colors: Palette,
     /// Whether nonessential motion may play: the Animations preference is on
     /// and Windows does not ask for reduced motion (THM-004, A11Y-026). When
     /// false, transitions resolve immediately and busy feedback uses its
@@ -30,3 +27,55 @@ pub struct Theme {
 }
 
 impl Global for Theme {}
+
+/// The interface color roles that shared controls paint (CLR-005, CLR-011).
+///
+/// Under a Windows contrast theme the host fills every role from the system
+/// colors (CLR-020, A11Y-024): fills that only tint become the canvas, so
+/// state is carried by the highlight color, boundaries and text instead.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Palette {
+    pub canvas: Hsla,
+    pub text: Hsla,
+    /// Text and glyphs under the pointer.
+    pub text_strong: Hsla,
+    /// Glyphs of icon actions at rest.
+    pub muted: Hsla,
+    /// Focus indicators and other essential highlights.
+    pub focus: Hsla,
+    /// The boundary of outlined controls and switch tracks.
+    pub line: Hsla,
+    /// The boundary of ghost controls: invisible, except under a contrast
+    /// theme, where every control shows its boundary.
+    pub quiet_line: Hsla,
+    /// Neutral fills while the pointer is over or pressing a control.
+    pub hover: Hsla,
+    pub pressed: Hsla,
+    /// A selected item or a toggle that is on, and the text and glyphs on it.
+    pub selected: Hsla,
+    pub selected_text: Hsla,
+    /// The primary action fill by state, and an on switch's track and thumb.
+    pub accent: Hsla,
+    pub accent_strong: Hsla,
+    pub accent_pressed: Hsla,
+    pub accent_soft: Hsla,
+    pub accent_border: Hsla,
+    /// Text and glyphs on an accent fill, such as a checked box.
+    pub on_accent: Hsla,
+    /// The destructive action fill by state, and the text on it.
+    pub danger: Hsla,
+    pub danger_strong: Hsla,
+    pub danger_pressed: Hsla,
+    pub on_danger: Hsla,
+    /// The well of a switch track that is off.
+    pub track: Hsla,
+    /// The boundary and fill of an unchecked box.
+    pub box_line: Hsla,
+    pub box_fill: Hsla,
+    /// Text and boundaries of unavailable controls under a contrast theme.
+    pub disabled: Hsla,
+    /// Whether a Windows contrast theme supplies these colors. Unavailable
+    /// controls then use [`Self::disabled`] instead of reduced opacity, which
+    /// would lower the contrast the user chose.
+    pub contrast: bool,
+}

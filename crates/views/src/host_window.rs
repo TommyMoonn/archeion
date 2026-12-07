@@ -6,7 +6,7 @@ use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
-use ui::{Control, FocusModality, Typography};
+use ui::{Availability, ButtonVariant, Control, FocusModality, Typography};
 
 use crate::commands::{Dispatch, dispatch_commands};
 
@@ -319,7 +319,13 @@ impl HostWindow {
     }
 }
 
-const BUSY: Option<&str> = Some("Unavailable while an operation is in progress.");
+fn available_unless(busy: bool) -> Availability {
+    if busy {
+        Availability::Unavailable("Unavailable while an operation is in progress.")
+    } else {
+        Availability::Available
+    }
+}
 /// The in-app product name is text, never the README wordmark (DSN-007).
 const PRODUCT: &str = "Archeion";
 
@@ -348,7 +354,8 @@ impl Render for HostWindow {
         };
         let open = self.open;
         let modality = &self.modality;
-        let button = |id: &'static str,
+        let button = |variant: ButtonVariant,
+                      id: &'static str,
                       label: &'static str,
                       focus: &FocusHandle,
                       busy: bool,
@@ -359,8 +366,9 @@ impl Render for HostWindow {
                     label: label.into(),
                     description: None,
                     focus,
-                    unavailable: BUSY.filter(|_| busy),
+                    availability: available_unless(busy),
                 },
+                variant,
                 &theme,
                 modality,
                 window,
@@ -401,7 +409,15 @@ impl Render for HostWindow {
                 } else {
                     kind.title()
                 };
+                // Opening the Library is Archive Manager's one primary action
+                // (CMP-006); the interim shell's other actions are secondary.
+                let variant = if kind == WindowKind::Main {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                };
                 button(
+                    variant,
                     label,
                     label,
                     focus,
@@ -438,7 +454,7 @@ impl Render for HostWindow {
                                 .border_2()
                                 .rounded(ui::layout::radius::CONTROL)
                                 .border_color(if controls.drop_hover {
-                                    theme.focus
+                                    theme.colors.focus
                                 } else {
                                     gpui::transparent_black()
                                 })
@@ -457,6 +473,7 @@ impl Render for HostWindow {
                                     .left_0(),
                                 )
                                 .child(button(
+                                    ButtonVariant::Secondary,
                                     "open-epub",
                                     "Open EPUB",
                                     epub,
@@ -471,6 +488,7 @@ impl Render for HostWindow {
                                 })),
                         )
                         .child(button(
+                            ButtonVariant::Secondary,
                             "choose-folder",
                             "Choose folder",
                             folder,
@@ -478,6 +496,7 @@ impl Render for HostWindow {
                             action(|| FileInput::PickFolder),
                         ))
                         .child(button(
+                            ButtonVariant::Secondary,
                             "paste-folder",
                             "Paste folder path",
                             paste,
@@ -488,6 +507,7 @@ impl Render for HostWindow {
                             div()
                                 .children(controls.folder.is_some().then(|| {
                                     button(
+                                        ButtonVariant::Secondary,
                                         "copy-folder",
                                         "Copy folder path",
                                         copy,
@@ -506,6 +526,7 @@ impl Render for HostWindow {
                             div()
                                 .children(controls.folder.is_some().then(|| {
                                     button(
+                                        ButtonVariant::Secondary,
                                         "show-folder",
                                         "Open in Explorer",
                                         show,
@@ -537,6 +558,7 @@ impl Render for HostWindow {
                 Some(
                     div()
                         .child(button(
+                            ButtonVariant::Secondary,
                             "open-website",
                             "Open Archeion website",
                             &website.focus,
@@ -572,7 +594,7 @@ impl Render for HostWindow {
                                     "Restores the previous window layout when supported.",
                                 ),
                                 focus: toggle,
-                                unavailable: BUSY.filter(|_| placement_busy),
+                                availability: available_unless(placement_busy),
                             },
                             remember_placement,
                             &theme,
@@ -581,6 +603,7 @@ impl Render for HostWindow {
                             move |_, cx| change_window_setting(WindowSetting::ToggleRemember, cx),
                         ))
                         .child(button(
+                            ButtonVariant::Secondary,
                             "reset-placement",
                             "Reset window",
                             reset,
@@ -607,8 +630,8 @@ impl Render for HostWindow {
             .tab_group()
             .size_full()
             .overflow_y_scroll()
-            .bg(theme.canvas)
-            .text_color(theme.text)
+            .bg(theme.colors.canvas)
+            .text_color(theme.colors.text)
             .typography(body, &theme)
             .p(theme.density.content_inset())
             .on_key_down(|event, window, cx| {

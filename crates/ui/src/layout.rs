@@ -17,7 +17,7 @@ use std::ops::RangeInclusive;
 use gpui::{Pixels, Rems, px, rems};
 
 /// A length in reference logical pixels that scales with the text size.
-const fn reference(pixels: f32) -> Rems {
+pub(crate) const fn reference(pixels: f32) -> Rems {
     rems(pixels / 16.)
 }
 

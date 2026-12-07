@@ -1,4 +1,4 @@
-use domain::theme::{AppearanceSource, BuiltinTheme, ContrastColors, ResolvedTheme};
+use domain::theme::{AppearanceSource, BuiltinTheme, Color, ContrastColors, ResolvedTheme};
 
 use super::*;
 
@@ -214,4 +214,102 @@ fn artwork_follows_the_shown_base_including_a_contrast_theme() {
         DARK,
         contrast(Color::WHITE, Color::BLACK)
     )));
+}
+
+fn color(color: gpui::Hsla) -> Color {
+    let gpui::Rgba { r, g, b, a } = color.into();
+    let channel = |value: f32| (value * 255.).round() as u8;
+    Color {
+        red: channel(r),
+        green: channel(g),
+        blue: channel(b),
+        alpha: channel(a),
+    }
+}
+
+#[test]
+fn control_palettes_keep_text_and_boundaries_legible() {
+    for theme in [BuiltinTheme::Dark, BuiltinTheme::Light] {
+        let colors = palette(&ResolvedTheme::builtin(theme));
+        // Fills that tint are seen over the canvas.
+        let canvas = color(colors.canvas);
+        let ratio = |a, b| {
+            let b = color(b).over(canvas);
+            color(a).over(b).contrast_ratio(b)
+        };
+        assert!(!colors.contrast);
+        // A ghost control shows no boundary outside a contrast theme.
+        assert_eq!(colors.quiet_line, gpui::transparent_black());
+        // Text on filled actions (CLR-011) and the identifying edge of an
+        // unchecked box and the focus indicator (A11Y-003, CMP-011).
+        for (name, minimum, foreground, background) in [
+            ("primary label", 4.5, colors.on_accent, colors.accent),
+            ("primary hover", 4.5, colors.on_accent, colors.accent_strong),
+            (
+                "primary pressed",
+                4.5,
+                colors.on_accent,
+                colors.accent_pressed,
+            ),
+            ("destructive label", 4.5, colors.on_danger, colors.danger),
+            (
+                "destructive hover",
+                4.5,
+                colors.on_danger,
+                colors.danger_strong,
+            ),
+            (
+                "destructive pressed",
+                4.5,
+                colors.on_danger,
+                colors.danger_pressed,
+            ),
+            ("hovered text", 4.5, colors.text_strong, colors.hover),
+            ("pressed text", 4.5, colors.text_strong, colors.pressed),
+            ("selected text", 4.5, colors.selected_text, colors.selected),
+            ("checkbox edge", 3., colors.box_line, colors.canvas),
+            ("focus indicator", 3., colors.focus, colors.canvas),
+        ] {
+            let shown = ratio(foreground, background);
+            assert!(shown >= minimum, "{theme:?} {name}: {shown:.2}");
+        }
+    }
+}
+
+#[test]
+fn a_contrast_theme_fills_control_states_from_the_system_colors() {
+    let system = ContrastColors {
+        window: Color::opaque(0x000000),
+        window_text: Color::opaque(0xFFFFFF),
+        highlight: Color::opaque(0x1AEBFF),
+        highlight_text: Color::opaque(0x202020),
+        hot_light: Color::opaque(0xFFFF00),
+        gray_text: Color::opaque(0x3FF23F),
+    };
+    let colors = palette(&ResolvedTheme::system_contrast(system));
+    let system_color = |color: Color| hsla(color);
+    assert!(colors.contrast);
+    assert_eq!(colors.quiet_line, system_color(system.window_text));
+    assert_eq!(colors.line, system_color(system.window_text));
+    assert_eq!(colors.selected, system_color(system.highlight));
+    assert_eq!(colors.selected_text, system_color(system.highlight_text));
+    assert_eq!(colors.accent, system_color(system.highlight));
+    assert_eq!(colors.on_accent, system_color(system.highlight_text));
+    assert_eq!(colors.accent_strong, system_color(system.highlight));
+    assert_eq!(colors.accent_pressed, system_color(system.highlight));
+    for fill in [colors.danger, colors.danger_strong, colors.danger_pressed] {
+        assert_eq!(fill, system_color(system.window_text));
+    }
+    assert_eq!(colors.focus, system_color(system.highlight));
+    assert_eq!(colors.disabled, system_color(system.gray_text));
+    // No state is carried by a tint the system colors do not include.
+    for fill in [
+        colors.hover,
+        colors.pressed,
+        colors.box_fill,
+        colors.canvas,
+        colors.on_danger,
+    ] {
+        assert_eq!(fill, system_color(system.window));
+    }
 }
