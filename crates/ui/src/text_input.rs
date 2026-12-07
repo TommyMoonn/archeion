@@ -36,6 +36,15 @@ actions!(
 
 const CONTEXT: &str = "TextInput";
 
+/// Whether keyboard focus is in a [`TextInput`], where typed keys, including
+/// IME composition, belong to the text rather than to window commands.
+pub fn text_entry_focused(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(CONTEXT))
+}
+
 /// Binds the editing keys of every [`TextInput`]. Call once per application.
 pub fn bind_text_input_keys(cx: &mut App) {
     let context = Some(CONTEXT);

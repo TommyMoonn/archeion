@@ -94,7 +94,7 @@ fn probe() {
                     drop_bounds: Default::default(),
                     input_busy: false,
                 };
-                cx.new(|cx| HostWindow::new(content, |_, _, _| {}, window, cx))
+                cx.new(|cx| HostWindow::new(content, |_, _, _| false, window, cx))
             })
             .unwrap();
         });

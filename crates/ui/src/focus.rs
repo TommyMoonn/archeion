@@ -25,6 +25,12 @@ impl FocusModality {
         .capture_any_mouse_down(move |_, window, _| pointer.set(false, window))
     }
 
+    /// Records keyboard input that a handler other than Tab, Enter or Space
+    /// consumed, such as a command shortcut, so focus it moves stays visible.
+    pub fn keyboard_input(&self, window: &mut Window) {
+        self.set(true, window);
+    }
+
     /// Whether `focus` holds focus that the indicator must show.
     pub fn indicates(&self, focus: &FocusHandle, window: &Window) -> bool {
         self.0.get() && focus.is_focused(window)

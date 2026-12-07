@@ -581,7 +581,7 @@ fn caret_text(
 }
 
 /// Sends real key presses to the foreground probe window.
-fn keys(window: HWND, keys: &[u16]) {
+pub(super) fn keys(window: HWND, keys: &[u16]) {
     send(
         window,
         keys.iter()
@@ -617,7 +617,7 @@ fn type_text(window: HWND, text: &str) {
     );
 }
 
-fn keyboard(key: u16, scan: u16, flags: u32) -> INPUT {
+pub(super) fn keyboard(key: u16, scan: u16, flags: u32) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -632,7 +632,7 @@ fn keyboard(key: u16, scan: u16, flags: u32) -> INPUT {
     }
 }
 
-fn send(window: HWND, inputs: Vec<INPUT>) {
+pub(super) fn send(window: HWND, inputs: Vec<INPUT>) {
     // Input goes to whichever window is in the foreground.
     in_foreground(window);
     // SAFETY: `inputs` is a valid array of keyboard inputs.

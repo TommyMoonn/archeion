@@ -1,11 +1,14 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
+use domain::preferences::{ShortcutCommand, ShortcutContext};
 use epub::Publication;
 use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
 use ui::{Control, FocusModality, Typography};
+
+use crate::commands::{Dispatch, dispatch_commands};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
@@ -109,7 +112,7 @@ impl StandaloneSource {
 
 pub struct HostWindow {
     content: WindowContent,
-    open: fn(WindowKind, &mut Window, &mut App),
+    open: fn(WindowKind, &mut Window, &mut App) -> bool,
     navigation: FocusHandle,
     modality: FocusModality,
     utilities: Vec<(WindowKind, FocusHandle)>,
@@ -128,7 +131,7 @@ struct WebsiteControl {
 impl HostWindow {
     pub fn new(
         content: WindowContent,
-        open: fn(WindowKind, &mut Window, &mut App),
+        open: fn(WindowKind, &mut Window, &mut App) -> bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -255,6 +258,46 @@ impl HostWindow {
         cx.notify();
     }
 
+    /// The command context of windows that support configurable commands.
+    fn command_context(&self) -> Option<ShortcutContext> {
+        match self.content {
+            // The Main window is the Library until H replaces this shell.
+            WindowContent::Workspace | WindowContent::StartupFailed => {
+                Some(ShortcutContext::Library)
+            }
+            WindowContent::Settings { .. } => Some(ShortcutContext::Settings),
+            WindowContent::Standalone(_) => Some(ShortcutContext::Reader),
+            WindowContent::ArchiveManager { .. }
+            | WindowContent::ThemeManager
+            | WindowContent::About { .. } => None,
+        }
+    }
+
+    /// Runs a command through the operation its visible control uses. A
+    /// command without an operation in this build leaves its key unhandled.
+    fn run_command(
+        &mut self,
+        command: ShortcutCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Dispatch {
+        match command {
+            ShortcutCommand::OpenSettings => match self.content {
+                // Settings needs the preferences that failed to load.
+                WindowContent::StartupFailed => Dispatch::Refused,
+                _ if (self.open)(WindowKind::Settings, window, cx) => Dispatch::Ran,
+                _ => Dispatch::Refused,
+            },
+            ShortcutCommand::OpenQuickActions
+            | ShortcutCommand::FocusSearch
+            | ShortcutCommand::ToggleSidebar
+            | ShortcutCommand::ToggleBookNavigation
+            | ShortcutCommand::ToggleAnnotations
+            | ShortcutCommand::ToggleBookmark
+            | ShortcutCommand::ToggleReaderSettings => Dispatch::Unhandled,
+        }
+    }
+
     pub fn set_placement_settings(
         &mut self,
         remember: bool,
@@ -363,7 +406,9 @@ impl Render for HostWindow {
                     label,
                     focus,
                     false,
-                    Box::new(move |window, cx| open(kind, window, cx)),
+                    Box::new(move |window, cx| {
+                        open(kind, window, cx);
+                    }),
                 )
             }))
             .children(self.file_controls.iter().filter_map(|controls| {
@@ -553,9 +598,12 @@ impl Render for HostWindow {
             }));
         // The native caption frames the window; the content below it is the
         // window's single scroll owner (LAY-001, LAY-012).
-        modality
-            .track(div().id("host-window"))
-            .track_focus(&self.navigation)
+        let root = modality.track(div().id("host-window"));
+        let root = match self.command_context() {
+            Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
+            None => root,
+        };
+        root.track_focus(&self.navigation)
             .tab_group()
             .size_full()
             .overflow_y_scroll()

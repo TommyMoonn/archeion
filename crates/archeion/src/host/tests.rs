@@ -37,6 +37,7 @@ use super::*;
 
 mod accessibility;
 mod appearance;
+mod commands;
 mod controls;
 mod fonts;
 mod icons;
@@ -53,6 +54,15 @@ const STARTUP_FAILURE: i32 = 17;
 
 pub(super) fn wait_for_placement_write_permission() -> io::Result<()> {
     wait_for_job("placement-write").map(|_| ())
+}
+
+/// A test that must observe a deferred close outlast its own waits holds the
+/// close deadline with `hold-close-deadline`.
+pub(super) fn close_write_wait(wait: Duration) -> Duration {
+    match std::env::var_os(TEST_ROOT).map(PathBuf::from) {
+        Some(root) if root.join("hold-close-deadline").exists() => Duration::from_secs(3600),
+        _ => wait,
+    }
 }
 
 pub(super) fn wait_for_job(name: &str) -> io::Result<bool> {

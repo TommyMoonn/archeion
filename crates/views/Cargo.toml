@@ -11,5 +11,6 @@ workspace = true
 
 [dependencies]
 gpui.workspace = true
+domain = { path = "../domain" }
 epub = { path = "../epub" }
 ui = { path = "../ui" }
