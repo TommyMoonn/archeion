@@ -43,6 +43,7 @@ mod controls;
 mod fonts;
 mod icons;
 mod layout;
+mod menus;
 mod selection;
 mod text;
 

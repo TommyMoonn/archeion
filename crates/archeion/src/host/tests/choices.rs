@@ -431,7 +431,7 @@ impl Shown {
 
 /// Finds the element with this name and control type: a preference row and
 /// its control share their name.
-fn find<T>(
+pub(super) fn find<T>(
     window: HWND,
     label: &str,
     control_type: UIA_CONTROLTYPE_ID,
@@ -477,7 +477,7 @@ fn find<T>(
 }
 
 /// An element's bounds in physical client coordinates.
-fn bounds(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> RECT {
+pub(super) fn bounds(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> RECT {
     let mut origin = POINT { x: 0, y: 0 };
     // SAFETY: Converts the client origin of this test's own live window.
     assert_ne!(unsafe { ClientToScreen(window, &mut origin) }, 0);
@@ -501,7 +501,7 @@ fn slider(window: HWND, label: &str) -> RECT {
     bounds(window, label, UIA_SliderControlTypeId)
 }
 
-fn enabled(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> bool {
+pub(super) fn enabled(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> bool {
     // SAFETY: Reads a property of an element of the probe's window.
     find(window, label, control_type, |element| unsafe {
         element
@@ -511,7 +511,7 @@ fn enabled(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> bool 
     })
 }
 
-fn focusable(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> bool {
+pub(super) fn focusable(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) -> bool {
     // SAFETY: As above.
     find(window, label, control_type, |element| unsafe {
         element
@@ -587,7 +587,7 @@ fn current_page(window: HWND, label: &str) -> bool {
 
 /// Posts a left-button press, optional drag positions and release at client
 /// coordinates, in order.
-fn pointer(window: HWND, path: &[(i32, i32)]) {
+pub(super) fn pointer(window: HWND, path: &[(i32, i32)]) {
     let position = |(x, y): (i32, i32)| ((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize;
     let (first, rest) = path.split_first().unwrap();
     let last = *path.last().unwrap();
@@ -611,7 +611,7 @@ fn middle(rect: RECT) -> i32 {
     (rect.top + rect.bottom) / 2
 }
 
-fn around(rect: RECT, margin: i32) -> RECT {
+pub(super) fn around(rect: RECT, margin: i32) -> RECT {
     RECT {
         left: rect.left - margin,
         top: rect.top - margin,

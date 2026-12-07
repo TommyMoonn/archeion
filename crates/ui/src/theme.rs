@@ -81,6 +81,9 @@ pub struct Palette {
     /// Subtle dividers between rows and groups, and a segmented control's
     /// frame.
     pub divider: Hsla,
+    /// The surface of a menu or picker, which stays a plain surface under a
+    /// contrast theme where [`Self::raised`] becomes the highlight.
+    pub popup: Hsla,
     /// The boundary of an unchecked box or a text field, which identifies
     /// the input at 3:1 or more (A11Y-024), and the fill of an unchecked box.
     pub box_line: Hsla,

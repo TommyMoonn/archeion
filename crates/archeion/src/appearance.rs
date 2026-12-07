@@ -551,6 +551,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         raised: hsla(role(Role::SurfaceRaised)),
         raised_text: hsla(role(Role::TextStrong)),
         divider: hsla(role(Role::Line)),
+        popup: hsla(role(Role::SurfaceRaised)),
         box_line: hsla(role(Role::MutedSoft)),
         box_fill: hsla(if theme.base() == BuiltinTheme::Dark {
             role(Role::LineStrong)

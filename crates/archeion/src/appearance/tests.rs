@@ -270,6 +270,14 @@ fn control_palettes_keep_text_and_boundaries_legible() {
             // Segmented controls and navigation items (CMP-009, CMP-010) and
             // the slider thumb that identifies its value (CMP-017).
             ("chosen segment", 4.5, colors.raised_text, colors.raised),
+            // Menu and picker rows on their surface (CMP-014, CMP-015).
+            ("menu item", 4.5, colors.text, colors.popup),
+            (
+                "destructive menu item",
+                4.5,
+                colors.danger_strong,
+                colors.popup,
+            ),
             ("segment label", 4.5, colors.muted, colors.track),
             ("slider thumb", 3., colors.accent, colors.canvas),
             ("checkbox edge", 3., colors.box_line, colors.canvas),
@@ -316,6 +324,8 @@ fn a_contrast_theme_fills_control_states_from_the_system_colors() {
     assert_eq!(colors.raised, system_color(system.highlight));
     assert_eq!(colors.raised_text, system_color(system.highlight_text));
     assert_eq!(colors.divider, system_color(system.window_text));
+    // Menus and pickers stay on the window color, unlike raised controls.
+    assert_eq!(colors.popup, system_color(system.window));
     assert_eq!(colors.accent, system_color(system.highlight));
     assert_eq!(colors.on_accent, system_color(system.highlight_text));
     assert_eq!(colors.accent_strong, system_color(system.highlight));
