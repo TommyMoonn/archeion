@@ -43,6 +43,7 @@ mod controls;
 mod fonts;
 mod icons;
 mod layout;
+mod loading;
 mod menus;
 mod overlays;
 mod readiness;

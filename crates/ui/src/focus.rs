@@ -5,7 +5,7 @@ use std::{
 
 use gpui::{Div, FocusHandle, InteractiveElement, Stateful, Window};
 
-use crate::{overlay, scroll, tooltip::Tooltips};
+use crate::{loading, overlay, scroll, tooltip::Tooltips};
 
 /// Whether a window presents its keyboard focus indicator.
 ///
@@ -20,7 +20,8 @@ use crate::{overlay, scroll, tooltip::Tooltips};
 /// pointer press does not. And it owns the window's blocking surfaces, focus
 /// restoration and region navigation (FE-017), so each window has exactly
 /// one owner of its transient state and no state crosses windows. Its scroll
-/// regions keep keyboard focus in view through it.
+/// regions keep keyboard focus in view through it, and its loading owners
+/// share its one routine loading indicator (STATE-006).
 #[derive(Clone, Default)]
 pub struct FocusModality {
     keyboard: Rc<Cell<bool>>,
@@ -29,6 +30,7 @@ pub struct FocusModality {
     tooltips: Rc<RefCell<Tooltips>>,
     overlays: overlay::Owner,
     reveals: scroll::Owner,
+    loading: loading::Owner,
 }
 
 impl FocusModality {
@@ -43,6 +45,7 @@ impl FocusModality {
         self.tooltips.borrow_mut().frame();
         self.reveals.borrow_mut().frame();
         let root = overlay::track(self, root.track_focus(focus), focus);
+        let root = loading::track(self, root);
         let keyboard = self.clone();
         let pointer = self.clone();
         root.capture_key_down(move |event, window, cx| {
@@ -97,6 +100,10 @@ impl FocusModality {
 
     pub(crate) fn reveals(&self) -> scroll::Owner {
         Rc::clone(&self.reveals)
+    }
+
+    pub(crate) fn loading(&self) -> loading::Owner {
+        Rc::clone(&self.loading)
     }
 
     pub(crate) fn overlays(&self) -> overlay::Owner {

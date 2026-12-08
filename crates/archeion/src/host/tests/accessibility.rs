@@ -97,7 +97,7 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
     let status = with_status(settings, |name, live| {
         (!name.is_empty()).then_some((name, live))
     });
-    assert_eq!(status, ("Saving window settings…".to_owned(), Polite));
+    assert_eq!(status, ("Saving window settings".to_owned(), Polite));
 
     // While the write is pending the switch keeps focus and its committed
     // state, and refuses automation, keyboard and pointer input.

@@ -106,6 +106,16 @@ impl FocusModality {
             .is_some_and(|top| !top.focus.contains(focus, window))
     }
 
+    /// The blocking surfaces of the latest frame, bottom first. While a
+    /// frame paints, they are that frame's.
+    pub(crate) fn blocking_stack(&self) -> Vec<FocusHandle> {
+        self.overlays()
+            .borrow()
+            .latest()
+            .map(|modal| modal.focus.clone())
+            .collect()
+    }
+
     /// Whether a blocking surface is open.
     pub(crate) fn blocking(&self) -> bool {
         self.overlays().borrow().top().is_some()

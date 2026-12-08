@@ -612,13 +612,20 @@ impl Render for HostWindow {
                             placement_busy,
                             Box::new(move |_, cx| change_window_setting(WindowSetting::Reset, cx)),
                         ))
-                        .child(ui::status(
-                            "window-setting-feedback",
-                            self.placement_error
-                                .or(placement_busy.then_some("Saving window settings…"))
-                                .map(Into::into),
-                            &theme,
-                        )),
+                        .child(
+                            ui::status(
+                                "window-setting-feedback",
+                                self.placement_error.map(Into::into),
+                                &theme,
+                            )
+                            // The pending write is announced, never shown:
+                            // its controls keep their labels and stay
+                            // unavailable until it settles (STATE-016,
+                            // STATE-031, COPY-011).
+                            .when(placement_busy && self.placement_error.is_none(), |status| {
+                                status.aria_label("Saving window settings")
+                            }),
+                        ),
                 )
             }));
         // The native caption frames the window; the content below it is the
