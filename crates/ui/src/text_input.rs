@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     Availability, Control, ControlSize, FocusModality, IconRole, Theme, TypeRole, Typography,
-    controls::{Ring, faded, focus_ring},
+    controls::{Ring, faded, focus_ring, transparent},
     icon, icon_button,
     layout::{BORDER, radius},
     scroll,
@@ -161,6 +161,8 @@ struct History {
 pub struct TextInput {
     id: &'static str,
     kind: Kind,
+    /// Whether the field heads the surface it sits in, without a boundary.
+    header: bool,
     label: SharedString,
     placeholder: Option<SharedString>,
     required: bool,
@@ -203,6 +205,7 @@ impl TextInput {
         Self {
             id,
             kind: Kind::Text,
+            header: false,
             label: label.into(),
             placeholder: None,
             required: false,
@@ -241,6 +244,15 @@ impl TextInput {
             clear_label: clear_label.into(),
             ..Self::new(id, label, modality, cx)
         }
+    }
+
+    /// Shows the field as the header of the surface it sits in, such as a
+    /// picker's list: no boundary, fill or focus ring, so the surface is the
+    /// field. Its glyph and placeholder state its purpose, and the caret,
+    /// which is always painted while it has focus, shows where typing goes.
+    pub fn header(mut self) -> Self {
+        self.header = true;
+        self
     }
 
     /// Example or format text shown while the field is empty. It never
@@ -1011,7 +1023,9 @@ impl Render for TextInput {
         let invalid = self.error.is_some();
         let required = self.required;
         let blocked = matches!(self.availability, Availability::Blocked(_));
-        let indicator = if self.modality.indicates(&self.focus, window) {
+        let indicator = if self.header {
+            None
+        } else if self.modality.indicates(&self.focus, window) {
             Some(focus_ring(Ring::Outside, c.focus))
         } else if invalid {
             // A dashed outline marks the field without relying on color alone.
@@ -1198,8 +1212,8 @@ impl Render for TextInput {
             .rounded(radius::CONTROL)
             // Every state keeps the same border width (INT-007).
             .border(BORDER)
-            .border_color(line)
-            .bg(fill)
+            .border_color(if self.header { transparent() } else { line })
+            .when(!self.header, |field| field.bg(fill))
             .typography(body, &theme)
             .when(search, |field| {
                 field.child(icon(IconRole::Search, &theme).text_color(if unavailable {

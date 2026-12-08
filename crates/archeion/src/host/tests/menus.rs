@@ -589,6 +589,22 @@ impl Shown {
         });
     }
 
+    /// Waits for keyboard focus in the open picker's search field, which
+    /// heads the popup without a focus ring: its caret marks focus, so no
+    /// ring shows anywhere.
+    fn in_field(&self, description: &str) {
+        wait_for(&format!("keyboard focus in {description}"), || {
+            // SAFETY: Reads a property of an element of the probe's window.
+            let focused = find(
+                self.window,
+                SEARCH,
+                UIA_EditControlTypeId,
+                |element| unsafe { element.CurrentHasKeyboardFocus().ok() },
+            );
+            (focused.as_bool() && !self.capture().pixels.contains(&FOCUS)).then_some(())
+        });
+    }
+
     fn no_ring(&self) {
         wait_for("no focus indicator", || {
             let capture = self.capture();
@@ -1159,8 +1175,7 @@ fn selects_and_pickers_navigate_without_committing_filter_and_cancel() {
     shown.keys(&[ENTER]);
     wait_open(window, FONT, UIA_ListControlTypeId);
     wait_for_options(window, "a new search", all);
-    let field = || bounds(window, SEARCH, UIA_EditControlTypeId);
-    shown.ring("the search field", field);
+    shown.in_field("the search field");
     // Up from the field reaches the last family, scrolled into view.
     shown.keys(&[UP]);
     shown.ring("Zulu", || option(window, "Zulu"));
@@ -1178,7 +1193,7 @@ fn selects_and_pickers_navigate_without_committing_filter_and_cancel() {
     // reach the field differently from real ones, so the foreground probe
     // checks that a key typed in the list arrives exactly once.
     shown.keys(&[BACK]);
-    shown.ring("the search field after Backspace in the list", field);
+    shown.in_field("the search field after Backspace in the list");
     shown.type_text("z");
     wait_for_options(window, "families with z", 2);
     shown.type_text("ulu");
@@ -1187,7 +1202,7 @@ fn selects_and_pickers_navigate_without_committing_filter_and_cancel() {
     shown.keys(&[DOWN]);
     shown.ring("Zulu", || option(window, "Zulu"));
     shown.keys(&[UP]);
-    shown.ring("the search field after Up", field);
+    shown.in_field("the search field after Up");
     // No match: a status says so and Enter commits nothing.
     shown.type_text("qq");
     wait_for_options(window, "no match", 0);
@@ -1199,7 +1214,7 @@ fn selects_and_pickers_navigate_without_committing_filter_and_cancel() {
     wait_for_options(window, "Zulu again", 1);
     shown.keys(&[DOWN, BACK]);
     wait_query(window, "zul");
-    shown.ring("the search field after Backspace", field);
+    shown.in_field("the search field after Backspace");
     wait_for_options(window, "Zulu with a shorter query", 1);
     shown.keys(&[ESCAPE]);
     wait_closed(window, FONT, UIA_ListControlTypeId);
@@ -1260,9 +1275,7 @@ fn a_last_picker_lets_tab_leave_and_closes_when_it_becomes_unavailable() {
     shown.ring("the font picker", || combo(window, FONT));
     shown.keys(&[ENTER]);
     wait_open(window, FONT, UIA_ListControlTypeId);
-    shown.ring("the search field", || {
-        bounds(window, SEARCH, UIA_EditControlTypeId)
-    });
+    shown.in_field("the search field");
     // The first Tab reaches the probe's root, which precedes every control.
     shown.keys(&[TAB, TAB]);
     wait_closed(window, FONT, UIA_ListControlTypeId);

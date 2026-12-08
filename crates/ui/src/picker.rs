@@ -18,7 +18,7 @@ use crate::{
     Availability, Control, ControlSize, FocusModality, IconRole, TextInput, TextInputEvent, Theme,
     TypeRole, Typography,
     controls::{Look, Paint, Ring, activatable, base, glyph, transparent},
-    layout::{radius, reference},
+    layout::{BORDER, radius, reference},
     popup::{self, Ends, Next, Opening, Popup},
     scroll::region,
     text_input::Backspace,
@@ -352,7 +352,8 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
             .aria_label(name.clone())
             .flex_shrink(1.)
             .min_h_0()
-            .px(popup::PADDING),
+            .px(popup::PADDING)
+            .pt(popup::PADDING),
         &popup.read(cx).scroll,
         theme,
         modality,
@@ -365,11 +366,14 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
         .max_h(height)
         .py(popup::PADDING)
         .on_key_down(keys)
+        // The search field heads the popup, divided from the results.
         .child(
             div()
                 .flex_none()
                 .px(popup::PADDING)
-                .pb(reference(4.))
+                .pb(popup::PADDING)
+                .border_b(BORDER)
+                .border_color(c.divider)
                 .child(input),
         )
         .child(options)
@@ -415,7 +419,9 @@ impl Search {
     ) -> Self {
         let (field, clear, placeholder) = (copy.field, copy.clear, copy.placeholder);
         let input = cx.new(|cx| {
-            TextInput::search("search", field, clear, modality, cx).placeholder(placeholder)
+            TextInput::search("search", field, clear, modality, cx)
+                .placeholder(placeholder)
+                .header()
         });
         let popup = popup.clone();
         let modality = modality.clone();
