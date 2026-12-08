@@ -100,6 +100,8 @@ pub fn slider(
         element,
         unavailable,
         indicated,
+        focus,
+        ..
     } = base(
         control,
         Role::Slider,
@@ -174,7 +176,7 @@ pub fn slider(
     let element = if unavailable {
         element
     } else {
-        adjustable(element, id, value, range, modality, change)
+        adjustable(element, id, value, range, &focus, modality, change)
     };
     div()
         .flex()
@@ -213,9 +215,11 @@ fn adjustable(
     id: &'static str,
     value: f64,
     range: SliderRange,
+    focus: &gpui::FocusHandle,
     modality: &FocusModality,
     change: impl Fn(f64, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let owner = modality.clone();
     let change = Rc::new(move |target: f64, window: &mut Window, cx: &mut App| {
         let target = range.snap(target);
         if target != value {
@@ -276,23 +280,32 @@ fn adjustable(
             modality.keyboard_input(window);
             key(target, window, cx)
         })
-        .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
-            increment(value + range.step, window, cx)
-        })
-        .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
-            decrement(value - range.step, window, cx)
-        })
-        .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
-            // RangeValue sends a number; the Value pattern sends text.
-            let target = match data {
-                Some(&ActionData::NumericValue(target)) => Some(target),
-                Some(ActionData::Value(text)) => text.trim().parse().ok(),
-                _ => None,
-            };
-            if let Some(target) = target.filter(|target: &f64| target.is_finite()) {
-                change(target, window, cx)
-            }
-        })
+        .on_a11y_action(
+            AccessibleAction::Increment,
+            owner.guard(focus, move |_, window, cx| {
+                increment(value + range.step, window, cx)
+            }),
+        )
+        .on_a11y_action(
+            AccessibleAction::Decrement,
+            owner.guard(focus, move |_, window, cx| {
+                decrement(value - range.step, window, cx)
+            }),
+        )
+        .on_a11y_action(
+            AccessibleAction::SetValue,
+            owner.guard(focus, move |data, window, cx| {
+                // RangeValue sends a number; the Value pattern sends text.
+                let target = match data {
+                    Some(&ActionData::NumericValue(target)) => Some(target),
+                    Some(ActionData::Value(text)) => text.trim().parse().ok(),
+                    _ => None,
+                };
+                if let Some(target) = target.filter(|target: &f64| target.is_finite()) {
+                    change(target, window, cx)
+                }
+            }),
+        )
 }
 
 #[cfg(test)]

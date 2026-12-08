@@ -234,8 +234,7 @@ impl Render for Probe {
         )
         .child(BEHIND);
         self.modality
-            .track(div().id("probe"))
-            .track_focus(&self.root)
+            .track(div().id("probe"), &self.root)
             .relative()
             .size_full()
             .flex()

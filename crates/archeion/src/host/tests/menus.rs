@@ -100,9 +100,9 @@ const MISSING_FONT: &str = "Missing Family";
 const MISSING_LABEL: &str = "Missing Family (Unavailable)";
 const NO_MATCH: &str = "No fonts found.";
 const RESET: &str = "Reset fonts";
-/// The first control of the edge layout. A wheel turn over the edge
-/// layout makes the font picker unavailable, as saving fonts would, without
-/// moving focus.
+/// The first control of the edge layout. F12, seen by the root before any
+/// control, makes the edge layout's font picker unavailable, as saving fonts
+/// would, without moving focus.
 const SAVE: &str = "Save fonts";
 /// The probe's stand-in window command, Ctrl+K at the window root.
 const COMMAND: &str = "window command";
@@ -122,6 +122,7 @@ const UP: usize = 0x26;
 const DOWN: usize = 0x28;
 const KEY_Z: usize = 0x5a;
 const APPS: usize = 0x5d;
+const F12: usize = 0x7b;
 
 /// The probe's focus handles, by control. The edge layout's save action
 /// takes the reset action's handle.
@@ -381,8 +382,7 @@ impl Render for Probe {
             ui::preference_row(label, label, None, &theme, control)
         };
         self.modality
-            .track(div().id("probe"))
-            .track_focus(&self.root)
+            .track(div().id("probe"), &self.root)
             .size_full()
             .flex()
             .flex_col()
@@ -390,9 +390,11 @@ impl Render for Probe {
             .p(theme.density.content_inset())
             .bg(theme.colors.canvas)
             .text_color(theme.colors.text)
-            .on_scroll(cx.listener(|probe, _, _, cx| {
-                probe.saving = probe.edge;
-                cx.notify();
+            .capture_key_down(cx.listener(|probe, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "f12" {
+                    probe.saving = probe.edge;
+                    cx.notify();
+                }
             }))
             .on_key_down(|event, window, cx| {
                 // Stands in for a window command such as a shortcut.
@@ -1247,7 +1249,7 @@ fn a_last_picker_lets_tab_leave_and_closes_when_it_becomes_unavailable() {
     wait_open(window, FONT, UIA_ListControlTypeId);
     shown.keys(&[DOWN]);
     shown.ring(DEFAULT_FONT, || option(window, DEFAULT_FONT));
-    wheel(window, center(save()));
+    shown.keys(&[F12]);
     wait_closed(window, FONT, UIA_ListControlTypeId);
     assert!(!enabled(window, FONT, UIA_ComboBoxControlTypeId));
     shown.ring("the unavailable picker", || combo(window, FONT));

@@ -116,7 +116,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
     );
     let keys = popup::list_keys(&popup, handles, reachable, modality);
     let state = popup.read(cx);
-    let frame = popup::frame("listbox", &popup, theme, window, cx)
+    let frame = popup::frame("listbox", &popup, theme, modality, window, cx)
         .track_focus(&state.surface)
         .role(Role::ListBox)
         .aria_label(name)
@@ -124,7 +124,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
         .track_scroll(&state.scroll)
         .on_key_down(keys)
         .children(rows.into_iter().map(|(_, row)| row));
-    trigger.child(popup::place(frame, state))
+    trigger.child(popup::place(frame, &popup, cx))
 }
 
 /// A picker for a catalog too long to scan, such as installed fonts: a
@@ -338,7 +338,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
         .to_pixels(window.rem_size())
         .min(window.viewport_size().height - px(16.));
     let state = popup.read(cx);
-    let frame = popup::frame("picker", &popup, theme, window, cx)
+    let frame = popup::frame("picker", &popup, theme, modality, window, cx)
         .track_focus(&state.surface)
         .role(Role::Group)
         .aria_label(name.clone())
@@ -373,7 +373,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
                         .child(message)
                 }),
         );
-    trigger.child(popup::place(frame, state))
+    trigger.child(popup::place(frame, &popup, cx))
 }
 
 /// What committing an option does with its value.
@@ -507,6 +507,7 @@ fn trigger(
         pressed: Paint::new(c.pressed, c.line, c.text_strong),
     };
     let shown = value.clone().unwrap_or_default();
+    let own = control.focus.clone();
     let base = base(
         control,
         Role::ComboBox,
@@ -565,15 +566,18 @@ fn trigger(
         })
         .on_a11y_action(AccessibleAction::Expand, {
             let open = Rc::clone(&open);
+            let guard = modality.clone();
             let modality = modality.clone();
-            move |_, window, cx| {
+            guard.guard(&own, move |_, window, cx| {
                 modality.set(true, window);
                 open("", window, cx);
-            }
+            })
         })
         .on_a11y_action(AccessibleAction::Collapse, {
             let popup = popup.clone();
-            move |_, window, cx| popup::close(&popup, true, window, cx)
+            modality.guard(&own, move |_, window, cx| {
+                popup::close(&popup, true, window, cx)
+            })
         })
 }
 

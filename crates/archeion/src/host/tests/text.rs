@@ -206,8 +206,7 @@ impl Render for Probe {
             .into()
         });
         self.modality
-            .track(div().id("probe"))
-            .track_focus(&self.navigation)
+            .track(div().id("probe"), &self.navigation)
             .size_full()
             .flex()
             .flex_col()

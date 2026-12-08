@@ -5,7 +5,7 @@ use std::{
 
 use gpui::{Div, FocusHandle, InteractiveElement, Stateful, Window};
 
-use crate::tooltip::Tooltips;
+use crate::{overlay, tooltip::Tooltips};
 
 /// Whether a window presents its keyboard focus indicator.
 ///
@@ -17,24 +17,44 @@ use crate::tooltip::Tooltips;
 ///
 /// It also owns the window's one tooltip timing (INT-013), which depends on
 /// how focus arrived: keyboard navigation shows a focused control's hint, a
-/// pointer press does not.
+/// pointer press does not. And it owns the window's blocking surfaces, focus
+/// restoration and region navigation (FE-017), so each window has exactly
+/// one owner of its transient state and no state crosses windows.
 #[derive(Clone, Default)]
 pub struct FocusModality {
     keyboard: Rc<Cell<bool>>,
     tooltips: Rc<RefCell<Tooltips>>,
+    overlays: overlay::Owner,
 }
 
 impl FocusModality {
     /// Observes the window's input on its root element.
     /// Call it while rendering the root, once per frame: it also counts the
-    /// frames that tell the tooltip owner a trigger is no longer drawn.
-    pub fn track(&self, root: Stateful<Div>) -> Stateful<Div> {
+    /// frames that tell the tooltip and overlay owners what is still drawn,
+    /// and moves focus between regions with F6 (A11Y-017).
+    ///
+    /// `focus` is the root's own focus, which contains everything the window
+    /// draws; it is where focus goes when nothing better survives.
+    pub fn track(&self, root: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
         self.tooltips.borrow_mut().frame();
+        let root = overlay::track(self, root.track_focus(focus), focus);
         let keyboard = self.clone();
         let pointer = self.clone();
-        root.capture_key_down(move |event, window, _| {
+        root.capture_key_down(move |event, window, cx| {
             if matches!(event.keystroke.key.as_str(), "tab" | "enter" | "space") {
                 keyboard.set(true, window);
+            }
+            // Focus that other work moved behind a blocking surface, or
+            // dropped, returns inside it once the frame is drawn; until then
+            // no key reaches the control that holds it or the window's
+            // commands (INT-012). Key bindings and typed text never pass
+            // here: a control that binds keys refuses them itself.
+            let blocked = match window.focused(cx) {
+                Some(focused) => keyboard.blocks(&focused, window),
+                None => keyboard.blocking(),
+            };
+            if blocked {
+                cx.stop_propagation();
             }
         })
         .capture_any_mouse_down(move |_, window, _| pointer.set(false, window))
@@ -59,6 +79,10 @@ impl FocusModality {
 
     pub(crate) fn tooltips(&self) -> Rc<RefCell<Tooltips>> {
         Rc::clone(&self.tooltips)
+    }
+
+    pub(crate) fn overlays(&self) -> overlay::Owner {
+        Rc::clone(&self.overlays)
     }
 
     pub(crate) fn set(&self, visible: bool, window: &mut Window) {

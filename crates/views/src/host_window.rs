@@ -621,13 +621,12 @@ impl Render for HostWindow {
             }));
         // The native caption frames the window; the content below it is the
         // window's single scroll owner (LAY-001, LAY-012).
-        let root = modality.track(div().id("host-window"));
+        let root = modality.track(div().id("host-window"), &self.navigation);
         let root = match self.command_context() {
             Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
             None => root,
         };
-        root.track_focus(&self.navigation)
-            .tab_group()
+        root.tab_group()
             .size_full()
             .overflow_y_scroll()
             .bg(theme.colors.canvas)

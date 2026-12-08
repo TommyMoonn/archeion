@@ -169,8 +169,7 @@ impl Render for Probe {
         let favorite = entity.clone();
         let gap = theme.density.control_gap();
         self.modality
-            .track(div().id("probe"))
-            .track_focus(&self.root)
+            .track(div().id("probe"), &self.root)
             .size_full()
             .flex()
             .flex_col()

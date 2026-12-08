@@ -2,11 +2,14 @@
 
 mod brand;
 mod controls;
+mod dialog;
 mod focus;
 mod fonts;
 mod icons;
 pub mod layout;
 mod menu;
+mod motion;
+mod overlay;
 mod picker;
 mod popup;
 mod segmented;
@@ -22,11 +25,13 @@ pub use controls::{
     Availability, ButtonVariant, CheckState, Control, button, checkbox, group, icon_button,
     icon_toggle, list_row, nav_item, preference_row, selection_mark, status, switch,
 };
+pub use dialog::{Dialog, Dismiss, Request, dialog};
 pub use focus::FocusModality;
 pub use fonts::{ATKINSON_HYPERLEGIBLE, INTER_VARIABLE, LITERATA, SOURCE_SERIF_4, register_fonts};
 pub use icons::{Assets, IconFamily, IconRole, icon};
 pub use layout::{ControlSize, Density};
 pub use menu::{Menu, MenuItem, context_menu, menu_button};
+pub use overlay::region;
 pub use picker::{Choice, SearchCopy, search_picker, select};
 pub use segmented::{Segment, icon_segmented, segmented};
 pub use slider::{SliderRange, slider};

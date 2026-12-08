@@ -59,6 +59,7 @@ pub(in crate::host) fn open_icon_specimen(cx: &mut App) {
     };
     cx.open_window(options, |_, cx| {
         cx.new(|cx| Specimen {
+            root: cx.focus_handle(),
             focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             modality: FocusModality::default(),
         })
@@ -67,6 +68,7 @@ pub(in crate::host) fn open_icon_specimen(cx: &mut App) {
 }
 
 struct Specimen {
+    root: FocusHandle,
     focus: [FocusHandle; CONTROLS.len()],
     modality: FocusModality,
 }
@@ -103,7 +105,7 @@ impl Render for Specimen {
             }
         };
         self.modality
-            .track(div().id("specimen"))
+            .track(div().id("specimen"), &self.root)
             .size_full()
             .flex()
             .flex_col()

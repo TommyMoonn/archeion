@@ -1,0 +1,309 @@
+//! Blocking dialogs: one centered frame for confirmation, editing and review
+//! (CMP-025–CMP-027, CMP-029, LAY-018, LAY-020, LAY-022, A11Y-014,
+//! INT-011, INT-012, INT-026).
+//!
+//! A dialog is drawn in front of its window over one dim backdrop. The
+//! backdrop takes every press, so nothing behind it receives pointer input,
+//! and the dialog consumes every key that reaches it, so window commands and
+//! the controls behind it never act; focus stays inside it and its own
+//! popups. The window's overlay owner moves focus in when it opens and back
+//! when it closes.
+
+use std::{cell::Cell, rc::Rc, time::Instant};
+
+use gpui::{
+    AnyElement, App, BoxShadow, Deferred, DispatchPhase, ElementId, FocusHandle,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div,
+    fill, point, prelude::FluentBuilder, px,
+};
+
+use crate::{
+    Availability, Control, FocusModality, IconRole, Theme, TypeRole, Typography,
+    layout::{BORDER, DIALOG_PADDING, OVERLAY_INSET, radius, reference},
+    motion,
+    overlay::{self, Modal},
+};
+
+/// Dialogs draw in front of the window's content; their popups and
+/// tooltips draw in front of them. The order only paints: what blocks input
+/// is the backdrop and the dialog's own focus and key handling (LAY-020).
+pub(crate) const DIALOG_LAYER: usize = 1;
+/// The width a dialog takes when the window allows it.
+const WIDTH: f32 = 430.;
+/// The space between a dialog's actions.
+const ACTION_GAP: f32 = 9.;
+
+/// A blocking dialog's identity, focus and dismissal.
+pub struct Dialog<'a> {
+    pub id: &'static str,
+    /// Its heading and accessible name.
+    pub title: SharedString,
+    /// What it asks or does, shown at the top of its body and read as its
+    /// description.
+    pub description: Option<SharedString>,
+    /// The dialog itself: its accessible starting point.
+    pub focus: &'a FocusHandle,
+    /// The control focused when it opens: a useful control, never an
+    /// irreversible action only because it is primary (A11Y-014). When it is
+    /// not drawn, the dialog itself is focused.
+    pub initial: &'a FocusHandle,
+    /// The owning region, which takes focus when the dialog closes and the
+    /// control that opened it is gone (A11Y-015).
+    pub fallback: &'a FocusHandle,
+    pub dismiss: Dismiss,
+}
+
+/// What a dialog asks its owner to do.
+pub type Request = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Whether the user may dismiss a dialog. Dismissal cancels the task; it
+/// never consents to it (COPY-018).
+pub enum Dismiss {
+    /// Escape, the close button and a press on the backdrop ask the owner to
+    /// cancel, and the owner closes the dialog by no longer drawing it.
+    Cancel(Request),
+    /// The task cannot be safely dismissed now, as while an operation that
+    /// needs the dialog runs (CMP-027). Escape does nothing, and the close
+    /// button stays in place, unavailable for this reason.
+    Unavailable(&'static str),
+}
+
+/// A dialog's own state while it is drawn.
+struct State {
+    close: FocusHandle,
+    /// When it opened. A later frame, such as its data becoming ready,
+    /// never replays its entry (INT-026).
+    opened: Instant,
+    /// Whether the press under way began on the backdrop itself.
+    pressed: Rc<Cell<bool>>,
+}
+
+/// Draws `dialog` in front of its window with its heading, a close button,
+/// `body` in a region that scrolls when the window is short, and `actions`
+/// in a row that wraps when it is narrow. The owner draws it while it is
+/// open and stops drawing it to close it.
+pub fn dialog(
+    dialog: Dialog,
+    body: impl IntoElement,
+    actions: Vec<AnyElement>,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &mut Window,
+    cx: &mut App,
+) -> Deferred {
+    let c = &theme.colors;
+    let state = window.use_keyed_state(ElementId::from(dialog.focus), cx, |_, cx| State {
+        close: cx.focus_handle().tab_stop(true),
+        opened: Instant::now(),
+        pressed: Rc::default(),
+    });
+    let (close_focus, opened, pressed) = {
+        let state = state.read(cx);
+        (state.close.clone(), state.opened, Rc::clone(&state.pressed))
+    };
+    let viewport = window.viewport_size();
+    let inset = OVERLAY_INSET.to_pixels(window.rem_size());
+    let width = reference(WIDTH)
+        .to_pixels(window.rem_size())
+        .min(viewport.width - inset * 2.);
+    let cancel = match &dialog.dismiss {
+        Dismiss::Cancel(cancel) => Some(Rc::clone(cancel)),
+        Dismiss::Unavailable(_) => None,
+    };
+    let close = crate::icon_button(
+        Control {
+            id: "dialog-close",
+            label: "Close".into(),
+            description: None,
+            focus: &close_focus,
+            availability: match dialog.dismiss {
+                Dismiss::Cancel(_) => Availability::Available,
+                Dismiss::Unavailable(reason) => Availability::Unavailable(reason),
+            },
+        },
+        IconRole::Close,
+        theme,
+        modality,
+        window,
+        {
+            let cancel = cancel.clone();
+            move |window, cx| {
+                if let Some(cancel) = &cancel {
+                    cancel(window, cx);
+                }
+            }
+        },
+    );
+    let header = div()
+        .flex()
+        .flex_none()
+        .items_start()
+        .justify_between()
+        .gap(theme.density.control_gap())
+        .child(
+            div()
+                .id("dialog-title")
+                .min_w_0()
+                .role(Role::Heading)
+                .aria_level(2)
+                .typography(TypeRole::DialogTitle.style(), theme)
+                .text_color(c.text_strong)
+                .child(dialog.title.clone()),
+        )
+        .child(close);
+    let body = div()
+        .id("dialog-body")
+        .flex_1()
+        .min_h_0()
+        .mt(reference(20.))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(reference(10.))
+        .children(
+            dialog
+                .description
+                .clone()
+                .map(|description| div().text_color(c.muted).child(description)),
+        )
+        .child(body);
+    let footer = div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .justify_end()
+        .gap(reference(ACTION_GAP))
+        .mt(reference(20.))
+        .children(actions);
+    let shadow = if c.contrast {
+        Vec::new()
+    } else {
+        vec![BoxShadow {
+            color: gpui::black().opacity(if theme.dark { 0.42 } else { 0.2 }),
+            offset: point(px(0.), px(24.)),
+            blur_radius: px(64.),
+            spread_radius: px(0.),
+            inset: false,
+        }]
+    };
+    let keys = {
+        let modality = modality.clone();
+        let cancel = cancel.clone();
+        move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
+            // A blocking dialog keeps every key from the window behind it
+            // (INT-011, FE-016).
+            cx.stop_propagation();
+            let keystroke = &event.keystroke;
+            match keystroke.key.as_str() {
+                "escape" if !keystroke.modifiers.modified() => {
+                    modality.keyboard_input(window);
+                    if let Some(cancel) = &cancel {
+                        cancel(window, cx);
+                    }
+                }
+                "tab" => {
+                    modality.keyboard_input(window);
+                    overlay::step(&modality, !keystroke.modifiers.shift, None, window, cx);
+                }
+                _ => {}
+            }
+        }
+    };
+    let entry = motion::entry(opened, motion::EMPHASIZED, theme.animate, window);
+    let frame = div()
+        .id(dialog.id)
+        .track_focus(dialog.focus)
+        .role(Role::Dialog)
+        .aria_label(dialog.title)
+        .when_some(dialog.description, |frame, description| {
+            frame.aria_description(description)
+        })
+        .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+        .flex()
+        .flex_col()
+        .w(width)
+        .max_h(viewport.height - inset * 2.)
+        .p(DIALOG_PADDING)
+        .border(BORDER)
+        .border_color(c.divider)
+        .rounded(radius::DIALOG)
+        .bg(c.dialog)
+        .text_color(c.text)
+        .typography(TypeRole::Body.style(), theme)
+        .shadow(shadow)
+        .opacity(entry)
+        .on_key_down(keys)
+        // A press or release inside the dialog, such as the end of a drag
+        // that began on the backdrop or the start of one that ends there,
+        // is not a press on the backdrop.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, {
+            let pressed = Rc::clone(&pressed);
+            move |_, _, cx| {
+                pressed.set(false);
+                cx.stop_propagation();
+            }
+        })
+        .child(header)
+        .child(body)
+        .child(footer);
+    let modal = Modal {
+        focus: dialog.focus.clone(),
+        initial: dialog.initial.clone(),
+        fallback: dialog.fallback.clone(),
+    };
+    let backdrop_color = gpui::black().opacity(if theme.dark { 0.38 } else { 0.24 });
+    let animate = theme.animate;
+    let owner = modality.clone();
+    let reset = Rc::clone(&pressed);
+    let unclaim = modality.clone();
+    let scrim = canvas(
+        move |_, window, cx| overlay::register(&owner, modal.clone(), window, cx),
+        move |bounds, (bottom, since), window, _| {
+            // Every press starts unclaimed and not on the backdrop.
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture {
+                    reset.set(false);
+                    unclaim.take_claim();
+                }
+            });
+            // One backdrop for a whole blocking stack (LAY-020, CMP-022).
+            if bottom {
+                let shown = motion::entry(since, motion::EMPHASIZED, animate, window);
+                window.paint_quad(fill(bounds, backdrop_color.opacity(shown)));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    let backdrop = div()
+        .id("dialog-backdrop")
+        .occlude()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(viewport.width)
+        .h(viewport.height)
+        .child(scrim)
+        .child(frame)
+        .when_some(cancel, |backdrop, cancel| {
+            let claim = modality.clone();
+            let down = Rc::clone(&pressed);
+            backdrop
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    // A press that closed one of the dialog's popups closes
+                    // only that popup.
+                    down.set(!claim.take_claim());
+                })
+                .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                    if pressed.take() {
+                        cancel(window, cx);
+                    }
+                })
+        });
+    deferred(anchored().position(point(px(0.), px(0.))).child(backdrop)).with_priority(DIALOG_LAYER)
+}

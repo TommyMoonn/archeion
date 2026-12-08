@@ -207,7 +207,7 @@ impl Probe {
 
 impl Render for Probe {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = self.modality.track(div().id("probe"));
+        let root = self.modality.track(div().id("probe"), &self.navigation);
         dispatch_commands(
             root,
             ShortcutContext::ManagedReader,
@@ -215,7 +215,6 @@ impl Render for Probe {
             cx,
             Self::run,
         )
-        .track_focus(&self.navigation)
         .size_full()
         .p_6()
         .on_key_down(|event, window, cx| {

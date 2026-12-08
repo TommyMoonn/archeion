@@ -165,9 +165,10 @@ pub fn menu_button(
             .on_key_down(keys)
             .on_a11y_action(AccessibleAction::Expand, {
                 let popup = popup.clone();
+                let guard = modality.clone();
                 let modality = modality.clone();
                 let reachable = Rc::clone(&reachable);
-                move |_, window, cx| {
+                guard.guard(&trigger, move |_, window, cx| {
                     modality.set(true, window);
                     popup::open(
                         &popup,
@@ -176,11 +177,13 @@ pub fn menu_button(
                         window,
                         cx,
                     );
-                }
+                })
             })
             .on_a11y_action(AccessibleAction::Collapse, {
                 let popup = popup.clone();
-                move |_, window, cx| popup::close(&popup, true, window, cx)
+                modality.guard(&trigger, move |_, window, cx| {
+                    popup::close(&popup, true, window, cx)
+                })
             })
     } else {
         element
@@ -334,7 +337,7 @@ fn surface(
     // commands or the controls behind it.
     let keys = popup::list_keys(popup, handles, reachable, modality);
     let state = popup.read(cx);
-    let frame = popup::frame("menu", popup, theme, window, cx)
+    let frame = popup::frame("menu", popup, theme, modality, window, cx)
         .track_focus(&state.surface)
         .role(Role::Menu)
         .aria_label(menu.label)
@@ -343,7 +346,7 @@ fn surface(
         .typography(TypeRole::Meta.style(), theme)
         .on_key_down(keys)
         .children(rows);
-    popup::place(frame, state)
+    popup::place(frame, popup, cx)
 }
 
 fn row(

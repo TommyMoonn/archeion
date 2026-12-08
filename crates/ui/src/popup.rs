@@ -1,34 +1,39 @@
 //! The shared transient frame and open state of menus and pickers (CMP-021,
-//! LAY-019, INT-015).
+//! CMP-022, LAY-019, INT-012, INT-015).
 //!
 //! A popup is drawn after the rest of its window, so no scroll area clips it,
 //! and it is placed below its trigger or at the pointer, moving to the other
 //! side or along the edge to stay inside the window. It stays nonmodal: Tab
-//! leaves it through the normal focus path, and a press outside closes it.
-//! Topmost-surface ordering, nested Escape and modal blocking belong to the
-//! overlay owner (F.7).
+//! leaves it through the normal focus path, and it closes when a press or a
+//! wheel turn lands outside it, when focus leaves it or when its window is
+//! deactivated. A popup opened inside a dialog belongs to that dialog: its
+//! keys reach it first, so Escape closes it before the dialog, and it adds
+//! no backdrop of its own.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui::{
     Anchor, Anchored, App, Bounds, BoxShadow, Context, Deferred, Div, ElementId, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, ScrollHandle,
-    Stateful, Styled, Window, anchored, canvas, deferred, div, point, px,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, ScrollEvent,
+    ScrollHandle, Stateful, Styled, Subscription, Window, anchored, canvas, deferred, div, point,
+    px,
 };
 
 use crate::{
     FocusModality, Theme,
     layout::{BORDER, radius, reference},
+    motion, overlay,
 };
 
 /// How far a popup or tooltip keeps from the window's edges and from its
 /// trigger.
 pub(crate) const MARGIN: Pixels = px(8.);
 const GAP: Pixels = px(6.);
-/// Tooltips draw in front of popups, since a hint may belong to a popup's
-/// item.
-const POPUP_LAYER: usize = 1;
-pub(crate) const TOOLTIP_LAYER: usize = 2;
+/// Popups draw in front of dialogs, which may own them, and tooltips in front
+/// of popups, since a hint may belong to a popup's item. The order only
+/// paints; ownership comes from the focus tree.
+const POPUP_LAYER: usize = 2;
+pub(crate) const TOOLTIP_LAYER: usize = 3;
 
 /// An action an item or option runs.
 pub(crate) type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -45,6 +50,11 @@ pub(crate) struct Popup {
     /// One handle per item or option, by position in the full list.
     pub items: Vec<FocusHandle>,
     pub scroll: ScrollHandle,
+    /// Closes the popup when focus leaves it or its window is deactivated,
+    /// while it is open.
+    blur: Option<Subscription>,
+    /// When it last opened, for its entry.
+    opened: Instant,
 }
 
 #[derive(Clone)]
@@ -66,6 +76,8 @@ impl Popup {
             surface: cx.focus_handle(),
             items: Vec::new(),
             scroll: ScrollHandle::new(),
+            blur: None,
+            opened: Instant::now(),
         }
     }
 
@@ -94,9 +106,28 @@ pub(crate) fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let entity = popup.downgrade();
     popup.update(cx, |popup, cx| {
         popup.open = Some(opening);
+        popup.opened = Instant::now();
         popup.scroll.set_offset(point(px(0.), px(0.)));
+        // Focus leaving the popup closes it where focus went, so a closed
+        // popup never pulls focus back (A11Y-016). Deactivating the window
+        // closes it too (INT-012), with focus back on its origin for when
+        // the window returns.
+        popup.blur = Some(
+            window.on_focus_out(&popup.surface, cx, move |_, window, cx| {
+                // Focus listeners run while the frame finishes drawing, when
+                // a change cannot ask for another frame; closing after it
+                // can.
+                let entity = entity.clone();
+                window.defer(cx, move |window, cx| {
+                    if let Some(popup) = entity.upgrade() {
+                        close(&popup, !window.is_window_active(), window, cx);
+                    }
+                });
+            }),
+        );
         let target = match focus {
             Some(index) => {
                 popup.scroll.scroll_to_item(index);
@@ -114,6 +145,7 @@ pub(crate) fn open(
 pub(crate) fn close(popup: &gpui::Entity<Popup>, restore: bool, window: &mut Window, cx: &mut App) {
     let Some(opening) = popup.update(cx, |popup, cx| {
         cx.notify();
+        popup.blur = None;
         popup.open.take()
     }) else {
         return;
@@ -124,7 +156,8 @@ pub(crate) fn close(popup: &gpui::Entity<Popup>, restore: bool, window: &mut Win
 }
 
 /// Tab and Shift+Tab leave an open popup the way they would leave its
-/// origin, rather than staying trapped in it (A11Y-011).
+/// origin, rather than staying trapped in it (A11Y-011), and stay inside a
+/// dialog that owns it.
 pub(crate) fn leave(
     popup: &gpui::Entity<Popup>,
     event: &KeyDownEvent,
@@ -139,29 +172,30 @@ pub(crate) fn leave(
     close(popup, true, window, cx);
     modality.keyboard_input(window);
     // The tab order is the last drawn frame's, which still holds the closed
-    // popup's own tab stops, such as a picker's search field. They are drawn
-    // last, so they follow the window's last control and precede its first.
-    for _ in 0..TAB_STOP_LIMIT {
-        if event.keystroke.modifiers.shift {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        if !surface.contains_focused(window, cx) {
-            return;
-        }
+    // popup's own tab stops, such as a picker's search field.
+    overlay::step(
+        modality,
+        !event.keystroke.modifiers.shift,
+        Some(&surface),
+        window,
+        cx,
+    );
+    let stayed = window.focused(cx).is_none_or(|focused| {
+        surface.contains(&focused, window) || modality.blocks(&focused, window)
+    });
+    if stayed {
+        window.focus(&opening.origin, cx);
     }
-    window.focus(&opening.origin, cx);
 }
-
-/// More tab stops than any popup has.
-const TAB_STOP_LIMIT: usize = 8;
 
 /// Closes `popup` while its control is unavailable, so none of its items
 /// can act (CMP-020). Focus inside it returns to the control, which keeps
 /// focus it already holds.
 pub(crate) fn dismiss(popup: &gpui::Entity<Popup>, window: &mut Window, cx: &mut App) {
-    let Some(opening) = popup.update(cx, |popup, _| popup.open.take()) else {
+    let Some(opening) = popup.update(cx, |popup, _| {
+        popup.blur = None;
+        popup.open.take()
+    }) else {
         return;
     };
     if popup.read(cx).surface.contains_focused(window, cx) {
@@ -269,6 +303,7 @@ pub(crate) fn frame(
     id: &'static str,
     popup: &gpui::Entity<Popup>,
     theme: &Theme,
+    modality: &FocusModality,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
@@ -277,6 +312,7 @@ pub(crate) fn frame(
     let trigger = state.open.as_ref().is_some_and(|opening| opening.trigger);
     let anchor = state.anchor.get();
     let outside = popup.clone();
+    let claim = modality.clone();
     let shadow = if c.contrast {
         Vec::new()
     } else {
@@ -303,11 +339,18 @@ pub(crate) fn frame(
         .bg(c.popup)
         .text_color(c.text)
         .shadow(shadow)
+        .opacity(motion::entry(
+            state.opened,
+            motion::FAST,
+            theme.animate,
+            window,
+        ))
         .on_mouse_down_out(move |event, window, cx| {
             // A trigger's own press closes its popup through its click.
             if trigger && anchor.is_some_and(|anchor| anchor.contains(&event.position)) {
                 return;
             }
+            claim.claim_press();
             close(&outside, false, window, cx);
         })
 }
@@ -315,14 +358,43 @@ pub(crate) fn frame(
 /// Places an open popup's frame in front of the window: below its anchor,
 /// above it when there is more room there, or at the invoking point, and
 /// always inside the window.
-pub(crate) fn place(frame: impl IntoElement, popup: &Popup) -> impl IntoElement {
-    let at = popup.open.as_ref().and_then(|opening| opening.at);
-    let placed = match (at, popup.anchor.get()) {
+///
+/// A wheel turn outside it closes it, since the content it belongs to may
+/// scroll away beneath it; focus inside it returns to its origin.
+pub(crate) fn place(
+    frame: impl IntoElement,
+    popup: &gpui::Entity<Popup>,
+    cx: &App,
+) -> impl IntoElement {
+    let state = popup.read(cx);
+    let at = state.open.as_ref().and_then(|opening| opening.at);
+    let placed = match (at, state.anchor.get()) {
         (Some(at), _) => anchored().position(at),
         (None, Some(anchor)) => below(anchor, false),
         (None, None) => anchored(),
     };
-    in_front(placed, POPUP_LAYER, frame)
+    let popup = popup.clone();
+    let wheel = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let popup = popup.clone();
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase.bubble() && !bounds.contains(&event.position) {
+                    let inside = popup.read(cx).surface.contains_focused(window, cx);
+                    close(&popup, inside, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    in_front(
+        placed,
+        POPUP_LAYER,
+        div().relative().child(frame).child(wheel),
+    )
 }
 
 /// Below `anchor`, aligned to its left edge or centered on it, or above it

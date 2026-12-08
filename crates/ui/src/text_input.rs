@@ -815,6 +815,26 @@ struct PaintedLine {
     scale: f32,
 }
 
+impl TextInput {
+    /// Listens for the field's key-bound action `A` while no blocking
+    /// surface excludes the field. Bindings run before any key listener, so
+    /// focus moved behind a dialog would otherwise still edit the field
+    /// (INT-012).
+    fn guarded<A: gpui::Action>(
+        &self,
+        handler: fn(&mut Self, &A, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        let modality = self.modality.clone();
+        let focus = self.focus.clone();
+        cx.listener(move |input, action, window, cx| {
+            if !modality.blocks(&focus, window) {
+                handler(input, action, window, cx);
+            }
+        })
+    }
+}
+
 impl EntityInputHandler for TextInput {
     fn text_for_range(
         &mut self,
@@ -869,6 +889,9 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.modality.blocks(&self.focus, window) {
+            return;
+        }
         let range = range.map(|range| self.range_from_utf16(&range));
         self.replace(range, &single_line(text), window, cx);
     }
@@ -881,6 +904,9 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.modality.blocks(&self.focus, window) {
+            return;
+        }
         // The whole composition is one undo step, recorded as it begins.
         if self.marked.is_none() {
             self.record(false);
@@ -964,6 +990,10 @@ impl Render for TextInput {
         let value_entity = entity.clone();
         let focus = self.focus.clone();
         let focus_modality = self.modality.clone();
+        let guard = self.modality.clone();
+        let own = self.focus.clone();
+        let value_guard = self.modality.clone();
+        let value_own = self.focus.clone();
         let (anchor, caret) = (self.anchor(), self.caret());
         let reason = match self.availability {
             Availability::Available => None,
@@ -1013,21 +1043,21 @@ impl Render for TextInput {
             .when(!unavailable, |input| {
                 input
                     .cursor(CursorStyle::IBeam)
-                    .on_action(cx.listener(Self::left))
-                    .on_action(cx.listener(Self::right))
-                    .on_action(cx.listener(Self::word_left))
-                    .on_action(cx.listener(Self::word_right))
-                    .on_action(cx.listener(Self::select_left))
-                    .on_action(cx.listener(Self::select_right))
-                    .on_action(cx.listener(Self::select_word_left))
-                    .on_action(cx.listener(Self::select_word_right))
-                    .on_action(cx.listener(Self::select_all))
-                    .on_action(cx.listener(Self::home))
-                    .on_action(cx.listener(Self::end))
-                    .on_action(cx.listener(Self::select_home))
-                    .on_action(cx.listener(Self::select_end))
-                    .on_action(cx.listener(Self::copy))
-                    .on_action(cx.listener(Self::cancel))
+                    .on_action(self.guarded(Self::left, cx))
+                    .on_action(self.guarded(Self::right, cx))
+                    .on_action(self.guarded(Self::word_left, cx))
+                    .on_action(self.guarded(Self::word_right, cx))
+                    .on_action(self.guarded(Self::select_left, cx))
+                    .on_action(self.guarded(Self::select_right, cx))
+                    .on_action(self.guarded(Self::select_word_left, cx))
+                    .on_action(self.guarded(Self::select_word_right, cx))
+                    .on_action(self.guarded(Self::select_all, cx))
+                    .on_action(self.guarded(Self::home, cx))
+                    .on_action(self.guarded(Self::end, cx))
+                    .on_action(self.guarded(Self::select_home, cx))
+                    .on_action(self.guarded(Self::select_end, cx))
+                    .on_action(self.guarded(Self::copy, cx))
+                    .on_action(self.guarded(Self::cancel, cx))
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
                     .on_mouse_up(
                         MouseButton::Left,
@@ -1036,20 +1066,23 @@ impl Render for TextInput {
                         }),
                     )
                     .on_mouse_move(cx.listener(Self::mouse_move))
-                    .on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
-                        focus_modality.set(true, window);
-                        window.focus(&focus, cx);
-                    })
+                    .on_a11y_action(
+                        AccessibleAction::Focus,
+                        guard.guard(&own, move |_, window, cx| {
+                            focus_modality.set(true, window);
+                            window.focus(&focus, cx);
+                        }),
+                    )
                     .on_a11y_action(
                         AccessibleAction::SetTextSelection,
-                        move |data, window, cx| {
+                        guard.guard(&own, move |data, window, cx| {
                             let frame = select_frame.borrow();
                             entity
                                 .update(cx, |input, cx| {
                                     input.accessible_selection(data, &frame.runs, window, cx)
                                 })
                                 .ok();
-                        },
+                        }),
                     )
             })
             .when(unavailable, |input| {
@@ -1058,26 +1091,29 @@ impl Render for TextInput {
             })
             .when(editable, |input| {
                 input
-                    .on_action(cx.listener(Self::backspace))
-                    .on_action(cx.listener(Self::delete))
-                    .on_action(cx.listener(Self::delete_word_left))
-                    .on_action(cx.listener(Self::delete_word_right))
-                    .on_action(cx.listener(Self::paste))
-                    .on_action(cx.listener(Self::cut))
-                    .on_action(cx.listener(Self::undo))
-                    .on_action(cx.listener(Self::redo))
-                    .on_action(cx.listener(Self::submit))
-                    .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
-                        if let Some(ActionData::Value(value)) = data {
-                            let value = single_line(value);
-                            value_entity
-                                .update(cx, |input, cx| {
-                                    let all = 0..input.content.len();
-                                    input.replace(Some(all), &value, window, cx);
-                                })
-                                .ok();
-                        }
-                    })
+                    .on_action(self.guarded(Self::backspace, cx))
+                    .on_action(self.guarded(Self::delete, cx))
+                    .on_action(self.guarded(Self::delete_word_left, cx))
+                    .on_action(self.guarded(Self::delete_word_right, cx))
+                    .on_action(self.guarded(Self::paste, cx))
+                    .on_action(self.guarded(Self::cut, cx))
+                    .on_action(self.guarded(Self::undo, cx))
+                    .on_action(self.guarded(Self::redo, cx))
+                    .on_action(self.guarded(Self::submit, cx))
+                    .on_a11y_action(
+                        AccessibleAction::SetValue,
+                        value_guard.guard(&value_own, move |data, window, cx| {
+                            if let Some(ActionData::Value(value)) = data {
+                                let value = single_line(value);
+                                value_entity
+                                    .update(cx, |input, cx| {
+                                        let all = 0..input.content.len();
+                                        input.replace(Some(all), &value, window, cx);
+                                    })
+                                    .ok();
+                            }
+                        }),
+                    )
             })
             .a11y_synthetic_children(move |tree| {
                 let mut frame = frame.borrow_mut();

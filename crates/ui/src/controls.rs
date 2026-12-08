@@ -5,7 +5,7 @@ use gpui::{
     MouseButton, ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement,
     Styled, Toggled, Window,
     accesskit::{self, Live},
-    div,
+    canvas, div, fill,
     prelude::FluentBuilder,
     px,
 };
@@ -13,6 +13,7 @@ use gpui::{
 use crate::{
     ControlSize, FocusModality, IconRole, Palette, Theme, TypeRole, Typography, icon,
     layout::{BORDER, radius, reference},
+    motion,
     tooltip::{self, Hint},
 };
 
@@ -215,11 +216,33 @@ pub fn switch(
     } else {
         [line, well, thumb]
     };
+    let thumb = if unavailable && c.contrast {
+        c.disabled
+    } else {
+        thumb
+    };
+    // The thumb travels between the ends when motion plays, reversing from
+    // where it is shown (INT-028); the state is carried by the track's
+    // colors and the switch's toggled state, never by motion alone.
+    let animate = theme.animate;
+    let travel = canvas(
+        move |_, window, cx| {
+            let to = if on { 1. } else { 0. };
+            motion::tween("thumb", to, motion::STANDARD, animate, window, cx)
+        },
+        move |bounds, progress, window, _| {
+            let size = reference(16.).to_pixels(window.rem_size());
+            let left = bounds.left() + (bounds.size.width - size) * progress;
+            let top = bounds.top() + (bounds.size.height - size) / 2.;
+            let thumb_bounds = gpui::Bounds::new(gpui::point(left, top), gpui::size(size, size));
+            window.paint_quad(fill(thumb_bounds, thumb).corner_radii(size / 2.));
+        },
+    )
+    .size_full();
     let track = div()
         .flex()
         .flex_none()
         .items_center()
-        .when(on, |track| track.justify_end())
         .w(reference(38.))
         .h(reference(22.))
         .p(px(2.))
@@ -233,16 +256,7 @@ pub fn switch(
         .when(unavailable && c.contrast, |track| {
             track.border_color(c.disabled)
         })
-        .child(
-            div()
-                .size(reference(16.))
-                .rounded_full()
-                .bg(if unavailable && c.contrast {
-                    c.disabled
-                } else {
-                    thumb
-                }),
-        );
+        .child(travel);
     interactive(
         control,
         Role::Switch,
@@ -652,6 +666,10 @@ pub(crate) struct Base {
     pub unavailable: Option<&'static str>,
     /// Whether the keyboard focus indicator must show.
     pub indicated: bool,
+    /// The window's owner and the control's focus, which decide whether a
+    /// blocking surface excludes it.
+    pub modality: FocusModality,
+    pub focus: FocusHandle,
 }
 
 /// `tab_stop` is false for the options of a composite other than its entry
@@ -718,6 +736,8 @@ pub(crate) fn base(
     let held = lines.is_empty() || matches!(hint, Hint::Held);
     let element = tooltip::attach(element, lines, held, focus, modality, theme, window);
     let indicated = modality.indicates(focus, window);
+    let owner = modality.clone();
+    let own_focus = focus.clone();
     let focus = focus.clone();
     let press_focus = focus.clone();
     let modality = modality.clone();
@@ -739,10 +759,14 @@ pub(crate) fn base(
             // from moving focus onto it (A11Y-002).
             .on_any_mouse_down(|_, window, _| window.prevent_default()),
         Availability::Available | Availability::Blocked(_) => {
-            element.on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
-                modality.set(true, window);
-                window.focus(&focus, cx);
-            })
+            let guard = modality.clone();
+            element.on_a11y_action(
+                AccessibleAction::Focus,
+                guard.guard(&focus.clone(), move |_, window, cx| {
+                    modality.set(true, window);
+                    window.focus(&focus, cx);
+                }),
+            )
         }
     };
     // Without click or action listeners no input method can activate an
@@ -755,6 +779,8 @@ pub(crate) fn base(
         element,
         unavailable,
         indicated,
+        modality: owner,
+        focus: own_focus,
     }
 }
 
@@ -788,6 +814,8 @@ pub(crate) fn activatable(
         element,
         unavailable,
         indicated,
+        modality,
+        focus,
     } = base;
     let rest = match unavailable {
         Some(_) if c.contrast => contrast_disabled(look.rest, c),
@@ -848,9 +876,10 @@ pub(crate) fn activatable(
             cx.stop_propagation();
             click(window, cx)
         })
-        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            activate(window, cx)
-        })
+        .on_a11y_action(
+            AccessibleAction::Click,
+            modality.guard(&focus, move |_, window, cx| activate(window, cx)),
+        )
 }
 
 /// The keyboard focus indicator: a 2-pixel ring in the focus role, drawn over

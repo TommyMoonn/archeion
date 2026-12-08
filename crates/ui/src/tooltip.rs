@@ -30,7 +30,7 @@ pub(crate) const KEYBOARD_DELAY: Duration = Duration::from_millis(250);
 /// before an abandoned tooltip closes (INT-014).
 pub(crate) const TRAVEL: Duration = Duration::from_millis(300);
 /// The reference Emphasized motion role of a tooltip's entry.
-const ENTRY: Duration = Duration::from_millis(180);
+const ENTRY: Duration = crate::motion::EMPHASIZED;
 /// The widest a tooltip grows before its text wraps.
 const MAX_WIDTH: f32 = 280.;
 

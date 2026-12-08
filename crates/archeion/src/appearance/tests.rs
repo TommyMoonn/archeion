@@ -280,6 +280,10 @@ fn control_palettes_keep_text_and_boundaries_legible() {
             ),
             // Tooltip caption text on its surface (CMP-024).
             ("tooltip text", 4.5, colors.text_strong, colors.popup),
+            // A dialog's heading, body and description (CMP-025).
+            ("dialog heading", 4.5, colors.text_strong, colors.dialog),
+            ("dialog text", 4.5, colors.text, colors.dialog),
+            ("dialog description", 4.5, colors.muted, colors.dialog),
             ("segment label", 4.5, colors.muted, colors.track),
             ("slider thumb", 3., colors.accent, colors.canvas),
             ("checkbox edge", 3., colors.box_line, colors.canvas),
@@ -328,6 +332,8 @@ fn a_contrast_theme_fills_control_states_from_the_system_colors() {
     assert_eq!(colors.divider, system_color(system.window_text));
     // Menus and pickers stay on the window color, unlike raised controls.
     assert_eq!(colors.popup, system_color(system.window));
+    // So do dialogs, framed in the text color.
+    assert_eq!(colors.dialog, system_color(system.window));
     // Tooltip text on that surface.
     assert_eq!(colors.text_strong, system_color(system.window_text));
     assert_eq!(colors.accent, system_color(system.highlight));

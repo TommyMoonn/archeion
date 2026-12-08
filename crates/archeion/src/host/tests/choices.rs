@@ -186,8 +186,7 @@ impl Render for Probe {
             ui::preference_row(label, label, description, &theme, control)
         };
         self.modality
-            .track(div().id("probe"))
-            .track_focus(&self.root)
+            .track(div().id("probe"), &self.root)
             .size_full()
             .flex()
             .gap(theme.density.control_gap())
