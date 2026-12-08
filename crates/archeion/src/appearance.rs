@@ -565,10 +565,9 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
             role(Role::Surface)
         }),
         disabled: hsla(derived(DerivedRole::DisabledText)),
-        // Status tones (reference `statusStyles.ts`): warning text uses the
-        // strong accent, as the warning role is too light for text, and
-        // information and success text move toward the strong text, as error
-        // text does, to stay legible on their fills.
+        // Status tones: the text of each moves toward the strong text, as
+        // error text does, to stay legible on its fill while keeping the
+        // hue of its fill and boundary.
         info: tone(
             role(Role::Info).mix(role(Role::TextStrong), 0.2),
             DerivedRole::InfoSoft,
@@ -580,7 +579,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
             DerivedRole::SuccessBorder,
         ),
         warning: tone(
-            role(Role::AccentStrong),
+            role(Role::Warning).mix(role(Role::TextStrong), 0.2),
             DerivedRole::WarningSoft,
             DerivedRole::WarningBorder,
         ),
