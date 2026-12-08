@@ -879,7 +879,7 @@ impl Gallery {
                 block(
                     "buttons-toggles",
                     "Icon toggles",
-                    "The name and slot stay the same in both states; the on state uses the selected fill.",
+                    "The name and slot stay the same in both states; the on state uses the raised fill.",
                     theme,
                 )
                 .child(toggles),

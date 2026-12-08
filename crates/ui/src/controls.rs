@@ -164,12 +164,7 @@ pub fn icon_toggle(
     let c = &theme.colors;
     let unavailable = control.availability.reason().is_some();
     let look = if on {
-        let selected = Paint::new(c.selected, c.quiet_line, c.selected_text);
-        Look {
-            rest: selected,
-            hover: selected,
-            pressed: selected,
-        }
+        Look::fixed(Paint::new(c.raised, c.quiet_line, c.raised_text))
     } else {
         Look {
             rest: Paint::new(transparent(), c.quiet_line, c.muted),
