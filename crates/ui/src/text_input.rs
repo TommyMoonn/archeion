@@ -16,6 +16,7 @@ use crate::{
     controls::{Ring, faded, focus_ring},
     icon, icon_button,
     layout::{BORDER, radius},
+    scroll,
     text::{Line, Runs},
 };
 
@@ -1160,6 +1161,7 @@ impl Render for TextInput {
                 input: cx.entity(),
                 frame: line_frame,
             });
+        let input = scroll::revealable(input, &self.focus, &self.modality);
         let search = self.kind == Kind::Search;
         let clear = self
             .clear

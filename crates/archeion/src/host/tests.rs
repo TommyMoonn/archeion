@@ -45,6 +45,7 @@ mod icons;
 mod layout;
 mod menus;
 mod overlays;
+mod scrolling;
 mod selection;
 mod text;
 mod tooltips;

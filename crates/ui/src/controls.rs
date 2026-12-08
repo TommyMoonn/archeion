@@ -13,7 +13,7 @@ use gpui::{
 use crate::{
     ControlSize, FocusModality, IconRole, Palette, Theme, TypeRole, Typography, icon,
     layout::{BORDER, radius, reference},
-    motion,
+    motion, scroll,
     tooltip::{self, Hint},
 };
 
@@ -735,6 +735,7 @@ pub(crate) fn base(
     // focused does not count as freshly focused.
     let held = lines.is_empty() || matches!(hint, Hint::Held);
     let element = tooltip::attach(element, lines, held, focus, modality, theme, window);
+    let element = scroll::revealable(element, focus, modality);
     let indicated = modality.indicates(focus, window);
     let owner = modality.clone();
     let own_focus = focus.clone();

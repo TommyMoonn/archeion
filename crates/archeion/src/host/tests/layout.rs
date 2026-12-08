@@ -22,6 +22,9 @@ use windows_sys::Win32::{
 use super::{controls::probe_theme, *};
 
 const PROBE: &str = "Archeion layout probe";
+pub(super) const FOCUS: u32 = 0xFF00FF;
+pub(super) const THUMB: u32 = 0x208060;
+pub(super) const ACTIVE_THUMB: u32 = 0x806020;
 const SCALE: &str = "ARCHEION_LAYOUT_PROBE_SCALE";
 const ENLARGED: f32 = 1.5;
 const ACTIONS: [&str; 4] = [
@@ -76,7 +79,13 @@ fn probe() {
         .with_assets(ui::Assets)
         .run(move |cx| {
             ui::register_fonts(cx).unwrap();
-            cx.set_global(probe_theme(Density::Comfortable));
+            let mut theme = probe_theme(Density::Comfortable);
+            // Colors no other content uses, so captures find the focus
+            // indicator and the scrollbar thumb at rest and under the pointer.
+            theme.colors.focus = gpui::rgb(FOCUS).into();
+            theme.colors.line = gpui::rgb(THUMB).into();
+            theme.colors.box_line = gpui::rgb(ACTIVE_THUMB).into();
+            cx.set_global(theme);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(gpui::Bounds::centered(
@@ -103,14 +112,14 @@ fn probe() {
 /// Logical bounds as left, top, right and bottom.
 type Bounds = [f32; 4];
 
-struct Shown {
-    window: HWND,
+pub(super) struct Shown {
+    pub(super) window: HWND,
     process: Process,
-    dpi: f32,
+    pub(super) dpi: f32,
 }
 
 impl Shown {
-    fn open(scale: f32) -> Self {
+    pub(super) fn open(scale: f32) -> Self {
         let mut command = Command::new(std::env::current_exe().expect("current test executable"));
         command
             .args([
@@ -137,7 +146,7 @@ impl Shown {
 
     /// The reference main window size, or the largest client area that
     /// fits the work area at this display scale.
-    fn large(&self) -> (f32, f32) {
+    pub(super) fn large(&self) -> (f32, f32) {
         let work = work_area(self.window);
         // Leaves room for the native frame and caption.
         let fits = |physical: i32, frame: f32| self.logical(physical) - frame;
@@ -147,12 +156,12 @@ impl Shown {
         )
     }
 
-    fn logical(&self, physical: i32) -> f32 {
+    pub(super) fn logical(&self, physical: i32) -> f32 {
         physical as f32 * 96. / self.dpi
     }
 
     /// Sets the client area to the given logical size.
-    fn resize(&self, width: f32, height: f32) {
+    pub(super) fn resize(&self, width: f32, height: f32) {
         let physical = |logical: f32| (logical * self.dpi / 96.).round() as i32;
         let mut frame = RECT {
             right: physical(width),
@@ -189,7 +198,7 @@ impl Shown {
         });
     }
 
-    fn client(&self) -> Bounds {
+    pub(super) fn client(&self) -> Bounds {
         let mut client = RECT::default();
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: Both outputs are writable and the window is live.
@@ -205,7 +214,7 @@ impl Shown {
         ]
     }
 
-    fn bounds(&self, label: &str) -> Bounds {
+    pub(super) fn bounds(&self, label: &str) -> Bounds {
         with_named_element(self.window, label, |element| {
             // SAFETY: Reads a property of an element of the probe's window.
             let rect = unsafe { element.CurrentBoundingRectangle() }.ok()?;
@@ -237,7 +246,7 @@ impl Shown {
         );
     }
 
-    fn finish(mut self) {
+    pub(super) fn finish(mut self) {
         close(self.window);
         assert!(self.process.exit().success());
     }
@@ -319,11 +328,31 @@ fn window_content_reflows_scrolls_and_stays_stable_under_resizing_and_text_scale
         // and a long failure fills the reserved status line.
         let before = shown.actions();
         invoke_ready_button(shown.window, "Choose folder");
-        let folder_actions = FOLDER_ACTIONS.map(|label| shown.bounds(label));
         invoke_ready_button(shown.window, "Copy folder path");
-        let status = shown.bounds(FAILURE);
         let case = format!("{scale}x with long content");
-        assert_eq!(before, shown.actions(), "{case}: content moved the actions");
+        // Invoking an action through UI Automation focuses it, and the
+        // window scrolls an action below its bottom into view (A11Y-003),
+        // which moves all content together, so positions are read once that
+        // has settled. The first action precedes every slot the content
+        // fills, so only that scrolling moves it.
+        let mut last = None;
+        let (after, folder_actions, status) = wait_for("the content to settle", || {
+            let seen = (
+                shown.actions(),
+                FOLDER_ACTIONS.map(|label| shown.bounds(label)),
+                shown.bounds(FAILURE),
+            );
+            let settled = last.as_ref() == Some(&seen);
+            last = Some(seen.clone());
+            thread::sleep(Duration::from_millis(40));
+            settled.then_some(seen)
+        });
+        let shift = after[0][1] - before[0][1];
+        let before: Vec<_> = before
+            .into_iter()
+            .map(|[left, top, right, bottom]| [left, top + shift, right, bottom + shift])
+            .collect();
+        assert_eq!(before, after, "{case}: content moved the actions");
         let client = shown.client();
         let mut items: Vec<_> = ACTIONS.into_iter().zip(before.iter().copied()).collect();
         items.extend(FOLDER_ACTIONS.into_iter().zip(folder_actions));

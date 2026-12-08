@@ -628,7 +628,13 @@ fn post_button(window: HWND, down: u32, up: u32, flag: usize, (x, y): (i32, i32)
 }
 
 /// Posts one wheel notch at a point in client coordinates.
-pub(super) fn wheel(window: HWND, (x, y): (i32, i32)) {
+pub(super) fn wheel(window: HWND, at: (i32, i32)) {
+    wheel_by(window, at, 1);
+}
+
+/// Turns the wheel `notches` away from the user, or toward the user when
+/// negative, over a point of this test's window.
+fn wheel_by(window: HWND, (x, y): (i32, i32), notches: i16) {
     let mut point = POINT { x, y };
     // SAFETY: Converts a point of this test's own window to the screen
     // coordinates a wheel message carries, and posts ordinary wheel input.
@@ -636,7 +642,12 @@ pub(super) fn wheel(window: HWND, (x, y): (i32, i32)) {
         assert_ne!(ClientToScreen(window, &mut point), 0);
         let position = ((point.y as u32 & 0xffff) << 16 | (point.x as u32 & 0xffff)) as isize;
         assert_ne!(
-            PostMessageW(window, WM_MOUSEWHEEL, (120 << 16) as usize, position),
+            PostMessageW(
+                window,
+                WM_MOUSEWHEEL,
+                ((120 * notches) as u16 as usize) << 16,
+                position
+            ),
             0
         );
     }
@@ -648,6 +659,23 @@ pub(super) fn left_click(window: HWND, at: (i32, i32)) {
 
 fn right_click(window: HWND, at: (i32, i32)) {
     post_button(window, WM_RBUTTONDOWN, WM_RBUTTONUP, 0x0002, at);
+}
+
+/// The top and length of the longest run of one color, other than the
+/// region's background at its bottom, in the columns at the right edge of
+/// `region`: the scrollbar thumb.
+fn thumb(capture: &Capture, region: RECT) -> Option<(i32, i32)> {
+    (region.right - 14..region.right)
+        .filter_map(|x| {
+            let background = capture.pixel(x, region.bottom - 2);
+            let rows: Vec<i32> = (region.top..region.bottom)
+                .filter(|&y| capture.pixel(x, y) != background)
+                .collect();
+            let (first, last) = (*rows.first()?, *rows.last()?);
+            let contiguous = rows.len() as i32 == last - first + 1;
+            (contiguous && rows.len() >= 20).then_some((first, rows.len() as i32))
+        })
+        .max_by_key(|&(_, length)| length)
 }
 
 pub(super) fn center(rect: RECT) -> (i32, i32) {
@@ -746,7 +774,7 @@ fn wait_for_options(window: HWND, description: &str, expected: usize) {
     );
 }
 
-fn wait_open(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
+pub(super) fn wait_open(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
     wait_for_count(
         window,
         &format!("{label} open"),
@@ -756,7 +784,7 @@ fn wait_open(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
     );
 }
 
-fn wait_closed(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
+pub(super) fn wait_closed(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
     wait_for_count(
         window,
         &format!("{label} closed"),
@@ -1283,6 +1311,20 @@ fn popups_stay_inside_a_small_window_and_use_system_colors_under_contrast() {
         "{:?} leaves {:?}",
         coordinates(picker),
         coordinates(client)
+    );
+    // The long list scrolls in its own region, with a thumb at its right
+    // edge that follows a wheel turn over the list (INT-018, INT-019).
+    let options = bounds(window, FONT, UIA_ListControlTypeId);
+    let (top, length) = thumb(&shown.capture(), options).expect("a thumb on the font list");
+    wheel_by(window, center(options), -3);
+    wait_for("the font list scrolled", || {
+        let (moved, moved_length) = thumb(&shown.capture(), options)?;
+        (moved > top && moved_length == length).then_some(())
+    });
+    assert_eq!(
+        coordinates(bounds(window, FONT, UIA_GroupControlTypeId)),
+        coordinates(picker),
+        "the picker moved while its list scrolled"
     );
     shown.keys(&[ESCAPE]);
     wait_closed(window, FONT, UIA_ListControlTypeId);

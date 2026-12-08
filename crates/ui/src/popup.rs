@@ -15,14 +15,14 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 use gpui::{
     Anchor, Anchored, App, Bounds, BoxShadow, Context, Deferred, Div, ElementId, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, ScrollEvent,
-    ScrollHandle, Stateful, Styled, Subscription, Window, anchored, canvas, deferred, div, point,
-    px,
+    Stateful, Styled, Subscription, Window, anchored, canvas, deferred, div, point, px,
 };
 
 use crate::{
     FocusModality, Theme,
     layout::{BORDER, radius, reference},
     motion, overlay,
+    scroll::{Scroll, region},
 };
 
 /// How far a popup or tooltip keeps from the window's edges and from its
@@ -49,7 +49,7 @@ pub(crate) struct Popup {
     pub surface: FocusHandle,
     /// One handle per item or option, by position in the full list.
     pub items: Vec<FocusHandle>,
-    pub scroll: ScrollHandle,
+    pub scroll: Scroll,
     /// Closes the popup when focus leaves it or its window is deactivated,
     /// while it is open.
     blur: Option<Subscription>,
@@ -75,7 +75,7 @@ impl Popup {
             anchor: Rc::default(),
             surface: cx.focus_handle(),
             items: Vec::new(),
-            scroll: ScrollHandle::new(),
+            scroll: Scroll::default(),
             blur: None,
             opened: Instant::now(),
         }
@@ -98,11 +98,12 @@ impl Popup {
 }
 
 /// Opens `popup` and moves focus to the item at `focus`, or to the popup
-/// itself, scrolling the item into view.
+/// itself, showing the item.
 pub(crate) fn open(
     popup: &gpui::Entity<Popup>,
     opening: Opening,
     focus: Option<usize>,
+    modality: &FocusModality,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -110,7 +111,7 @@ pub(crate) fn open(
     popup.update(cx, |popup, cx| {
         popup.open = Some(opening);
         popup.opened = Instant::now();
-        popup.scroll.set_offset(point(px(0.), px(0.)));
+        popup.scroll.handle.set_offset(point(px(0.), px(0.)));
         // Focus leaving the popup closes it where focus went, so a closed
         // popup never pulls focus back (A11Y-016). Deactivating the window
         // closes it too (INT-012), with focus back on its origin for when
@@ -130,8 +131,10 @@ pub(crate) fn open(
         );
         let target = match focus {
             Some(index) => {
-                popup.scroll.scroll_to_item(index);
-                popup.handles(index + 1, cx)[index].clone()
+                let item = popup.handles(index + 1, cx)[index].clone();
+                // However it opened, the popup shows the focused item.
+                modality.reveals().borrow_mut().request(&item);
+                item
             }
             None => popup.surface.clone(),
         };
@@ -229,7 +232,6 @@ pub(crate) fn list_keys(
                 let current = handles.iter().position(|focus| focus.is_focused(window));
                 if let Some(Next::Item(next)) = step(key, &reachable, current, Ends::Wrap) {
                     modality.keyboard_input(window);
-                    popup.read(cx).scroll.scroll_to_item(next);
                     window.focus(&handles[next], cx);
                 }
             }
@@ -297,8 +299,9 @@ pub(crate) fn measure(anchor: &Rc<Cell<Option<Bounds<Pixels>>>>, open: bool) -> 
 }
 
 /// The shared frame of an open popup: a raised surface with a boundary and
-/// elevation that scrolls when its content is taller than the window allows.
-/// It takes the presses inside it, and a press outside it closes `popup`.
+/// elevation, holding a [`list`] that scrolls when its content is taller than
+/// the window allows. It takes the presses inside it, and a press outside it
+/// closes `popup`.
 pub(crate) fn frame(
     id: &'static str,
     popup: &gpui::Entity<Popup>,
@@ -332,7 +335,6 @@ pub(crate) fn frame(
         .min_w(reference(188.))
         .max_w(reference(360.))
         .max_h(window.viewport_size().height - MARGIN * 2.)
-        .p(reference(5.))
         .border(BORDER)
         .border_color(c.divider)
         .rounded(radius::MENU)
@@ -354,6 +356,28 @@ pub(crate) fn frame(
             close(&outside, false, window, cx);
         })
 }
+
+/// The scrolling list of a popup's items, with the scrollbar inside the
+/// frame's boundary.
+pub(crate) fn list(
+    id: &'static str,
+    popup: &gpui::Entity<Popup>,
+    theme: &Theme,
+    modality: &FocusModality,
+    cx: &App,
+    items: impl IntoElement,
+) -> Stateful<Div> {
+    region(
+        div().id(id).flex_shrink(1.).min_h_0().p(PADDING),
+        &popup.read(cx).scroll,
+        theme,
+        modality,
+        items,
+    )
+}
+
+/// The space between a popup's boundary and its items.
+pub(crate) const PADDING: gpui::Rems = reference(5.);
 
 /// Places an open popup's frame in front of the window: below its anchor,
 /// above it when there is more room there, or at the invoking point, and

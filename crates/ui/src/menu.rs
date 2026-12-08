@@ -131,7 +131,7 @@ pub fn menu_button(
                 // Enter or Space marked keyboard input; a press did not.
                 let keyboard = modality.indicates(&trigger, window);
                 let focus = keyboard.then(|| reachable.first().copied()).flatten();
-                popup::open(&popup, opening.clone(), focus, window, cx);
+                popup::open(&popup, opening.clone(), focus, &modality, window, cx);
             }
         }
     })
@@ -158,7 +158,14 @@ pub fn menu_button(
                 };
                 cx.stop_propagation();
                 modality.keyboard_input(window);
-                popup::open(&popup, opening.clone(), focus.copied(), window, cx);
+                popup::open(
+                    &popup,
+                    opening.clone(),
+                    focus.copied(),
+                    &modality,
+                    window,
+                    cx,
+                );
             }
         };
         element
@@ -174,6 +181,7 @@ pub fn menu_button(
                         &popup,
                         opening.clone(),
                         reachable.first().copied(),
+                        &modality,
                         window,
                         cx,
                     );
@@ -216,6 +224,7 @@ pub fn context_menu(
     let pointer = {
         let popup = popup.clone();
         let origin = origin.clone();
+        let modality = modality.clone();
         move |event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App| {
             cx.stop_propagation();
             let opening = Opening {
@@ -223,7 +232,7 @@ pub fn context_menu(
                 origin: origin.clone(),
                 trigger: false,
             };
-            popup::open(&popup, opening, None, window, cx);
+            popup::open(&popup, opening, None, &modality, window, cx);
         }
     };
     let keys = {
@@ -243,7 +252,14 @@ pub fn context_menu(
                 origin: origin.clone(),
                 trigger: false,
             };
-            popup::open(&popup, opening, reachable.first().copied(), window, cx);
+            popup::open(
+                &popup,
+                opening,
+                reachable.first().copied(),
+                &modality,
+                window,
+                cx,
+            );
         }
     };
     // The target positions the measurement that places a keyboard-invoked
@@ -336,16 +352,21 @@ fn surface(
     // An open menu owns the keyboard, so no key reaches the window's
     // commands or the controls behind it.
     let keys = popup::list_keys(popup, handles, reachable, modality);
-    let state = popup.read(cx);
+    let list = popup::list(
+        "menu-items",
+        popup,
+        theme,
+        modality,
+        cx,
+        div().flex().flex_col().children(rows),
+    );
     let frame = popup::frame("menu", popup, theme, modality, window, cx)
-        .track_focus(&state.surface)
+        .track_focus(&popup.read(cx).surface)
         .role(Role::Menu)
         .aria_label(menu.label)
-        .overflow_y_scroll()
-        .track_scroll(&state.scroll)
         .typography(TypeRole::Meta.style(), theme)
         .on_key_down(keys)
-        .children(rows);
+        .child(list);
     popup::place(frame, popup, cx)
 }
 

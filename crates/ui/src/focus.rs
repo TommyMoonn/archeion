@@ -5,7 +5,7 @@ use std::{
 
 use gpui::{Div, FocusHandle, InteractiveElement, Stateful, Window};
 
-use crate::{overlay, tooltip::Tooltips};
+use crate::{overlay, scroll, tooltip::Tooltips};
 
 /// Whether a window presents its keyboard focus indicator.
 ///
@@ -19,12 +19,16 @@ use crate::{overlay, tooltip::Tooltips};
 /// how focus arrived: keyboard navigation shows a focused control's hint, a
 /// pointer press does not. And it owns the window's blocking surfaces, focus
 /// restoration and region navigation (FE-017), so each window has exactly
-/// one owner of its transient state and no state crosses windows.
+/// one owner of its transient state and no state crosses windows. Its scroll
+/// regions keep keyboard focus in view through it.
 #[derive(Clone, Default)]
 pub struct FocusModality {
     keyboard: Rc<Cell<bool>>,
+    /// Whether the indicator showed before the latest pointer press.
+    before_press: Rc<Cell<bool>>,
     tooltips: Rc<RefCell<Tooltips>>,
     overlays: overlay::Owner,
+    reveals: scroll::Owner,
 }
 
 impl FocusModality {
@@ -37,6 +41,7 @@ impl FocusModality {
     /// draws; it is where focus goes when nothing better survives.
     pub fn track(&self, root: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
         self.tooltips.borrow_mut().frame();
+        self.reveals.borrow_mut().frame();
         let root = overlay::track(self, root.track_focus(focus), focus);
         let keyboard = self.clone();
         let pointer = self.clone();
@@ -57,7 +62,10 @@ impl FocusModality {
                 cx.stop_propagation();
             }
         })
-        .capture_any_mouse_down(move |_, window, _| pointer.set(false, window))
+        .capture_any_mouse_down(move |_, window, _| {
+            pointer.before_press.set(pointer.keyboard());
+            pointer.set(false, window);
+        })
     }
 
     /// Records keyboard input that a handler other than Tab, Enter or Space
@@ -77,8 +85,18 @@ impl FocusModality {
         self.keyboard.get()
     }
 
+    /// Undoes the latest pointer press's effect on the indicator, for a
+    /// press that does not move focus, such as one on a scrollbar.
+    pub(crate) fn ignore_press(&self, window: &mut Window) {
+        self.set(self.before_press.get(), window);
+    }
+
     pub(crate) fn tooltips(&self) -> Rc<RefCell<Tooltips>> {
         Rc::clone(&self.tooltips)
+    }
+
+    pub(crate) fn reveals(&self) -> scroll::Owner {
+        Rc::clone(&self.reveals)
     }
 
     pub(crate) fn overlays(&self) -> overlay::Owner {

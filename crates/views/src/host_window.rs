@@ -6,7 +6,7 @@ use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
-use ui::{Availability, ButtonVariant, Control, FocusModality, Typography};
+use ui::{Availability, ButtonVariant, Control, FocusModality, Scroll, Typography};
 
 use crate::commands::{Dispatch, dispatch_commands};
 
@@ -115,6 +115,7 @@ pub struct HostWindow {
     open: fn(WindowKind, &mut Window, &mut App) -> bool,
     navigation: FocusHandle,
     modality: FocusModality,
+    scroll: Scroll,
     utilities: Vec<(WindowKind, FocusHandle)>,
     window_settings: Option<[FocusHandle; 2]>,
     placement_error: Option<&'static str>,
@@ -186,6 +187,7 @@ impl HostWindow {
             open,
             navigation,
             modality: FocusModality::default(),
+            scroll: Scroll::default(),
             utilities,
         }
     }
@@ -626,9 +628,9 @@ impl Render for HostWindow {
             Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
             None => root,
         };
-        root.tab_group()
+        let root = root
+            .tab_group()
             .size_full()
-            .overflow_y_scroll()
             .bg(theme.colors.canvas)
             .text_color(theme.colors.text)
             .typography(body, &theme)
@@ -642,8 +644,8 @@ impl Render for HostWindow {
                     }
                     cx.stop_propagation();
                 }
-            })
-            .child(content)
+            });
+        ui::scroll_area(root, &self.scroll, &theme, modality, content)
     }
 }
 

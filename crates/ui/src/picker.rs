@@ -20,6 +20,7 @@ use crate::{
     controls::{Look, Paint, Ring, activatable, base, glyph, transparent},
     layout::{radius, reference},
     popup::{self, Ends, Next, Opening, Popup},
+    scroll::region,
     text_input::Backspace,
     tooltip::Hint,
 };
@@ -86,6 +87,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
     let open = {
         let popup = popup.clone();
         let reachable = Rc::clone(&reachable);
+        let modality = modality.clone();
         move |key: &str, window: &mut Window, cx: &mut App| {
             let from = committed.unwrap_or(usize::MAX);
             let target = match key {
@@ -104,7 +106,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
                 "end" => reachable.last().copied(),
                 _ => entry,
             };
-            popup::open(&popup, opening(&origin), target, window, cx);
+            popup::open(&popup, opening(&origin), target, &modality, window, cx);
         }
     };
     let trigger = trigger(control, label, &popup, theme, modality, window, cx, open);
@@ -115,15 +117,23 @@ pub fn select<T: Clone + PartialEq + 'static>(
         &choices, value, &handles, &popup, theme, modality, window, choose,
     );
     let keys = popup::list_keys(&popup, handles, reachable, modality);
-    let state = popup.read(cx);
+    let list = popup::list(
+        "options",
+        &popup,
+        theme,
+        modality,
+        cx,
+        div()
+            .flex()
+            .flex_col()
+            .children(rows.into_iter().map(|(_, row)| row)),
+    );
     let frame = popup::frame("listbox", &popup, theme, modality, window, cx)
-        .track_focus(&state.surface)
+        .track_focus(&popup.read(cx).surface)
         .role(Role::ListBox)
         .aria_label(name)
-        .overflow_y_scroll()
-        .track_scroll(&state.scroll)
         .on_key_down(keys)
-        .children(rows.into_iter().map(|(_, row)| row));
+        .child(list);
     trigger.child(popup::place(frame, &popup, cx))
 }
 
@@ -169,9 +179,10 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
         let popup = popup.clone();
         let input = input.clone();
         let field = field.clone();
+        let modality = modality.clone();
         move |_: &str, window: &mut Window, cx: &mut App| {
             input.update(cx, |input, cx| input.set_text("", window, cx));
-            popup::open(&popup, opening(&origin), None, window, cx);
+            popup::open(&popup, opening(&origin), None, &modality, window, cx);
             window.focus(&field, cx);
         }
     };
@@ -200,6 +211,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
             popup
                 .read(cx)
                 .scroll
+                .handle
                 .set_offset(gpui::point(px(0.), px(0.)));
         }
         // Enter commits the first available match of the field's text when
@@ -224,10 +236,6 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
         Some(pending) => Some(pending),
         None if shown.is_empty() => Some(copy.no_match),
         None => None,
-    };
-    let position = {
-        let shown = Rc::clone(&shown);
-        move |index: usize| shown.iter().position(|&shown| shown == index)
     };
     let mut rows = rows(
         &choices,
@@ -286,7 +294,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
                 cx.stop_propagation();
                 if let Some(target) = target {
                     modality.keyboard_input(window);
-                    focus_choice(&popup, &handles, target, position(target), window, cx);
+                    window.focus(&handles[target], cx);
                 }
                 return;
             }
@@ -312,7 +320,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
                 _ => match popup::step(key, &reachable, current, Ends::Stop) {
                     Some(Next::Item(next)) => {
                         modality.keyboard_input(window);
-                        focus_choice(&popup, &handles, next, position(next), window, cx);
+                        window.focus(&handles[next], cx);
                     }
                     Some(Next::Before) => {
                         modality.keyboard_input(window);
@@ -337,30 +345,38 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
     let height = reference(360.)
         .to_pixels(window.rem_size())
         .min(window.viewport_size().height - px(16.));
-    let state = popup.read(cx);
+    let options = region(
+        div()
+            .id("options")
+            .role(Role::ListBox)
+            .aria_label(name.clone())
+            .flex_shrink(1.)
+            .min_h_0()
+            .px(popup::PADDING),
+        &popup.read(cx).scroll,
+        theme,
+        modality,
+        div().flex().flex_col().children(rows),
+    );
     let frame = popup::frame("picker", &popup, theme, modality, window, cx)
-        .track_focus(&state.surface)
+        .track_focus(&popup.read(cx).surface)
         .role(Role::Group)
-        .aria_label(name.clone())
+        .aria_label(name)
         .max_h(height)
+        .py(popup::PADDING)
         .on_key_down(keys)
-        .child(div().flex_none().pb(reference(4.)).child(input))
         .child(
             div()
-                .id("options")
-                .role(Role::ListBox)
-                .aria_label(name)
-                .flex()
-                .flex_col()
-                .flex_shrink(1.)
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&state.scroll)
-                .children(rows),
+                .flex_none()
+                .px(popup::PADDING)
+                .pb(reference(4.))
+                .child(input),
         )
+        .child(options)
         .child(
             div()
                 .id("results")
+                .mx(popup::PADDING)
                 .role(Role::Status)
                 .a11y_synthetic_children(|tree| tree.parent_node().set_live(Live::Polite))
                 .when_some(message, |status, message| {
@@ -467,20 +483,6 @@ fn opening(origin: &FocusHandle) -> Opening {
         origin: origin.clone(),
         trigger: true,
     }
-}
-
-fn focus_choice(
-    popup: &Entity<Popup>,
-    handles: &[FocusHandle],
-    index: usize,
-    position: Option<usize>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(position) = position {
-        popup.read(cx).scroll.scroll_to_item(position);
-    }
-    window.focus(&handles[index], cx);
 }
 
 /// The trigger of a select or picker: an outlined control showing the

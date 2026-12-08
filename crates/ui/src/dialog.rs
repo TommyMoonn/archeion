@@ -23,6 +23,7 @@ use crate::{
     layout::{BORDER, DIALOG_PADDING, OVERLAY_INSET, radius, reference},
     motion,
     overlay::{self, Modal},
+    scroll::{self, Scroll, scroll_area},
 };
 
 /// Dialogs draw in front of the window's content; their popups and
@@ -77,6 +78,7 @@ struct State {
     opened: Instant,
     /// Whether the press under way began on the backdrop itself.
     pressed: Rc<Cell<bool>>,
+    body: Scroll,
 }
 
 /// Draws `dialog` in front of its window with its heading, a close button,
@@ -97,10 +99,16 @@ pub fn dialog(
         close: cx.focus_handle().tab_stop(true),
         opened: Instant::now(),
         pressed: Rc::default(),
+        body: Scroll::default(),
     });
-    let (close_focus, opened, pressed) = {
+    let (close_focus, opened, pressed, scroll) = {
         let state = state.read(cx);
-        (state.close.clone(), state.opened, Rc::clone(&state.pressed))
+        (
+            state.close.clone(),
+            state.opened,
+            Rc::clone(&state.pressed),
+            state.body.clone(),
+        )
     };
     let viewport = window.viewport_size();
     let inset = OVERLAY_INSET.to_pixels(window.rem_size());
@@ -152,22 +160,30 @@ pub fn dialog(
                 .child(dialog.title.clone()),
         )
         .child(close);
-    let body = div()
-        .id("dialog-body")
-        .flex_1()
-        .min_h_0()
-        .mt(reference(20.))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap(reference(10.))
-        .children(
-            dialog
-                .description
-                .clone()
-                .map(|description| div().text_color(c.muted).child(description)),
-        )
-        .child(body);
+    // The body's scrollbar sits in the dialog's padding, so its text keeps
+    // the frame's width.
+    let body = scroll_area(
+        div()
+            .id("dialog-body")
+            .flex_1()
+            .min_h_0()
+            .mt(reference(20.))
+            .mr(-scroll::GUTTER),
+        &scroll,
+        theme,
+        modality,
+        div()
+            .flex()
+            .flex_col()
+            .gap(reference(10.))
+            .children(
+                dialog
+                    .description
+                    .clone()
+                    .map(|description| div().text_color(c.muted).child(description)),
+            )
+            .child(body),
+    );
     let footer = div()
         .flex()
         .flex_none()
