@@ -45,6 +45,7 @@ files, and build output directories. Use the commands below for GPUI work.
 | ----------------------- | ----------------------------------------------------------------------------- |
 | `just` or `just --list` | List recipes.                                                                 |
 | `just run`              | Build and launch the native application in development mode.                  |
+| `just gallery`          | Open the shared `ui` component gallery with mock data.                        |
 | `just build`            | Build the native workspace.                                                   |
 | `just build-release`    | Build the optimized Windows x64 executable.                                   |
 | `just fmt`              | Format the native workspace.                                                  |
@@ -76,6 +77,17 @@ To exercise the native launch arguments from a development shell, run
 The native host also accepts a single EPUB path or a local `file:` URL. Use
 `-Scope WindowsSmoke` for the disposable test workflow. Run interactive keyboard, IME,
 accessibility, performance, packaging, and signing checks separately when they apply.
+
+### Component gallery
+
+`just gallery` (or `cargo run --locked -p archeion --example gallery`) opens one
+window that composes every shared `ui` control, asset, state and motion with
+mock data, for review before they reach a feature view. Its toolbar switches the
+theme (including a simulated High Contrast Black), icon family, density, text
+scale and animations for every section at once, and an activity log records
+what each control ran. It reads no preferences and touches no archive. Its
+source is `crates/archeion/examples/gallery/`; add a section there when a new
+shared control lands.
 
 ### Routine loading check
 
