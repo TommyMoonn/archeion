@@ -27,7 +27,7 @@ mod typography;
 pub use brand::logo;
 pub use controls::{
     Availability, ButtonVariant, CheckState, Control, button, checkbox, group, icon_button,
-    icon_toggle, list_row, nav_item, preference_row, selection_mark, status, switch,
+    icon_toggle, list_row, nav_item, preference_row, status, switch,
 };
 pub use dialog::{Dialog, Dismiss, Request, dialog};
 pub use feedback::{

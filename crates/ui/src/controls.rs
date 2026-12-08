@@ -312,13 +312,6 @@ pub fn checkbox(
     .child(div().min_w_0().child(label))
 }
 
-/// The shared square selection mark on its own: a decorative indicator for an
-/// item whose own control exposes the selection, such as a selectable book
-/// card (CMP-011, CMP-036). It never takes focus or input.
-pub fn selection_mark(state: CheckState, theme: &Theme) -> Div {
-    mark(state, false, theme)
-}
-
 /// A selectable row in a list (CMP-036, CLR-008). Selection fills the whole
 /// row, distinct from hover and from the keyboard focus indicator. The caller
 /// composes the row's content; an interactive child keeps its own action and

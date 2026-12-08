@@ -348,6 +348,12 @@ fn window_content_reflows_scrolls_and_stays_stable_under_resizing_and_text_scale
             settled.then_some(seen)
         });
         let shift = after[0][1] - before[0][1];
+        // Revealing a lower action only scrolls content up, so content
+        // inserted above the actions cannot pass as that scrolling.
+        assert!(
+            shift <= TOLERANCE,
+            "{case}: content pushed the actions down"
+        );
         let before: Vec<_> = before
             .into_iter()
             .map(|[left, top, right, bottom]| [left, top + shift, right, bottom + shift])
