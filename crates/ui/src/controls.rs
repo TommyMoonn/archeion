@@ -313,7 +313,8 @@ pub fn checkbox(
 }
 
 /// A selectable row in a list (CMP-036, CLR-008). Selection fills the whole
-/// row, distinct from hover and from the keyboard focus indicator. The caller
+/// row with the neutral raised fill of the current navigation item, distinct
+/// from hover and from the keyboard focus indicator. The caller
 /// composes the row's content; an interactive child keeps its own action and
 /// hit area, and activating it does not activate the row.
 pub fn list_row(
@@ -326,7 +327,7 @@ pub fn list_row(
 ) -> Stateful<Div> {
     let c = &theme.colors;
     let look = if selected {
-        Look::fixed(Paint::new(c.selected, transparent(), c.selected_text))
+        Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
     } else {
         Look {
             rest: Paint::new(transparent(), transparent(), c.text),
@@ -824,7 +825,7 @@ pub(crate) fn activatable(
     // A ring in the color of the fill under it would be invisible, as on a
     // selected row under a contrast theme.
     let ring_color = match ring {
-        Ring::Inside if rest.fill == c.focus => c.selected_text,
+        Ring::Inside if rest.fill == c.focus => rest.text,
         _ => c.focus,
     };
     let element = element

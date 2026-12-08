@@ -51,7 +51,7 @@ pub struct Palette {
     /// Neutral fills while the pointer is over or pressing a control.
     pub hover: Hsla,
     pub pressed: Hsla,
-    /// A selected item or a toggle that is on, and the text and glyphs on it.
+    /// A toggle that is on or selected text, and the text and glyphs on it.
     pub selected: Hsla,
     pub selected_text: Hsla,
     /// The primary action fill by state, and an on switch's track and thumb.
@@ -74,8 +74,9 @@ pub struct Palette {
     /// A recessed well: a switch track that is off and the inside of a
     /// segmented control's frame.
     pub track: Hsla,
-    /// The neutral raised fill of a chosen segment or the current navigation
-    /// item, and the text and glyphs on it.
+    /// The neutral raised fill of a chosen segment, the current navigation
+    /// item, a selected list row or a committed picker option, and the text
+    /// and glyphs on it.
     pub raised: Hsla,
     pub raised_text: Hsla,
     /// Subtle dividers between rows and groups, and a segmented control's

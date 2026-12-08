@@ -266,9 +266,11 @@ fn control_palettes_keep_text_and_boundaries_legible() {
             ),
             ("hovered text", 4.5, colors.text_strong, colors.hover),
             ("pressed text", 4.5, colors.text_strong, colors.pressed),
+            // Toggles that are on and selected text in a field.
             ("selected text", 4.5, colors.selected_text, colors.selected),
-            // Segmented controls and navigation items (CMP-009, CMP-010) and
-            // the slider thumb that identifies its value (CMP-017).
+            // Segmented controls, navigation items, selected list rows and
+            // committed picker options (CMP-009, CMP-010, CMP-015, CMP-036)
+            // and the slider thumb that identifies its value (CMP-017).
             ("chosen segment", 4.5, colors.raised_text, colors.raised),
             // Menu and picker rows on their surface (CMP-014, CMP-015).
             ("menu item", 4.5, colors.text, colors.popup),

@@ -734,7 +734,7 @@ impl Gallery {
                 div()
                     .typography(TypeRole::Meta.style(), theme)
                     .text_color(if selected == index {
-                        c.selected_text
+                        c.raised_text
                     } else {
                         c.muted
                     })

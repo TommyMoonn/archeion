@@ -687,7 +687,7 @@ impl Gallery {
                     .child(
                         div()
                             .typography(TypeRole::Meta.style(), theme)
-                            .text_color(if selected { c.selected_text } else { c.muted })
+                            .text_color(if selected { c.raised_text } else { c.muted })
                             .child(book.author),
                     ),
             )
@@ -1365,7 +1365,7 @@ impl Gallery {
             .child(
                 div()
                     .typography(TypeRole::Meta.style(), theme)
-                    .text_color(if selected { c.selected_text } else { c.muted })
+                    .text_color(if selected { c.raised_text } else { c.muted })
                     .child(count),
             );
             let archive_menu = book_menu(name, cx);

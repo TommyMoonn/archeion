@@ -229,13 +229,15 @@ fn choices<T: Copy + PartialEq + 'static>(
         .children(segments)
 }
 
-/// A chosen segment is raised with a boundary; the others are quiet until the
-/// pointer is over them. Under a contrast theme every segment shows its
-/// boundary and the chosen one uses the highlight pair (A11Y-024).
+/// A chosen segment is raised, its boundary painted in its fill so its size
+/// stays the same; the others are quiet until the pointer is over them. Under
+/// a contrast theme every segment shows its boundary and the chosen one uses
+/// the highlight pair (A11Y-024).
 fn option_look(chosen: bool, theme: &Theme) -> Look {
     let c = &theme.colors;
     if chosen {
-        Look::fixed(Paint::new(c.raised, c.line, c.raised_text))
+        let line = if c.contrast { c.line } else { c.raised };
+        Look::fixed(Paint::new(c.raised, line, c.raised_text))
     } else {
         Look {
             rest: Paint::new(transparent(), c.quiet_line, c.muted),
