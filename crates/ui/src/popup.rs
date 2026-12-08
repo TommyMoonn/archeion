@@ -377,7 +377,7 @@ pub(crate) fn list(
 }
 
 /// The space between a popup's boundary and its items.
-pub(crate) const PADDING: gpui::Rems = reference(5.);
+pub(crate) const PADDING: gpui::Rems = reference(4.);
 
 /// Places an open popup's frame in front of the window: below its anchor,
 /// above it when there is more room there, or at the invoking point, and

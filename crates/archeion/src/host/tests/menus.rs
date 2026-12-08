@@ -661,21 +661,20 @@ fn right_click(window: HWND, at: (i32, i32)) {
     post_button(window, WM_RBUTTONDOWN, WM_RBUTTONUP, 0x0002, at);
 }
 
-/// The top and length of the longest run of one color, other than the
-/// region's background at its bottom, in the columns at the right edge of
-/// `region`: the scrollbar thumb.
+/// The top and length of the run of pixels, other than the region's
+/// background at its bottom, in the rightmost column at the right edge of
+/// `region` that shows one: the scrollbar thumb, drawn over the rows'
+/// right edge and past their end.
 fn thumb(capture: &Capture, region: RECT) -> Option<(i32, i32)> {
-    (region.right - 14..region.right)
-        .filter_map(|x| {
-            let background = capture.pixel(x, region.bottom - 2);
-            let rows: Vec<i32> = (region.top..region.bottom)
-                .filter(|&y| capture.pixel(x, y) != background)
-                .collect();
-            let (first, last) = (*rows.first()?, *rows.last()?);
-            let contiguous = rows.len() as i32 == last - first + 1;
-            (contiguous && rows.len() >= 20).then_some((first, rows.len() as i32))
-        })
-        .max_by_key(|&(_, length)| length)
+    (region.right - 14..region.right).rev().find_map(|x| {
+        let background = capture.pixel(x, region.bottom - 2);
+        let rows: Vec<i32> = (region.top..region.bottom)
+            .filter(|&y| capture.pixel(x, y) != background)
+            .collect();
+        let (first, last) = (*rows.first()?, *rows.last()?);
+        let contiguous = rows.len() as i32 == last - first + 1;
+        (contiguous && rows.len() >= 20).then_some((first, rows.len() as i32))
+    })
 }
 
 pub(super) fn center(rect: RECT) -> (i32, i32) {

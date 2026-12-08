@@ -2,9 +2,11 @@
 //! LAY-013), and keeping keyboard focus in view (A11Y-003).
 //!
 //! A region reserves a stable gutter at its right edge whether or not its
-//! content overflows, so content never moves when scrollability changes. The
-//! scrollbar in that gutter shows a thumb proportional to the visible part
-//! of the actual content: dragging it follows the pointer, a press on the
+//! content overflows, so content never moves when scrollability changes. A
+//! popup's list reserves none: its rows span the list and the scrollbar is
+//! drawn over their right edge, where the list's inset keeps it clear of
+//! their content. The scrollbar shows a thumb proportional to the visible
+//! part of the actual content: dragging it follows the pointer, a press on the
 //! track pages toward the pointer, and neither moves focus nor reaches the
 //! content beneath. Wheel and touchpad input move the region under the
 //! pointer by the distance the platform reports, without a multiplier, and
@@ -30,9 +32,9 @@ use gpui::{
 
 use crate::{FocusModality, Theme, layout::reference, text_input::text_entry_focused};
 
-/// The gutter every region reserves for its scrollbar.
+/// The width of the scrollbar, which a region reserves as a gutter.
 pub(crate) const GUTTER: gpui::Rems = reference(10.);
-/// The clear space around the drawn thumb inside the gutter.
+/// The clear space around the drawn thumb inside the scrollbar.
 const THUMB_INSET: gpui::Rems = reference(3.);
 /// The shortest thumb, so a long document keeps a usable target.
 const MIN_THUMB: gpui::Rems = reference(40.);
@@ -94,7 +96,8 @@ pub fn scroll_area(
     content: impl IntoElement,
 ) -> Stateful<Div> {
     let keys = scroll.clone();
-    region(element, scroll, theme, modality, content).on_key_down(move |event, window, cx| {
+    let region = scrollable(element, scroll, theme, modality, Placement::Gutter, content);
+    region.on_key_down(move |event, window, cx| {
         if text_entry_focused(window) {
             return;
         }
@@ -120,12 +123,39 @@ pub fn scroll_area(
 
 /// A scroll region whose keys belong to the list it shows, such as a popup
 /// whose arrow keys move between its items: moving focus shows the item, so
-/// the region itself takes no keys.
+/// the region itself takes no keys. Its scrollbar overlays the list's edge.
 pub(crate) fn region(
     element: Stateful<Div>,
     scroll: &Scroll,
     theme: &Theme,
     modality: &FocusModality,
+    content: impl IntoElement,
+) -> Stateful<Div> {
+    scrollable(
+        element,
+        scroll,
+        theme,
+        modality,
+        Placement::Overlay,
+        content,
+    )
+}
+
+/// Where a region draws its scrollbar.
+#[derive(Clone, Copy, PartialEq)]
+enum Placement {
+    /// In a gutter beside the content.
+    Gutter,
+    /// Over the content's right edge.
+    Overlay,
+}
+
+fn scrollable(
+    element: Stateful<Div>,
+    scroll: &Scroll,
+    theme: &Theme,
+    modality: &FocusModality,
+    placement: Placement,
     content: impl IntoElement,
 ) -> Stateful<Div> {
     let c = &theme.colors;
@@ -134,43 +164,27 @@ pub(crate) fn region(
     // highlight color, as for other active controls.
     let active = if c.contrast { c.selected } else { c.box_line };
     let enter = (scroll.clone(), modality.reveals());
-    let painted = (scroll.clone(), modality.clone());
+    let wheel = scroll.clone();
     let leave = (scroll.clone(), modality.reveals());
+    let measured = scroll.clone();
+    let painted = (scroll.clone(), modality.clone());
     element
         .overflow_y_scroll()
         .track_scroll(&scroll.handle)
         // Horizontal wheel input would otherwise move the content vertically.
         .restrict_scroll_to_axis()
-        .scrollbar_width(GUTTER)
+        .scrollbar_width(match placement {
+            Placement::Gutter => GUTTER,
+            Placement::Overlay => gpui::rems(0.),
+        })
         .child(
             canvas(
                 move |_, window, _| {
                     let (scroll, reveals) = &enter;
                     reveals.borrow_mut().open.push(scroll.key());
-                    let viewport = scroll.handle.bounds();
-                    let gutter = GUTTER.to_pixels(window.rem_size());
-                    let bar = Bounds::new(
-                        point(viewport.right() - gutter, viewport.top()),
-                        size(gutter, viewport.size.height),
-                    );
-                    (
-                        window.insert_hitbox(viewport, HitboxBehavior::Normal),
-                        window.insert_hitbox(bar, HitboxBehavior::Normal),
-                        bar,
-                    )
+                    window.insert_hitbox(scroll.handle.bounds(), HitboxBehavior::Normal)
                 },
-                move |_, (region, bar_hitbox, bar), window, _| {
-                    let (scroll, modality) = &painted;
-                    paint(
-                        scroll,
-                        modality,
-                        region,
-                        bar_hitbox,
-                        bar,
-                        [rest, active],
-                        window,
-                    )
-                },
+                move |_, region, window, _| listen_for_wheel(&wheel, region, window),
             )
             .absolute()
             .size_0(),
@@ -197,6 +211,35 @@ pub(crate) fn region(
                     }
                 },
                 |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0(),
+        )
+        // The scrollbar follows the content, so it is drawn over an
+        // overlaid list and its press listener runs before the rows'. Its
+        // hitbox blocks nothing: the window root observes every press.
+        .child(
+            canvas(
+                move |_, window, _| {
+                    let scroll = &measured;
+                    let viewport = scroll.handle.bounds();
+                    let width = GUTTER.to_pixels(window.rem_size());
+                    let bar = Bounds::new(
+                        point(viewport.right() - width, viewport.top()),
+                        size(width, viewport.size.height),
+                    );
+                    // An overlaid scrollbar with nothing to scroll leaves the
+                    // rows beneath it their presses.
+                    let shown = placement == Placement::Gutter
+                        || scroll.handle.max_offset().y > Pixels::ZERO;
+                    shown.then(|| (window.insert_hitbox(bar, HitboxBehavior::Normal), bar))
+                },
+                move |_, shown, window, _| {
+                    let (scroll, modality) = &painted;
+                    if let Some((hitbox, bar)) = shown {
+                        paint(scroll, modality, hitbox, bar, [rest, active], window);
+                    }
+                },
             )
             .absolute()
             .size_0(),
@@ -259,21 +302,37 @@ fn reveal(viewport: Bounds<Pixels>, target: Bounds<Pixels>) -> Pixels {
     }
 }
 
-/// Paints the scrollbar and listens for the input that moves the region.
+/// Moves the region under the pointer by wheel and touchpad input.
 ///
-/// It paints before the region's content, which never covers the gutter,
-/// so its wheel listener runs after those of nested regions and before the
-/// region's own, which it replaces when it moves the content.
+/// It listens before the region's content is drawn, so it runs after the
+/// listeners of nested regions and before the region's own, which it
+/// replaces when it moves the content.
+fn listen_for_wheel(scroll: &Scroll, region: Hitbox, window: &mut Window) {
+    scroll.bar.line.set(window.line_height());
+    let wheel = scroll.clone();
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if !phase.bubble() || !region.should_handle_scroll(window) {
+            return;
+        }
+        let distance = wheel_distance(event.delta, wheel.bar.line.get(), page(&wheel));
+        // At its end the region leaves the input to the one containing it.
+        if wheel.move_by(distance) {
+            cx.stop_propagation();
+            window.refresh();
+        }
+    });
+}
+
+/// Paints the scrollbar in `bar` and listens for the presses and drags on
+/// it.
 fn paint(
     scroll: &Scroll,
     modality: &FocusModality,
-    region: Hitbox,
     bar_hitbox: Hitbox,
     bar: Bounds<Pixels>,
     [rest, active]: [gpui::Hsla; 2],
     window: &mut Window,
 ) {
-    scroll.bar.line.set(window.line_height());
     let rem = window.rem_size();
     let inset = THUMB_INSET.to_pixels(rem);
     let min = MIN_THUMB.to_pixels(rem);
@@ -296,19 +355,6 @@ fn paint(
         };
         window.paint_quad(fill(drawn, color).corner_radii(drawn.size.width / 2.));
     }
-
-    let wheel = scroll.clone();
-    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-        if !phase.bubble() || !region.should_handle_scroll(window) {
-            return;
-        }
-        let distance = wheel_distance(event.delta, wheel.bar.line.get(), page(&wheel));
-        // At its end the region leaves the input to the one containing it.
-        if wheel.move_by(distance) {
-            cx.stop_propagation();
-            window.refresh();
-        }
-    });
 
     let pressed = scroll.clone();
     let modality = modality.clone();
