@@ -65,17 +65,60 @@ activation, and shutdown with real windows.
 
 For focused runs, append one of the CI scopes to the direct command.
 
-| Scope          | Verification                                                                                              |
-| -------------- | --------------------------------------------------------------------------------------------------------- |
-| `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, and Clippy with warnings denied. |
-| `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                  |
-| `WindowsSmoke` | Locked release build and optimized real-window startup and shutdown tests in a disposable profile.       |
+| Scope          | Verification                                                                                                                                                               |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied, the [routine loading check](#routine-loading-check), and `ui` tests. |
+| `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                                                                                   |
+| `WindowsSmoke` | Locked release build, optimized real-window startup and shutdown tests in a disposable profile, and the required intermediate-state probes.                                |
 
 To exercise the native launch arguments from a development shell, run
 `cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
 The native host also accepts a single EPUB path or a local `file:` URL. Use
 `-Scope WindowsSmoke` for the disposable test workflow. Run interactive keyboard, IME,
 accessibility, performance, packaging, and signing checks separately when they apply.
+
+### Routine loading check
+
+`scripts/check-routine-loading.ps1` enforces STATE-051 and STATE-052 over the
+production sources of `crates/ui`, `crates/views` and `crates/archeion`. It
+skips test modules (`tests.rs`, `tests/`, `#[cfg(test)]` and `#[test]` items).
+It first proves its rules against `scripts/fixtures/routine-loading/`, where
+each `// reject: <rule>` comment marks a line the check must report and every
+other line must pass. Pass `-Path <file>` to check one file.
+
+- `routine-copy` rejects a string literal that starts with routine filler
+  (`Loading`, `Opening`, `Fetching`, `Preparing`, `Retrieving`, `Initializing`,
+  `Starting up`, `Getting ready` or `Waiting`, optionally after `Still` or a
+  format placeholder), contains a waiting phrase such as `Please wait`, or starts
+  with a progressive work verb (`Saving`, `Scanning`, `Importing` and the others
+  listed in the script) and ends in an ellipsis (`…`, `\u{2026}` or `...`). An
+  `-ing` noun such as `Reading settings…` or `Spacing…` stays an action label.
+  Literals that only reach an accessible name (`aria_label`, `aria_description`
+  or the name passed to `ui::loading`, written with its path), the `eprintln!` log or a diagnostic
+  (`expect`, `panic!` or `unreachable!`) are exempt. An operation's stage
+  (`Stage::Running`) or measured value (`Progress::Measured`) may use the
+  work-verb shape for real long-running work (COPY-016), never the named filler.
+- `indicator-glyph`, `indicator-turn`, `indicator-role` and `indicator-busy`
+  keep the routine glyph, turning, `Role::ProgressIndicator` and the busy state
+  in `crates/ui/src/loading.rs`. Only `crates/ui/src/feedback.rs` also exposes a
+  running operation's progress role and busy state.
+- `indicator-embed` rejects a call to `ui::loading` from another `ui` module.
+  The region that owns the wait wraps itself. No compact action spinner exists
+  until its first owner adds one (CMP-005).
+
+The check reads each literal at its call site, so it cannot follow a string
+through a variable into an accessible name. Write such a name inline in its
+sink. Filler is matched at the start of a literal, so a sentence such as
+`Your library is loading…` and filler assembled from fragments are not
+detected; destination reviews cover them. A busy phrase whose ellipsis is not at the end
+(`Importing… 3 of 10`) is not detected either. Nested block comments end at the
+first `*/`, which can hide or add a report. Change a rule or an exempt sink only
+with a matching fixture case, and add feature-specific checks with the
+destinations that introduce them.
+
+The `ui` tests verify the shared readiness, loading and outcome mechanics on a
+controlled clock. `WindowsSmoke` requires the real-window `host::tests::loading`,
+`host::tests::readiness` and `host::tests::outcomes` probes to pass (STATE-053).
 
 ### Prepare and verify offline
 
