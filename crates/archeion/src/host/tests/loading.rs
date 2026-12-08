@@ -463,7 +463,7 @@ fn same(a: RECT, b: RECT) -> bool {
 }
 
 /// The pixels of `area` in a capture.
-fn pixels(capture: &Capture, area: RECT) -> Vec<u32> {
+pub(super) fn pixels(capture: &Capture, area: RECT) -> Vec<u32> {
     (area.top.max(0)..area.bottom.min(capture.height))
         .flat_map(|y| (area.left.max(0)..area.right.min(capture.width)).map(move |x| (x, y)))
         .map(|(x, y)| capture.pixel(x, y))

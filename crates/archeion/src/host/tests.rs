@@ -45,6 +45,7 @@ mod icons;
 mod layout;
 mod loading;
 mod menus;
+mod outcomes;
 mod overlays;
 mod readiness;
 mod scrolling;

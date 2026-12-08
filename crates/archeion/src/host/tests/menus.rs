@@ -690,7 +690,7 @@ pub(super) fn inside(outer: RECT, inner: RECT) -> bool {
 }
 
 /// Runs `query` once against the probe's UI Automation tree.
-fn with_automation<T>(
+pub(super) fn with_automation<T>(
     window: HWND,
     query: impl FnOnce(&IUIAutomation, IUIAutomationElementRoot) -> T,
 ) -> T {

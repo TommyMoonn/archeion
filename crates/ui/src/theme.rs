@@ -93,8 +93,23 @@ pub struct Palette {
     pub box_fill: Hsla,
     /// Text and boundaries of unavailable controls under a contrast theme.
     pub disabled: Hsla,
+    /// The status tones of notices, outcomes and badges (CLR-009).
+    pub info: ToneColors,
+    pub success: ToneColors,
+    pub warning: ToneColors,
+    /// Its text is [`Self::error`], the validation message color.
+    pub failure: ToneColors,
     /// Whether a Windows contrast theme supplies these colors. Unavailable
     /// controls then use [`Self::disabled`] instead of reduced opacity, which
     /// would lower the contrast the user chose.
     pub contrast: bool,
+}
+
+/// The colors of one status tone: its emphasis text and glyph, a soft fill
+/// and the fill's boundary. The fill may be translucent over its surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToneColors {
+    pub text: Hsla,
+    pub fill: Hsla,
+    pub line: Hsla,
 }

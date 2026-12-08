@@ -521,6 +521,11 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
     // A pressed fill is its hover fill moved slightly toward another role.
     let pressed = |fill: Color, toward: Color| fill.mix(toward, 0.12);
     let deep = role(Role::CanvasDeep);
+    let tone = |text: Color, fill: DerivedRole, line: DerivedRole| ui::ToneColors {
+        text: hsla(text),
+        fill: hsla(derived(fill)),
+        line: hsla(derived(line)),
+    };
     let colors = ui::Palette {
         canvas: hsla(role(Role::Canvas)),
         text: hsla(role(Role::Text)),
@@ -560,6 +565,30 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
             role(Role::Surface)
         }),
         disabled: hsla(derived(DerivedRole::DisabledText)),
+        // Status tones (reference `statusStyles.ts`): warning text uses the
+        // strong accent, as the warning role is too light for text, and
+        // information and success text move toward the strong text, as error
+        // text does, to stay legible on their fills.
+        info: tone(
+            role(Role::Info).mix(role(Role::TextStrong), 0.2),
+            DerivedRole::InfoSoft,
+            DerivedRole::InfoBorder,
+        ),
+        success: tone(
+            role(Role::Success).mix(role(Role::TextStrong), 0.2),
+            DerivedRole::SuccessSoft,
+            DerivedRole::SuccessBorder,
+        ),
+        warning: tone(
+            role(Role::AccentStrong),
+            DerivedRole::WarningSoft,
+            DerivedRole::WarningBorder,
+        ),
+        failure: tone(
+            derived(DerivedRole::ErrorStrong),
+            DerivedRole::ErrorSoft,
+            DerivedRole::ErrorBorder,
+        ),
         contrast: false,
     };
     let Some(system) = theme.system_contrast_colors() else {
@@ -568,6 +597,13 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
     // The contrast treatment already maps the roles to system colors; these
     // states need the highlight pair or a boundary instead of a tint.
     let window = hsla(system.window);
+    // Every tone is the system text on the window, told apart by its glyph
+    // and wording.
+    let tone = ui::ToneColors {
+        text: hsla(system.window_text),
+        fill: window,
+        line: hsla(system.window_text),
+    };
     ui::Palette {
         quiet_line: hsla(system.window_text),
         pressed: window,
@@ -579,6 +615,10 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         raised_text: hsla(system.highlight_text),
         on_accent: hsla(system.highlight_text),
         box_fill: window,
+        info: tone,
+        success: tone,
+        warning: tone,
+        failure: tone,
         contrast: true,
         ..colors
     }

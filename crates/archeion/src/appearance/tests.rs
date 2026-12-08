@@ -307,6 +307,43 @@ fn control_palettes_keep_text_and_boundaries_legible() {
             let shown = ratio(foreground, background);
             assert!(shown >= minimum, "{theme:?} {name}: {shown:.2}");
         }
+        // Each status tone's title and glyph on its own fill, on the canvas
+        // and on a dialog, and the outcome text of an operation (CMP-031,
+        // CLR-009). The muted detail of a notice sits on the same fill.
+        for (tone, colors_of) in [
+            ("info", colors.info),
+            ("success", colors.success),
+            ("warning", colors.warning),
+            ("failure", colors.failure),
+        ] {
+            for (surface, under) in [("canvas", colors.canvas), ("dialog", colors.dialog)] {
+                let fill = color(colors_of.fill).over(color(under));
+                let on_fill =
+                    |foreground: gpui::Hsla| color(foreground).over(fill).contrast_ratio(fill);
+                let title = on_fill(colors_of.text);
+                assert!(
+                    title >= 4.5,
+                    "{theme:?} {tone} title on {surface}: {title:.2}"
+                );
+                let detail = on_fill(colors.muted);
+                assert!(
+                    detail >= 4.5,
+                    "{theme:?} {tone} detail on {surface}: {detail:.2}"
+                );
+                let outcome = ratio(colors_of.text, under);
+                assert!(
+                    outcome >= 4.5,
+                    "{theme:?} {tone} outcome on {surface}: {outcome:.2}"
+                );
+            }
+        }
+        // The progress indicator against the canvas; its value text states
+        // the same progress.
+        let indicator = ratio(colors.accent, colors.canvas);
+        assert!(
+            indicator >= 3.,
+            "{theme:?} progress indicator: {indicator:.2}"
+        );
     }
 }
 
@@ -357,4 +394,12 @@ fn a_contrast_theme_fills_control_states_from_the_system_colors() {
         assert_eq!(fill, system_color(system.window));
     }
     assert_eq!(colors.error, system_color(system.window_text));
+    // A progress indicator stays distinct from its rail.
+    assert_ne!(colors.accent, colors.line);
+    // Status tones keep the system pair; glyphs and wording tell them apart.
+    for tone in [colors.info, colors.success, colors.warning, colors.failure] {
+        assert_eq!(tone.text, system_color(system.window_text));
+        assert_eq!(tone.line, system_color(system.window_text));
+        assert_eq!(tone.fill, system_color(system.window));
+    }
 }

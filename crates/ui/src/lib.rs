@@ -3,6 +3,7 @@
 mod brand;
 mod controls;
 mod dialog;
+mod feedback;
 mod focus;
 mod fonts;
 mod icons;
@@ -29,6 +30,9 @@ pub use controls::{
     icon_toggle, list_row, nav_item, preference_row, selection_mark, status, switch,
 };
 pub use dialog::{Dialog, Dismiss, Request, dialog};
+pub use feedback::{
+    Expiry, Operation, Progress, Stage, Tone, empty_state, failure_state, notice, operation,
+};
 pub use focus::FocusModality;
 pub use fonts::{ATKINSON_HYPERLEGIBLE, INTER_VARIABLE, LITERATA, SOURCE_SERIF_4, register_fonts};
 pub use icons::{Assets, IconFamily, IconRole, icon};
@@ -42,5 +46,5 @@ pub use scroll::{Scroll, scroll_area};
 pub use segmented::{Segment, icon_segmented, segmented};
 pub use slider::{SliderRange, slider};
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, text_entry_focused};
-pub use theme::{Palette, Theme};
+pub use theme::{Palette, Theme, ToneColors};
 pub use typography::{DisplayRole, FontRole, ReaderChromeRole, TypeRole, TypeStyle, Typography};
