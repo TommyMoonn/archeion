@@ -594,7 +594,7 @@ pub(crate) fn validate_name(name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-fn reserved_device(units: &[u16]) -> bool {
+pub(crate) fn reserved_device(units: &[u16]) -> bool {
     let stem = units
         .split(|unit| *unit == u16::from(b'.'))
         .next()

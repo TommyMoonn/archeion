@@ -500,6 +500,35 @@ retained in every case. Each process opens one `ArchiveRegistry` and shares
 it, because that instance serializes access. A second instance, or another
 process, that meets a held store lock receives a sharing error.
 
+Registry operations return `ArchiveError`, which separates an invalid name
+(`NameProblem`), an unusable location (`Location` with its availability), an
+existing destination, a location that belongs to another entry (`Conflict`), an
+unregistered ID, a reconnection of an available archive, a storage failure and
+an incomplete creation. A refused operation does not write the registry. Opening
+and reconnecting claim `.archeion-native` before the registry write, so a claim
+can remain in the chosen directory if that write is refused or fails.
+
+- `register` opens an existing directory, including an empty or nested one,
+  and `activate` selects it only while it is available. An unavailable entry
+  stays registered for a retry.
+- `create_destination` validates a parent and a new folder name and returns
+  the displayed destination without writing. `create` repeats every check,
+  creates the folder without replacing anything, claims `.archeion-native` and
+  registers the folder name. Leading whitespace is ignored. A folder name may
+  not end with a space or period, contain separators, `< > : " | ? *` or
+  control characters, exceed 255 UTF-16 units, or use a Windows device name or
+  a reserved storage name. The location of a registered archive, even a
+  missing one, is refused. If initialization or the registry write fails, the
+  new folder and the metadata it began are removed; anything else found inside
+  keeps the folder and the error is `Incomplete`.
+- `reconnect` points an unavailable entry at a directory the user chose,
+  keeping its ID, name, history and selection. A directory registered as
+  another archive is refused, and nothing is matched automatically.
+- `rename` changes only the trimmed display name. `forget` removes only the
+  entry and clears it as active. Neither touches the directory.
+- `reveal_target` returns the displayed path of an available archive for the
+  host's Explorer launch.
+
 ## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:

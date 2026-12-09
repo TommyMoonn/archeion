@@ -29,9 +29,10 @@ use windows_sys::{
         Storage::FileSystem::{
             DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-            FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA, FileDispositionInfo, GetDriveTypeW,
-            GetFinalPathNameByHandleW, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
+            FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA, FileDispositionInfo,
+            GetDriveTypeW, GetFinalPathNameByHandleW, SYNCHRONIZE, SetFileInformationByHandle,
+            VOLUME_NAME_DOS,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -201,6 +202,12 @@ pub(crate) enum OpenMode {
     StageFile,
     OpenStageFile,
     StageDirectory,
+    /// A new directory that this operation can remove again if it fails.
+    CreateOwnedDirectory,
+    /// An existing directory opened exclusively to remove it.
+    RemoveDirectory,
+    /// Any existing entry, only to learn that the name is taken.
+    Existing,
 }
 
 pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::Result<File> {
@@ -223,15 +230,32 @@ pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
             0,
             FILE_NON_DIRECTORY_FILE,
         ),
-        OpenMode::StageDirectory => (
+        OpenMode::StageDirectory | OpenMode::RemoveDirectory => (
             FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | DELETE,
             0,
             FILE_DIRECTORY_FILE,
         ),
+        OpenMode::CreateOwnedDirectory => (
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_DIRECTORY_FILE,
+        ),
+        OpenMode::Existing => (
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
+        ),
     };
     let disposition = match mode {
-        OpenMode::Directory | OpenMode::File | OpenMode::OpenStageFile => FILE_OPEN,
-        OpenMode::CreateDirectory | OpenMode::CreateFile | OpenMode::StageFile => FILE_CREATE,
+        OpenMode::Directory
+        | OpenMode::File
+        | OpenMode::OpenStageFile
+        | OpenMode::RemoveDirectory
+        | OpenMode::Existing => FILE_OPEN,
+        OpenMode::CreateDirectory
+        | OpenMode::CreateFile
+        | OpenMode::StageFile
+        | OpenMode::CreateOwnedDirectory => FILE_CREATE,
         OpenMode::LockFile | OpenMode::StageDirectory => FILE_OPEN_IF,
     };
     open_at(parent, name, access, share, disposition, kind)
@@ -440,7 +464,6 @@ fn invalid_root() -> io::Error {
 mod tests {
     use super::*;
     use std::fs;
-    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE;
 
     #[test]
     fn relative_creation_follows_the_validated_directory_handle() {

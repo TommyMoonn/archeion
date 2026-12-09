@@ -10,7 +10,7 @@ use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 
 pub(crate) mod windows;
 
-use windows::{OpenMode, open_archive, open_relative, resolved_path, verify_leaf};
+use windows::{OpenMode, discard_staged, open_archive, open_relative, resolved_path, verify_leaf};
 
 const LEGACY_METADATA: &str = ".archeion";
 pub(crate) const NATIVE_METADATA: &str = ".archeion-native";
@@ -79,6 +79,28 @@ impl ArchiveStorage {
     pub fn legacy_metadata(&self) -> PathBuf {
         self.root.join(LEGACY_METADATA)
     }
+}
+
+/// Remove a directory that the failed operation created, with any native
+/// metadata it began there. Any other entry, such as a file added meanwhile,
+/// keeps the directory and fails the removal.
+pub(crate) fn remove_created(created: File) -> io::Result<()> {
+    for name in [NATIVE_METADATA, NATIVE_INITIALIZING] {
+        let directory = match open_relative(&created, OsStr::new(name), OpenMode::RemoveDirectory) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        match open_relative(&directory, OsStr::new(LAYOUT_FILE), OpenMode::OpenStageFile) {
+            // Deleted when this handle closes, before its directory.
+            Ok(layout) => discard_staged(&layout)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        // Fails while the directory holds anything else.
+        discard_staged(&directory)?;
+    }
+    discard_staged(&created)
 }
 
 pub(crate) fn open_owned_directory(parent: &File, name: &str, layout: &[u8]) -> io::Result<File> {
@@ -171,4 +193,40 @@ pub(crate) fn open_layout(native: &File, expected: &[u8]) -> io::Result<File> {
         ));
     }
     Ok(marker)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn created(parent: &Path) -> File {
+        let parent = open_archive(parent).unwrap();
+        let created =
+            open_relative(&parent, OsStr::new("New"), OpenMode::CreateOwnedDirectory).unwrap();
+        open_owned_directory(&created, NATIVE_METADATA, LAYOUT_V1).unwrap();
+        created
+    }
+
+    #[test]
+    fn removing_a_created_archive_keeps_anything_it_did_not_create() {
+        let fixture = tempfile::tempdir().unwrap();
+        remove_created(created(fixture.path())).unwrap();
+        assert!(!fixture.path().join("New").exists());
+
+        for foreign in [
+            "Book.epub",
+            ".archeion-native/records.json",
+            ".archeion-native.initializing/other",
+        ] {
+            let fixture = tempfile::tempdir().unwrap();
+            let created = created(fixture.path());
+            let path = fixture.path().join("New").join(foreign);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"foreign").unwrap();
+            assert!(remove_created(created).is_err(), "{foreign}");
+            assert_eq!(fs::read(&path).unwrap(), b"foreign", "{foreign}");
+        }
+    }
 }

@@ -5,7 +5,10 @@ use std::{
     ffi::OsString,
     fs,
     io::ErrorKind,
-    os::windows::ffi::{OsStrExt, OsStringExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::OpenOptionsExt,
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
@@ -14,7 +17,7 @@ use std::{
 
 use domain::{
     UnsupportedSchemaVersion,
-    archive_registry::{ArchiveRegistry, Availability, availability},
+    archive_registry::{ArchiveError, ArchiveRegistry, Availability, availability},
     preferences::{Installation, PreferenceChange, PreferencesStore},
 };
 use tempfile::{TempDir, tempdir};
@@ -119,10 +122,10 @@ fn equivalent_spellings_resolve_one_entry_without_rewriting_the_registry() {
         assert!(again.commit.is_none());
     }
     // A parent traversal is not an archive root spelling; it is refused.
-    assert_eq!(
-        registry.register(&spellings[6]).unwrap_err().kind(),
-        ErrorKind::InvalidInput
-    );
+    assert!(matches!(
+        registry.register(&spellings[6]).unwrap_err(),
+        ArchiveError::Location(Availability::Unsupported)
+    ));
     assert_eq!(fs::read(store_path(&fixture.app_data)).unwrap(), stored);
 
     drop(registry);
@@ -198,20 +201,28 @@ fn invalid_and_unsupported_roots_are_refused_before_any_write() {
     let before_store = tree(&fixture.app_data);
     let before_archives = tree(&fixture.archives);
     let refused = [
-        (fixture.archives.join("Missing"), ErrorKind::NotFound),
-        (fixture.archives.join("Missing/Nested"), ErrorKind::NotFound),
-        (file.clone(), ErrorKind::NotADirectory),
-        (link.clone(), ErrorKind::InvalidInput),
-        (link.join("Child"), ErrorKind::InvalidInput),
-        (legacy.clone(), ErrorKind::InvalidInput),
-        (legacy.join("covers"), ErrorKind::InvalidInput),
-        (kept.join(".archeion-native"), ErrorKind::InvalidInput),
-        (PathBuf::from(r"Archives\Kept"), ErrorKind::InvalidInput),
-        (PathBuf::from(r"\\.\pipe\archive"), ErrorKind::InvalidInput),
+        (fixture.archives.join("Missing"), Availability::Missing),
+        (
+            fixture.archives.join("Missing/Nested"),
+            Availability::Missing,
+        ),
+        (file.clone(), Availability::Unsupported),
+        (link.clone(), Availability::Unsupported),
+        (link.join("Child"), Availability::Unsupported),
+        (legacy.clone(), Availability::Unsupported),
+        (legacy.join("covers"), Availability::Unsupported),
+        (kept.join(".archeion-native"), Availability::Unsupported),
+        (PathBuf::from(r"Archives\Kept"), Availability::Unsupported),
+        (
+            PathBuf::from(r"\\.\pipe\archive"),
+            Availability::Unsupported,
+        ),
     ];
-    for (path, kind) in refused {
-        let error = registry.register(&path).unwrap_err();
-        assert_eq!(error.kind(), kind, "{path:?}: {error}");
+    for (path, expected) in refused {
+        match registry.register(&path) {
+            Err(ArchiveError::Location(found)) => assert_eq!(found, expected, "{path:?}"),
+            other => panic!("{path:?}: {other:?}"),
+        }
     }
     assert_eq!(tree(&fixture.app_data), before_store);
     assert_eq!(tree(&fixture.archives), before_archives);
@@ -353,10 +364,10 @@ fn the_active_selection_persists_and_requires_a_registered_archive() {
 
     let stored = fs::read(store_path(&fixture.app_data)).unwrap();
     let unknown_id = foreign_id(3);
-    assert_eq!(
-        registry.activate(unknown_id).unwrap_err().kind(),
-        ErrorKind::NotFound
-    );
+    assert!(matches!(
+        registry.activate(unknown_id).unwrap_err(),
+        ArchiveError::NotRegistered
+    ));
     assert_eq!(fs::read(store_path(&fixture.app_data)).unwrap(), stored);
 
     drop(registry);
@@ -538,12 +549,22 @@ fn a_case_sensitive_sibling_is_refused_instead_of_replacing_the_entry() {
     let before_store = tree(&fixture.app_data);
     let before_lower = tree(&lower);
     let error = registry.register(&lower).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::AlreadyExists, "{error}");
+    assert!(
+        matches!(error, ArchiveError::Conflict(found) if found == id),
+        "{error}"
+    );
     assert_eq!(tree(&fixture.app_data), before_store);
     assert_eq!(tree(&lower), before_lower);
     let snapshot = registry.read().unwrap();
     assert_eq!(snapshot.archives().len(), 1);
     assert!(snapshot.get(id).unwrap().root().ends_with("Books"));
+    // Reconnecting the available entry to its sibling is refused too.
+    assert!(matches!(
+        registry.reconnect(id, &lower),
+        Err(ArchiveError::StillAvailable)
+    ));
+    assert_eq!(tree(&fixture.app_data), before_store);
+    assert_eq!(tree(&lower), before_lower);
 
     // Clear the attribute so the temporary tree can be removed normally.
     for directory in [&upper, &lower] {
@@ -573,4 +594,424 @@ fn a_directory_name_without_visible_characters_gets_its_path_as_the_name() {
         entry.display_path().to_str().unwrap().trim_end()
     );
     assert!(entry.display_name.ends_with(r"Archives\"));
+}
+
+fn books(root: &Path) {
+    let sources: [(&str, &[u8]); 4] = [
+        ("Novel.epub", b"original epub bytes"),
+        ("Series/Part One/Volume 01.EPUB", b"nested epub bytes"),
+        ("Series/Empty Folder/.keep", b""),
+        (".archeion/books.json", br#"{"version":1,"books":[]}"#),
+    ];
+    for (name, bytes) in sources {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+}
+
+fn without_native(
+    mut entries: BTreeMap<PathBuf, Option<Vec<u8>>>,
+) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    entries.retain(|path, _| !path.starts_with(".archeion-native"));
+    entries
+}
+
+#[test]
+fn empty_and_nested_roots_open_as_archives_with_their_books_unchanged() {
+    let fixture = fixture();
+    let empty = fixture.archives.join("Empty");
+    let nested = fixture.archives.join("Nested");
+    fs::create_dir(&empty).unwrap();
+    books(&nested);
+    let before = tree(&nested);
+
+    let registry = open(&fixture.app_data);
+    for root in [&empty, &nested] {
+        let opened = registry.register(root).unwrap();
+        assert!(opened.added);
+        let commit = registry.activate(opened.id).unwrap();
+        let snapshot = registry.read().unwrap();
+        assert_eq!(snapshot.revision(), commit.revision());
+        assert_eq!(snapshot.active().map(|entry| entry.id), Some(opened.id));
+    }
+    assert_eq!(without_native(tree(&nested)), before);
+    assert_eq!(
+        tree(&empty).into_keys().collect::<Vec<_>>(),
+        [
+            PathBuf::from(".archeion-native"),
+            PathBuf::from(".archeion-native/layout")
+        ]
+    );
+}
+
+#[test]
+fn creation_previews_and_registers_an_empty_archive_under_its_name() {
+    let fixture = fixture();
+    let parent = fixture.archives.join("Parent");
+    fs::create_dir(&parent).unwrap();
+    fs::write(parent.join("Unrelated.epub"), b"unrelated").unwrap();
+    let registry = open(&fixture.app_data);
+
+    let expected = parent.canonicalize().unwrap().join("Light Novels");
+    let expected = PathBuf::from(expected.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+    let spelling = PathBuf::from(parent.to_str().unwrap().to_uppercase());
+    assert_eq!(
+        domain::archive_registry::create_destination(&spelling, "  Light Novels").unwrap(),
+        expected
+    );
+    assert!(!expected.exists());
+
+    let created = registry.create(&spelling, "  Light Novels").unwrap();
+    assert!(created.added && created.commit.is_some());
+    let snapshot = registry.read().unwrap();
+    let entry = snapshot.get(created.id).unwrap();
+    assert_eq!(entry.display_name, "Light Novels");
+    assert_eq!(entry.display_path(), expected);
+    assert_eq!(entry.availability(), Availability::Available);
+    assert!(snapshot.active().is_none());
+    assert_eq!(
+        fs::read(expected.join(".archeion-native/layout")).unwrap(),
+        b"archeion-native-archive:1\n"
+    );
+    assert_eq!(
+        fs::read(parent.join("Unrelated.epub")).unwrap(),
+        b"unrelated"
+    );
+
+    // The created folder is now an existing destination, not a second archive.
+    assert!(matches!(
+        registry.create(&parent, "LIGHT NOVELS").unwrap_err(),
+        ArchiveError::DestinationExists
+    ));
+    assert_eq!(registry.read().unwrap().archives().len(), 1);
+}
+
+#[test]
+fn invalid_names_and_unusable_destinations_are_refused_without_writing() {
+    use domain::archive_registry::{NameProblem, create_destination};
+
+    let fixture = fixture();
+    let parent = fixture.archives.join("Parent");
+    fs::create_dir(&parent).unwrap();
+    fs::create_dir(parent.join("Books")).unwrap();
+    fs::write(parent.join("Notes"), b"a file").unwrap();
+    let target = fixture.archives.join("Target");
+    fs::create_dir(&target).unwrap();
+    junction(&parent.join("Link"), &target);
+    let file = fixture.archives.join("book.epub");
+    fs::write(&file, b"not a directory").unwrap();
+    let legacy = fixture.archives.join("Legacy/.archeion");
+    fs::create_dir_all(&legacy).unwrap();
+    let denied = fixture.archives.join("Denied");
+    fs::create_dir(&denied).unwrap();
+    let read_only = fixture.archives.join("Read Only");
+    fs::create_dir(&read_only).unwrap();
+
+    let registry = open(&fixture.app_data);
+    let moved = fixture.archives.join("Moved Away");
+    fs::create_dir(&moved).unwrap();
+    let missing_id = registry.register(&moved).unwrap().id;
+    fs::rename(&moved, fixture.archives.join("Elsewhere")).unwrap();
+
+    let names = [
+        ("", NameProblem::Empty),
+        ("   ", NameProblem::Empty),
+        ("Books.", NameProblem::TrailingSpaceOrPeriod),
+        ("Books ", NameProblem::TrailingSpaceOrPeriod),
+        ("Books\u{3000}", NameProblem::TrailingSpaceOrPeriod),
+        ("Books\u{a0}", NameProblem::TrailingSpaceOrPeriod),
+        ("Books/Novels", NameProblem::PathSeparator),
+        (r"Books\Novels", NameProblem::PathSeparator),
+        ("..", NameProblem::TrailingSpaceOrPeriod),
+        ("Books:", NameProblem::InvalidCharacter),
+        ("A<B>", NameProblem::InvalidCharacter),
+        ("Tab\tName", NameProblem::ControlCharacter),
+        ("CON", NameProblem::ReservedDevice),
+        ("lpt1.txt", NameProblem::ReservedDevice),
+        ("COM\u{b9}", NameProblem::ReservedDevice),
+        ("con .books", NameProblem::ReservedDevice),
+        (".archeion", NameProblem::AppOwned),
+        (".ARCHEION-NATIVE", NameProblem::AppOwned),
+        ("com.archeion.native", NameProblem::AppOwned),
+    ];
+    let long = "n".repeat(256);
+    let names = names
+        .iter()
+        .map(|(name, problem)| (*name, *problem))
+        .chain([(long.as_str(), NameProblem::TooLong)]);
+    let destinations = [
+        (parent.clone(), "Books"),
+        (parent.clone(), "BOOKS"),
+        (parent.clone(), "Notes"),
+        (parent.clone(), "Link"),
+    ];
+    let parents = [
+        (fixture.archives.join("Missing"), Availability::Missing),
+        (file.clone(), Availability::Unsupported),
+        (parent.join("Link"), Availability::Unsupported),
+        (legacy.clone(), Availability::Unsupported),
+        (PathBuf::from("Archives"), Availability::Unsupported),
+    ];
+
+    let before_store = tree(&fixture.app_data);
+    let before_archives = tree(&fixture.archives);
+    let refuse = |parent: &Path, name: &str, check: &dyn Fn(&ArchiveError) -> bool| {
+        let preview = create_destination(parent, name).unwrap_err();
+        assert!(check(&preview), "preview {parent:?} {name:?}: {preview:?}");
+        let created = registry.create(parent, name).unwrap_err();
+        assert!(check(&created), "create {parent:?} {name:?}: {created:?}");
+    };
+    for (name, problem) in names {
+        refuse(
+            &parent,
+            name,
+            &|error| matches!(error, ArchiveError::InvalidName(found) if *found == problem),
+        );
+    }
+    for (parent, name) in &destinations {
+        refuse(parent, name, &|error| {
+            matches!(error, ArchiveError::DestinationExists)
+        });
+    }
+    for (parent, availability) in &parents {
+        refuse(
+            parent,
+            "New",
+            &|error| matches!(error, ArchiveError::Location(found) if found == availability),
+        );
+    }
+    {
+        let _denied = DeniedListing::new(&denied);
+        refuse(&denied, "New", &|error| {
+            matches!(error, ArchiveError::Location(Availability::Inaccessible))
+        });
+    }
+    // The location of a missing registered archive stays reserved for reconnection.
+    assert!(matches!(
+        registry.create(&fixture.archives, "Moved Away").unwrap_err(),
+        ArchiveError::Conflict(id) if id == missing_id
+    ));
+    // A parent that refuses new folders passes the preview and fails creation.
+    icacls(&read_only, &["/deny", "*S-1-1-0:(AD)"]);
+    assert!(create_destination(&read_only, "New").is_ok());
+    let error = registry.create(&read_only, "New").unwrap_err();
+    icacls(&read_only, &["/remove:d", "*S-1-1-0"]);
+    assert!(
+        matches!(error, ArchiveError::Location(Availability::Inaccessible)),
+        "{error:?}"
+    );
+
+    assert_eq!(tree(&fixture.app_data), before_store);
+    assert_eq!(tree(&fixture.archives), before_archives);
+    assert_eq!(registry.read().unwrap().archives().len(), 1);
+}
+
+#[test]
+fn a_failed_creation_removes_its_new_folder_and_registers_nothing() {
+    let fixture = fixture();
+    let registry = open(&fixture.app_data);
+    let parent = fixture.archives.join("Parent");
+    fs::create_dir(&parent).unwrap();
+    let kept = parent.join("Kept");
+    fs::create_dir(&kept).unwrap();
+    registry.register(&kept).unwrap();
+    let before_store = tree(&fixture.app_data);
+    let before_parent = tree(&parent);
+
+    // The registry store is locked by another process after the folder is
+    // initialized; the folder and its native metadata are removed again.
+    {
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(
+                fixture
+                    .app_data
+                    .join("com.archeion.native/data/registry/records.lock"),
+            )
+            .unwrap();
+        let error = registry.create(&parent, "Locked").unwrap_err();
+        assert!(matches!(error, ArchiveError::Failed(_)), "{error:?}");
+    }
+    // New folders may not receive subdirectories, then files: the native
+    // claim fails before staging, then while staging its layout.
+    for denied in ["(OI)(CI)(IO)(AD)", "(CI)(IO)(WD)"] {
+        icacls(&parent, &["/deny", &format!("*S-1-1-0:{denied}")]);
+        let error = registry.create(&parent, "Denied");
+        icacls(&parent, &["/remove:d", "*S-1-1-0"]);
+        assert!(
+            matches!(
+                error,
+                Err(ArchiveError::Location(Availability::Inaccessible))
+            ),
+            "{denied}: {error:?}"
+        );
+    }
+    assert_eq!(tree(&parent), before_parent);
+    assert_eq!(tree(&fixture.app_data), before_store);
+
+    // The same request succeeds once the failure is gone.
+    let created = registry.create(&parent, "Locked").unwrap();
+    assert!(created.added);
+    assert_eq!(registry.read().unwrap().archives().len(), 2);
+}
+
+#[test]
+fn display_rename_and_forget_change_only_the_registry() {
+    use domain::archive_registry::NameProblem;
+
+    let fixture = fixture();
+    let root = fixture.archives.join("Library");
+    books(&root);
+    let registry = open(&fixture.app_data);
+    let id = registry.register(&root).unwrap().id;
+    registry.activate(id).unwrap();
+    let before = tree(&root);
+
+    let commit = registry.rename(id, "  Weekend Reading ").unwrap();
+    assert!(commit.is_some());
+    let snapshot = registry.read().unwrap();
+    assert_eq!(snapshot.get(id).unwrap().display_name, "Weekend Reading");
+    assert!(snapshot.get(id).unwrap().root().ends_with("Library"));
+    let stored = fs::read(store_path(&fixture.app_data)).unwrap();
+    assert!(registry.rename(id, "Weekend Reading").unwrap().is_none());
+    let long = "n".repeat(256);
+    for (name, problem) in [
+        ("", NameProblem::Empty),
+        (" \t ", NameProblem::Empty),
+        ("Line\nBreak", NameProblem::ControlCharacter),
+        (long.as_str(), NameProblem::TooLong),
+    ] {
+        assert!(
+            matches!(registry.rename(id, name), Err(ArchiveError::InvalidName(found)) if found == problem),
+            "{name:?}"
+        );
+    }
+    assert_eq!(fs::read(store_path(&fixture.app_data)).unwrap(), stored);
+
+    let commit = registry.forget(id).unwrap();
+    let snapshot = registry.read().unwrap();
+    assert_eq!(snapshot.revision(), commit.revision());
+    assert!(snapshot.archives().is_empty() && snapshot.active().is_none());
+    assert_eq!(tree(&root), before);
+    let stored = fs::read(store_path(&fixture.app_data)).unwrap();
+    assert!(matches!(
+        registry.forget(id),
+        Err(ArchiveError::NotRegistered)
+    ));
+    assert!(matches!(
+        registry.rename(id, "Again"),
+        Err(ArchiveError::NotRegistered)
+    ));
+    assert!(matches!(
+        registry.reveal_target(id),
+        Err(ArchiveError::NotRegistered)
+    ));
+    assert_eq!(fs::read(store_path(&fixture.app_data)).unwrap(), stored);
+
+    // Opening the directory again registers it under a new identity.
+    let again = registry.register(&root).unwrap();
+    assert!(again.added && again.id != id);
+    assert_eq!(
+        registry.read().unwrap().get(again.id).unwrap().display_name,
+        "Library"
+    );
+    assert_eq!(tree(&root), before);
+}
+
+#[test]
+fn an_unavailable_archive_is_kept_for_retry_and_reconnected_where_the_user_chooses() {
+    let fixture = fixture();
+    let root = fixture.archives.join("Library");
+    books(&root);
+    let other = fixture.archives.join("Other");
+    fs::create_dir(&other).unwrap();
+    let registry = open(&fixture.app_data);
+    let id = registry.register(&root).unwrap().id;
+    let other_id = registry.register(&other).unwrap().id;
+    registry.rename(id, "My Books").unwrap();
+    let registered_at = registry.read().unwrap().get(id).unwrap().registered_at_ms;
+    let before = tree(&root);
+
+    // Available: revealing returns its displayed path; reconnecting elsewhere
+    // is refused.
+    let expected = root.canonicalize().unwrap();
+    let expected = expected.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
+    assert_eq!(registry.reveal_target(id).unwrap(), Path::new(expected));
+    let elsewhere = fixture.archives.join("Elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    assert!(matches!(
+        registry.reconnect(id, &elsewhere),
+        Err(ArchiveError::StillAvailable)
+    ));
+    assert!(registry.reconnect(id, &root).unwrap().is_none());
+
+    // Missing: opening and revealing fail, the entry stays, and a retry
+    // succeeds once the directory is back.
+    let moved = fixture.archives.join("Moved");
+    fs::rename(&root, &moved).unwrap();
+    let stored = fs::read(store_path(&fixture.app_data)).unwrap();
+    for error in [
+        registry.activate(id).unwrap_err(),
+        registry.reveal_target(id).unwrap_err(),
+    ] {
+        assert!(
+            matches!(error, ArchiveError::Location(Availability::Missing)),
+            "{error:?}"
+        );
+    }
+    assert_eq!(fs::read(store_path(&fixture.app_data)).unwrap(), stored);
+    fs::rename(&moved, &root).unwrap();
+    registry.activate(id).unwrap();
+    fs::rename(&root, &moved).unwrap();
+    let stored = fs::read(store_path(&fixture.app_data)).unwrap();
+
+    // Reconnection refuses another archive's directory and unusable choices.
+    let link = fixture.archives.join("Link");
+    junction(&link, &moved);
+    let denied = fixture.archives.join("Denied");
+    fs::create_dir(&denied).unwrap();
+    let refusals = [
+        (other.clone(), "conflict"),
+        (link.clone(), "unsupported"),
+        (fixture.archives.join("Absent"), "missing"),
+    ];
+    for (target, expected) in refusals {
+        let error = registry.reconnect(id, &target).unwrap_err();
+        let matched = match expected {
+            "conflict" => matches!(error, ArchiveError::Conflict(found) if found == other_id),
+            "unsupported" => matches!(error, ArchiveError::Location(Availability::Unsupported)),
+            _ => matches!(error, ArchiveError::Location(Availability::Missing)),
+        };
+        assert!(matched, "{target:?}: {error:?}");
+    }
+    {
+        let _denied = DeniedListing::new(&denied);
+        assert!(matches!(
+            registry.reconnect(id, &denied),
+            Err(ArchiveError::Location(Availability::Inaccessible))
+        ));
+    }
+    assert!(matches!(
+        registry.reconnect(foreign_id(5), &moved),
+        Err(ArchiveError::NotRegistered)
+    ));
+    assert_eq!(fs::read(store_path(&fixture.app_data)).unwrap(), stored);
+    assert!(!denied.join(".archeion-native").exists());
+    assert!(!fixture.archives.join("Absent").exists());
+
+    // Reconnecting keeps the identity, name, history and active selection.
+    let commit = registry.reconnect(id, &moved).unwrap();
+    assert!(commit.is_some());
+    let snapshot = registry.read().unwrap();
+    let entry = snapshot.get(id).unwrap();
+    assert!(entry.root().ends_with("Moved"));
+    assert_eq!(entry.display_name, "My Books");
+    assert_eq!(entry.registered_at_ms, registered_at);
+    assert_eq!(snapshot.active().map(|entry| entry.id), Some(id));
+    assert_eq!(snapshot.archives().len(), 2);
+    assert_eq!(tree(&moved), before);
+    registry.activate(id).unwrap();
 }

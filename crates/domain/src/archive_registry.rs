@@ -8,7 +8,9 @@
 
 use std::{
     ffi::OsStr,
-    fmt, io,
+    fmt,
+    fs::File,
+    io,
     path::{Component, Path, PathBuf, Prefix},
     sync::{Mutex, MutexGuard},
     time::{SystemTime, UNIX_EPOCH},
@@ -18,10 +20,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     archive_storage::{
-        LAYOUT_V1, NATIVE_METADATA, is_archive_storage_name, open_owned_directory, same_name,
-        windows::{drive_absent, open_archive, resolved_path, valid_share},
+        LAYOUT_V1, NATIVE_METADATA, is_archive_storage_name, open_owned_directory, remove_created,
+        same_name,
+        windows::{
+            OpenMode, drive_absent, open_archive, open_relative, resolved_path, valid_share,
+        },
     },
     durable_commit::{Commit, Revision},
+    operation_targets::reserved_device,
     preferences::{Installation, open_app_data},
     record_file::{Record, RecordData, RecordDirectory, StoreKind, read_record},
 };
@@ -59,18 +65,110 @@ pub enum Availability {
 pub fn availability(root: &Path) -> Availability {
     match open_archive(root).and_then(|archive| resolved_path(&archive)) {
         Ok(_) => Availability::Available,
-        Err(error) => match error.raw_os_error() {
-            // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND on a reachable volume.
-            Some(2 | 3) => Availability::Missing,
-            // ERROR_DIRECTORY: the leaf is not a directory.
-            Some(267) => Availability::Unsupported,
-            Some(_) => Availability::Inaccessible,
-            None if error.kind() == io::ErrorKind::InvalidInput && !drive_absent(root) => {
-                Availability::Unsupported
-            }
-            None => Availability::Inaccessible,
-        },
+        Err(error) => unavailable(root, &error),
     }
+}
+
+fn unavailable(root: &Path, error: &io::Error) -> Availability {
+    match error.raw_os_error() {
+        // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND on a reachable volume.
+        Some(2 | 3) => Availability::Missing,
+        // ERROR_DIRECTORY: the leaf is not a directory.
+        Some(267) => Availability::Unsupported,
+        Some(_) => Availability::Inaccessible,
+        None if error.kind() == io::ErrorKind::InvalidInput && !drive_absent(root) => {
+            Availability::Unsupported
+        }
+        None => Availability::Inaccessible,
+    }
+}
+
+/// Open a chosen or registered directory and resolve its final path.
+fn open_location(root: &Path) -> Result<(File, PathBuf), ArchiveError> {
+    open_archive(root)
+        .and_then(|archive| resolved_path(&archive).map(|resolved| (archive, resolved)))
+        .map_err(|error| ArchiveError::Location(unavailable(root, &error)))
+}
+
+/// Why an archive operation was refused or did not complete. Except for
+/// `Incomplete`, nothing was changed.
+#[derive(Debug)]
+pub enum ArchiveError {
+    /// A folder or display name that cannot be used.
+    InvalidName(NameProblem),
+    /// The chosen or registered location cannot be used now. Never `Available`.
+    Location(Availability),
+    /// A file or folder already has the new archive's name. Nothing was replaced.
+    DestinationExists,
+    /// The location belongs to this registered archive.
+    Conflict(ArchiveId),
+    /// The archive is not registered, or no longer is.
+    NotRegistered,
+    /// Only an archive whose registered location is unavailable is reconnected.
+    StillAvailable,
+    /// The registry or archive storage could not be read or written. Retrying
+    /// may succeed.
+    Failed(io::Error),
+    /// Creation failed and the new folder could not be removed. It remains at
+    /// `destination` and is not registered.
+    Incomplete {
+        destination: PathBuf,
+        cause: Box<ArchiveError>,
+    },
+}
+
+impl fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidName(problem) => write!(f, "invalid archive name: {problem:?}"),
+            Self::Location(availability) => {
+                write!(f, "archive location is {availability:?}")
+            }
+            Self::DestinationExists => f.write_str("the new archive's destination already exists"),
+            Self::Conflict(id) => write!(f, "the location belongs to {id}"),
+            Self::NotRegistered => f.write_str("archive is not registered"),
+            Self::StillAvailable => f.write_str("the registered archive location is available"),
+            Self::Failed(error) => write!(f, "archive registry operation failed: {error}"),
+            Self::Incomplete { destination, cause } => write!(
+                f,
+                "{cause}; the new folder {} could not be removed",
+                destination.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ArchiveError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Failed(error) => Some(error),
+            Self::Incomplete { cause, .. } => Some(cause.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for ArchiveError {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// Why a name cannot be used. Display names are checked for the first three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameProblem {
+    Empty,
+    /// More than 255 characters, or UTF-16 units for a folder name.
+    TooLong,
+    ControlCharacter,
+    TrailingSpaceOrPeriod,
+    PathSeparator,
+    /// One of `< > : " | ? *`.
+    InvalidCharacter,
+    /// A Windows device name such as `CON` or `LPT1`, with or without an extension.
+    ReservedDevice,
+    /// A name of Archeion's own storage, such as `.archeion`.
+    AppOwned,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,8 +274,11 @@ impl RegistryData {
             if entry.id.0 >= self.next_id {
                 return Err(invalid("archive registry identity is out of sequence"));
             }
-            validate_display_name(&entry.display_name)
-                .map_err(|_| invalid("archive registry contains an invalid name"))?;
+            if entry.display_name.trim() != entry.display_name
+                || check_display_name(&entry.display_name).is_err()
+            {
+                return Err(invalid("archive registry contains an invalid name"));
+            }
             if !supported_root(Path::new(&entry.root)) {
                 return Err(invalid("archive registry root is not a supported path"));
             }
@@ -215,21 +316,100 @@ impl RegistryData {
     }
 }
 
-/// Validate a user-chosen display name. It never renames the directory.
-pub fn validate_display_name(name: &str) -> io::Result<()> {
-    if name.trim() != name || name.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "archive name must be non-empty without surrounding whitespace",
-        ));
+/// A display name is trimmed by its caller. It never renames the directory.
+fn check_display_name(name: &str) -> Result<(), NameProblem> {
+    if name.is_empty() {
+        Err(NameProblem::Empty)
+    } else if name.chars().count() > MAX_DISPLAY_NAME_CHARS {
+        Err(NameProblem::TooLong)
+    } else if name.chars().any(char::is_control) {
+        Err(NameProblem::ControlCharacter)
+    } else {
+        Ok(())
     }
-    if name.chars().count() > MAX_DISPLAY_NAME_CHARS || name.chars().any(char::is_control) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "archive name is too long or contains control characters",
-        ));
+}
+
+/// A new archive folder name that Windows and Archeion accept.
+fn check_folder_name(name: &str) -> Result<(), NameProblem> {
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let problem = if name.is_empty() {
+        NameProblem::Empty
+    } else if name.trim_end() != name || name.ends_with('.') {
+        NameProblem::TrailingSpaceOrPeriod
+    } else if name.contains(['/', '\\']) {
+        NameProblem::PathSeparator
+    } else if name.contains(['<', '>', ':', '"', '|', '?', '*']) {
+        NameProblem::InvalidCharacter
+    } else if name.chars().any(char::is_control) {
+        NameProblem::ControlCharacter
+    } else if units.len() > 255 {
+        NameProblem::TooLong
+    } else if is_archive_storage_name(OsStr::new(name)) {
+        NameProblem::AppOwned
+    } else if reserved_device(&units) {
+        NameProblem::ReservedDevice
+    } else {
+        return Ok(());
+    };
+    Err(problem)
+}
+
+/// A validated new archive folder in an open parent directory.
+struct Destination {
+    parent: File,
+    name: String,
+    path: PathBuf,
+}
+
+/// Validate a new archive folder without creating anything. Leading
+/// whitespace in `name` is ignored.
+fn destination(parent: &Path, name: &str) -> Result<Destination, ArchiveError> {
+    let name = name.trim_start();
+    check_folder_name(name).map_err(ArchiveError::InvalidName)?;
+    let (directory, resolved) = open_location(parent)?;
+    let path = resolved.join(name);
+    root_text(&path)?;
+    let taken = match open_relative(&directory, OsStr::new(name), OpenMode::Existing) {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        // A reparse point, or an entry this user cannot open, still takes the name.
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => true,
+        Err(error) if error.raw_os_error() == Some(5) => true,
+        Err(error) => return Err(ArchiveError::Failed(error)),
+    };
+    if taken {
+        return Err(ArchiveError::DestinationExists);
     }
-    Ok(())
+    Ok(Destination {
+        parent: directory,
+        name: name.to_owned(),
+        path,
+    })
+}
+
+/// The displayed path of the folder that [`ArchiveRegistry::create`] would
+/// create, after validating the name, the parent and that nothing has the name.
+pub fn create_destination(parent: &Path, name: &str) -> Result<PathBuf, ArchiveError> {
+    Ok(display_path(&destination(parent, name)?.path))
+}
+
+fn root_text(resolved: &Path) -> Result<String, ArchiveError> {
+    resolved
+        .to_str()
+        .map(str::to_owned)
+        .ok_or(ArchiveError::Location(Availability::Unsupported))
+}
+
+/// Errors from claiming native metadata in an opened directory.
+fn claim_error(error: io::Error) -> ArchiveError {
+    if error.kind() == io::ErrorKind::InvalidData {
+        // Unrecognized or newer native storage in this directory.
+        ArchiveError::Location(Availability::Unsupported)
+    } else if error.raw_os_error() == Some(5) {
+        ArchiveError::Location(Availability::Inaccessible)
+    } else {
+        ArchiveError::Failed(error)
+    }
 }
 
 /// A stored root has the verbatim form that Windows reports for an opened
@@ -315,94 +495,249 @@ impl ArchiveRegistry {
         Ok(data.snapshot(revisions))
     }
 
-    /// Register a directory, or find its existing entry under any equivalent
-    /// spelling. The root is validated and its native metadata claimed before
-    /// the registry is written; nothing is written for a refused root.
-    pub fn register(&self, root: &Path) -> io::Result<Registration> {
+    /// Open an existing directory as an archive: register it, or find its
+    /// existing entry under any equivalent spelling. The root is validated and
+    /// its native metadata claimed before the registry is written; nothing is
+    /// written for a refused root.
+    pub fn register(&self, root: &Path) -> Result<Registration, ArchiveError> {
         let _access = self.access()?;
-        let archive = open_archive(root)?;
-        let resolved = resolved_path(&archive)?;
-        let resolved_text = resolved
-            .to_str()
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "archive path is not valid Unicode",
-                )
-            })?
-            .to_owned();
-        let display_name = default_display_name(&resolved);
-        validate_display_name(&display_name)?;
-        // Refuse a conflicting spelling before claiming storage. The edit
-        // repeats the check against the record it replaces.
-        let (current, _) = self.current()?;
-        if let Some(entry) = current
-            .archives
-            .iter()
-            .find(|entry| same_name(OsStr::new(&entry.root), OsStr::new(&resolved_text)))
-        {
-            check_respelling(&entry.root, &resolved)?;
-        }
-        open_owned_directory(&archive, NATIVE_METADATA, LAYOUT_V1)?;
+        let (archive, resolved) = open_location(root)?;
+        self.register_opened(&archive, resolved, None)
+    }
 
-        let mut registration = None;
-        let commit =
-            self.directory.edit_if_changed(
-                REGISTRY,
-                MAX_REGISTRY_BYTES,
-                |current: Option<Record<RegistryData, Revisions>>| {
-                    let (mut data, mut revisions) = unpack(current);
-                    if let Some(entry) = data.archives.iter_mut().find(|entry| {
-                        same_name(OsStr::new(&entry.root), OsStr::new(&resolved_text))
-                    }) {
-                        registration = Some((entry.id, false));
-                        if entry.root == resolved_text {
-                            return Ok(None);
-                        }
-                        check_respelling(&entry.root, &resolved)?;
-                        entry.root = resolved_text;
-                    } else {
-                        let id = ArchiveId(data.next_id);
-                        data.next_id = data
-                            .next_id
-                            .checked_add(1)
-                            .ok_or_else(|| io::Error::other("archive identities exhausted"))?;
-                        data.archives.push(EntryData {
-                            id,
-                            display_name,
-                            root: resolved_text,
-                            registered_at_ms: now_ms(),
-                            last_opened_at_ms: None,
-                        });
-                        registration = Some((id, true));
-                    }
-                    commit_change(data, &mut revisions).map(Some)
-                },
-            )?;
-        let (id, added) =
-            registration.ok_or_else(|| io::Error::other("archive registration did not resolve"))?;
+    /// Create an empty archive folder named `name` in `parent`, initialize it
+    /// and register it under that name. An existing file or folder is never
+    /// replaced. On failure the new folder is removed again.
+    pub fn create(&self, parent: &Path, name: &str) -> Result<Registration, ArchiveError> {
+        let _access = self.access()?;
+        let destination = destination(parent, name)?;
+        // A missing registered archive keeps its location for reconnection.
+        let (current, _) = self.current()?;
+        if let Some(entry) = matching_entry(&current, &root_text(&destination.path)?) {
+            return Err(ArchiveError::Conflict(current.archives[entry].id));
+        }
+        let created = open_relative(
+            &destination.parent,
+            OsStr::new(&destination.name),
+            OpenMode::CreateOwnedDirectory,
+        )
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists | io::ErrorKind::InvalidInput => {
+                ArchiveError::DestinationExists
+            }
+            _ if error.raw_os_error() == Some(5) => {
+                ArchiveError::Location(Availability::Inaccessible)
+            }
+            _ => ArchiveError::Failed(error),
+        })?;
+        let registered = resolved_path(&created)
+            .map_err(ArchiveError::Failed)
+            .and_then(|resolved| self.register_opened(&created, resolved, Some(&destination.name)));
+        match registered {
+            Ok(registration) => Ok(registration),
+            Err(cause) => match remove_created(created) {
+                Ok(()) => Err(cause),
+                Err(_) => Err(ArchiveError::Incomplete {
+                    destination: display_path(&destination.path),
+                    cause: Box::new(cause),
+                }),
+            },
+        }
+    }
+
+    /// Register an opened directory. A `name` marks a directory this operation
+    /// created, which never joins an existing entry.
+    fn register_opened(
+        &self,
+        archive: &File,
+        resolved: PathBuf,
+        name: Option<&str>,
+    ) -> Result<Registration, ArchiveError> {
+        let root = root_text(&resolved)?;
+        let display_name = name.map_or_else(|| default_display_name(&resolved), str::to_owned);
+        check_display_name(&display_name).map_err(ArchiveError::InvalidName)?;
+        let existing = |data: &RegistryData| -> Result<Option<usize>, ArchiveError> {
+            let Some(index) = matching_entry(data, &root) else {
+                return Ok(None);
+            };
+            let entry = &data.archives[index];
+            if name.is_some() || (entry.root != root && !same_directory(&entry.root, &resolved)) {
+                return Err(ArchiveError::Conflict(entry.id));
+            }
+            Ok(Some(index))
+        };
+        // Refuse a conflict before claiming storage, and again under the store lock.
+        existing(&self.current()?.0)?;
+        open_owned_directory(archive, NATIVE_METADATA, LAYOUT_V1).map_err(claim_error)?;
+
+        let (registration, commit) = self.change(|data| {
+            if let Some(index) = existing(data)? {
+                let entry = &mut data.archives[index];
+                let respelled = entry.root != root;
+                entry.root.clone_from(&root);
+                return Ok(((entry.id, false), respelled));
+            }
+            let id = ArchiveId(data.next_id);
+            data.next_id = data
+                .next_id
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("archive identities exhausted"))?;
+            data.archives.push(EntryData {
+                id,
+                display_name,
+                root: root.clone(),
+                registered_at_ms: now_ms(),
+                last_opened_at_ms: None,
+            });
+            Ok(((id, true), true))
+        })?;
+        let (id, added) = registration;
         Ok(Registration { id, added, commit })
     }
 
     /// Select a registered archive as active and record when it was opened.
-    /// Callers open and validate the archive before committing the selection.
-    pub fn activate(&self, id: ArchiveId) -> io::Result<Commit> {
+    /// An unavailable archive is refused and kept for a later retry.
+    pub fn activate(&self, id: ArchiveId) -> Result<Commit, ArchiveError> {
         let _access = self.access()?;
-        self.directory.edit(
+        open_location(Path::new(&entry(&self.current()?.0, id)?.root))?;
+        let ((), commit) = self.change(|data| {
+            let entry = data
+                .archives
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or(ArchiveError::NotRegistered)?;
+            entry.last_opened_at_ms = Some(now_ms());
+            data.active = Some(id);
+            Ok(((), true))
+        })?;
+        committed(commit)
+    }
+
+    /// Change the display name. Surrounding whitespace is ignored. The
+    /// directory is never renamed. Returns no commit for an unchanged name.
+    pub fn rename(&self, id: ArchiveId, name: &str) -> Result<Option<Commit>, ArchiveError> {
+        let _access = self.access()?;
+        let name = name.trim();
+        check_display_name(name).map_err(ArchiveError::InvalidName)?;
+        let ((), commit) = self.change(|data| {
+            let entry = data
+                .archives
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or(ArchiveError::NotRegistered)?;
+            let changed = entry.display_name != name;
+            name.clone_into(&mut entry.display_name);
+            Ok(((), changed))
+        })?;
+        Ok(commit)
+    }
+
+    /// Remove the registry entry and clear it as the active archive. The
+    /// directory, its books and its metadata are untouched.
+    pub fn forget(&self, id: ArchiveId) -> Result<Commit, ArchiveError> {
+        let _access = self.access()?;
+        let ((), commit) = self.change(|data| {
+            let index = data
+                .archives
+                .iter()
+                .position(|entry| entry.id == id)
+                .ok_or(ArchiveError::NotRegistered)?;
+            data.archives.remove(index);
+            if data.active == Some(id) {
+                data.active = None;
+            }
+            Ok(((), true))
+        })?;
+        committed(commit)
+    }
+
+    /// Point an unavailable archive at the directory the user chose, such as
+    /// its new location after a move. The entry keeps its identity, name and
+    /// history. A directory registered as another archive is refused.
+    pub fn reconnect(&self, id: ArchiveId, root: &Path) -> Result<Option<Commit>, ArchiveError> {
+        let _access = self.access()?;
+        let (archive, resolved) = open_location(root)?;
+        let root = root_text(&resolved)?;
+        let eligible = |data: &RegistryData| -> Result<(), ArchiveError> {
+            let entry = entry(data, id)?;
+            match matching_entry(data, &root) {
+                // Its own directory, possibly under a new spelling.
+                Some(index)
+                    if data.archives[index].id == id
+                        && (entry.root == root || same_directory(&entry.root, &resolved)) =>
+                {
+                    Ok(())
+                }
+                // A case-sensitive sibling of its own location is another directory.
+                Some(index) if data.archives[index].id != id => {
+                    Err(ArchiveError::Conflict(data.archives[index].id))
+                }
+                _ if availability(Path::new(&entry.root)) == Availability::Available => {
+                    Err(ArchiveError::StillAvailable)
+                }
+                _ => Ok(()),
+            }
+        };
+        eligible(&self.current()?.0)?;
+        open_owned_directory(&archive, NATIVE_METADATA, LAYOUT_V1).map_err(claim_error)?;
+        let ((), commit) = self.change(|data| {
+            eligible(data)?;
+            let entry = data
+                .archives
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or(ArchiveError::NotRegistered)?;
+            let changed = entry.root != root;
+            entry.root.clone_from(&root);
+            Ok(((), changed))
+        })?;
+        Ok(commit)
+    }
+
+    /// The displayed path of an available registered archive, for Explorer.
+    pub fn reveal_target(&self, id: ArchiveId) -> Result<PathBuf, ArchiveError> {
+        let _access = self.access()?;
+        let root = PathBuf::from(&entry(&self.current()?.0, id)?.root);
+        let (_, resolved) = open_location(&root)?;
+        Ok(display_path(&resolved))
+    }
+
+    /// Apply `change` under the store lock. It returns its result and whether
+    /// it changed the registry; an unchanged registry is not written.
+    fn change<T>(
+        &self,
+        change: impl FnOnce(&mut RegistryData) -> Result<(T, bool), ArchiveError>,
+    ) -> Result<(T, Option<Commit>), ArchiveError> {
+        let mut refused = None;
+        let mut output = None;
+        let commit = self.directory.edit_if_changed(
             REGISTRY,
             MAX_REGISTRY_BYTES,
             |current: Option<Record<RegistryData, Revisions>>| {
                 let (mut data, mut revisions) = unpack(current);
-                let entry = data
-                    .archives
-                    .iter_mut()
-                    .find(|entry| entry.id == id)
-                    .ok_or_else(not_registered)?;
-                entry.last_opened_at_ms = Some(now_ms());
-                data.active = Some(id);
-                commit_change(data, &mut revisions)
+                match change(&mut data) {
+                    Ok((value, changed)) => {
+                        output = Some(value);
+                        if changed {
+                            commit_change(data, &mut revisions).map(Some)
+                        } else {
+                            Ok(None)
+                        }
+                    }
+                    Err(error) => {
+                        refused = Some(error);
+                        Err(io::Error::other("archive registry change refused"))
+                    }
+                }
             },
-        )
+        );
+        if let Some(error) = refused {
+            return Err(error);
+        }
+        let commit = commit?;
+        let output =
+            output.ok_or_else(|| io::Error::other("archive registry change did not run"))?;
+        Ok((output, commit))
     }
 
     fn current(&self) -> io::Result<(RegistryData, Revisions)> {
@@ -416,19 +751,31 @@ impl ArchiveRegistry {
     }
 }
 
-/// Accept a different spelling of a registered root only when the registered
-/// spelling now opens the same directory, as after a case-only rename. In a
-/// case-sensitive directory it can still name a different, live directory.
-fn check_respelling(registered: &str, resolved: &Path) -> io::Result<()> {
-    let current = open_archive(Path::new(registered)).and_then(|archive| resolved_path(&archive));
-    if current.ok().as_deref() == Some(resolved) {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "a registered archive path differs only by letter case",
-        ))
-    }
+fn entry(data: &RegistryData, id: ArchiveId) -> Result<&EntryData, ArchiveError> {
+    data.archives
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or(ArchiveError::NotRegistered)
+}
+
+/// The entry whose root has the same Windows spelling as `root`.
+fn matching_entry(data: &RegistryData, root: &str) -> Option<usize> {
+    data.archives
+        .iter()
+        .position(|entry| same_name(OsStr::new(&entry.root), OsStr::new(root)))
+}
+
+/// A different spelling of a registered root names the same directory only
+/// when the registered spelling now opens it, as after a case-only rename. In
+/// a case-sensitive directory it can still name a different, live directory.
+fn same_directory(registered: &str, resolved: &Path) -> bool {
+    open_archive(Path::new(registered))
+        .and_then(|archive| resolved_path(&archive))
+        .is_ok_and(|current| current == resolved)
+}
+
+fn committed(commit: Option<Commit>) -> Result<Commit, ArchiveError> {
+    commit.ok_or_else(|| ArchiveError::Failed(io::Error::other("archive registry did not commit")))
 }
 
 fn unpack(current: Option<Record<RegistryData, Revisions>>) -> (RegistryData, Revisions) {
@@ -442,10 +789,6 @@ fn commit_change(
     data.validate()?;
     revisions.registry = revisions.registry.advance(None)?;
     Ok((data, *revisions, revisions.registry))
-}
-
-fn not_registered() -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, "archive is not registered")
 }
 
 fn now_ms() -> u64 {
