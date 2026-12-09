@@ -51,6 +51,47 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The hosted runner's 1024x768 desktop clamps the real-window probes,
+      # which open windows wider than that and resize past the content height.
+      - name: Give the desktop room for real-window probes
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Display {
+              [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+              public struct DEVMODE {
+                  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+                  public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+                  public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+                  public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+                  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+                  public short dmLogPixels;
+                  public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+                  public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+              }
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+              public static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE devMode);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+              public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);
+              public static DEVMODE Current() {
+                  var mode = new DEVMODE();
+                  mode.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+                  if (!EnumDisplaySettings(null, -1, ref mode)) throw new InvalidOperationException("EnumDisplaySettings failed");
+                  return mode;
+              }
+          }
+          '@
+          $mode = [Display]::Current()
+          Write-Host "Display before: $($mode.dmPelsWidth)x$($mode.dmPelsHeight)"
+          $mode.dmPelsWidth = 1920
+          $mode.dmPelsHeight = 1080
+          $mode.dmFields = 0x80000 -bor 0x100000 # DM_PELSWIDTH | DM_PELSHEIGHT
+          $status = [Display]::ChangeDisplaySettings([ref] $mode, 0)
+          if ($status -ne 0) { throw "ChangeDisplaySettings returned $status" }
+          $mode = [Display]::Current()
+          Write-Host "Display after: $($mode.dmPelsWidth)x$($mode.dmPelsHeight)"
       - name: Build and verify native startup and shutdown
         id: smoke
         shell: pwsh
