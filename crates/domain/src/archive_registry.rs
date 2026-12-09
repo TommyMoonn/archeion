@@ -23,7 +23,8 @@ use crate::{
         LAYOUT_V1, NATIVE_METADATA, is_archive_storage_name, open_owned_directory, remove_created,
         same_name,
         windows::{
-            OpenMode, drive_absent, open_archive, open_relative, resolved_path, valid_share,
+            OpenMode, drive_absent, open_archive, open_relative, rename_relative, resolved_path,
+            valid_share,
         },
     },
     durable_commit::{Commit, Revision},
@@ -33,6 +34,8 @@ use crate::{
 };
 
 const REGISTRY: &str = "archives.json";
+/// The registry's store directory in the installation's data directory.
+const STORE: &str = "registry";
 const MAX_REGISTRY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DISPLAY_NAME_CHARS: usize = 255;
 
@@ -90,8 +93,10 @@ fn open_location(root: &Path) -> Result<(File, PathBuf), ArchiveError> {
         .map_err(|error| ArchiveError::Location(unavailable(root, &error)))
 }
 
-/// Why an archive operation was refused or did not complete. Except for
-/// `Incomplete`, nothing was changed.
+/// Why an archive operation was refused or did not complete. The registry is
+/// unchanged. `Incomplete` leaves the new folder behind, and a refused or
+/// failed `register` or `reconnect` can leave the chosen directory's
+/// `.archeion-native` claim, which is idempotent and keeps no registry state.
 #[derive(Debug)]
 pub enum ArchiveError {
     /// A folder or display name that cannot be used.
@@ -329,6 +334,13 @@ fn check_display_name(name: &str) -> Result<(), NameProblem> {
     }
 }
 
+/// Whether `name` can name a new archive folder, as [`create_destination`]
+/// and [`ArchiveRegistry::create`] check it, without touching the
+/// filesystem. Leading whitespace is ignored.
+pub fn validate_folder_name(name: &str) -> Result<(), NameProblem> {
+    check_folder_name(name.trim_start())
+}
+
 /// A new archive folder name that Windows and Archeion accept.
 fn check_folder_name(name: &str) -> Result<(), NameProblem> {
     let units: Vec<u16> = name.encode_utf16().collect();
@@ -489,6 +501,49 @@ impl ArchiveRegistry {
         })
     }
 
+    /// Set an unreadable registry aside and open a new, empty one. Only a
+    /// registry that [`Self::open`] refuses as corrupt (`InvalidData`) or
+    /// unsupported (`Unsupported`) is replaced; any other failure is returned
+    /// and a readable registry opens unchanged with no name. The original
+    /// store directory keeps its bytes under the returned name, beside the
+    /// new one in the installation's data directory (PERS-012).
+    pub fn reset(
+        local_app_data: &Path,
+        installation: Installation,
+    ) -> io::Result<(Self, Option<String>)> {
+        match Self::open(local_app_data, installation) {
+            Ok(registry) => return Ok((registry, None)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::Unsupported
+                ) => {}
+            Err(error) => return Err(error),
+        }
+        let data = open_app_data(local_app_data, installation)?;
+        // Exclusive: another open handle, such as a second process, refuses.
+        let store = open_relative(&data, OsStr::new(STORE), OpenMode::RemoveDirectory)?;
+        let stamp = now_ms();
+        let mut kept = None;
+        for attempt in 0..100u32 {
+            let name = match attempt {
+                0 => format!("{STORE}.unreadable-{stamp}"),
+                _ => format!("{STORE}.unreadable-{stamp}-{attempt}"),
+            };
+            match rename_relative(&store, &data, OsStr::new(&name), false) {
+                Ok(()) => {
+                    kept = Some(name);
+                    break;
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let kept = kept.ok_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists))?;
+        drop(store);
+        Ok((Self::open(local_app_data, installation)?, Some(kept)))
+    }
+
     pub fn read(&self) -> io::Result<Registry> {
         let _access = self.access()?;
         let (data, revisions) = self.current()?;
@@ -497,8 +552,9 @@ impl ArchiveRegistry {
 
     /// Open an existing directory as an archive: register it, or find its
     /// existing entry under any equivalent spelling. The root is validated and
-    /// its native metadata claimed before the registry is written; nothing is
-    /// written for a refused root.
+    /// its native metadata claimed before the registry is written. A refused
+    /// root writes nothing; a refusal or failure after the claim leaves only
+    /// the claim.
     pub fn register(&self, root: &Path) -> Result<Registration, ArchiveError> {
         let _access = self.access()?;
         let (archive, resolved) = open_location(root)?;

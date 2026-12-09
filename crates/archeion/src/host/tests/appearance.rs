@@ -342,7 +342,7 @@ fn system_preview_and_contrast_precedence_reaches_every_window_and_reverts_on_cl
             .copied()
     });
     assert!(Process::spawn(fixture.path(), &identity).exit().success());
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, fixture.path());
     invoke_ready_button(main, "Theme Manager");
     let theme_manager = wait_for("Theme Manager", || {
         process
@@ -406,7 +406,7 @@ fn failed_and_stale_saves_keep_one_saved_theme_and_a_recoverable_preview() {
         std::process::id()
     );
     let mut process = Process::spawn(fixture.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, fixture.path());
     let windows = [manager, main];
     expect_all(&windows, DARK_CANVAS, true, "the missing theme falls back");
 
@@ -463,7 +463,7 @@ fn windows_reduced_motion_overrides_the_animations_preference_without_changing_t
         std::process::id()
     );
     let mut process = Process::spawn(fixture.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, fixture.path());
     let windows = [manager, main];
     let motion = |expected: &str, description| {
         wait_for(description, || {
@@ -501,7 +501,7 @@ fn a_contrast_theme_draws_text_and_keyboard_focus_in_its_system_colors() {
         std::process::id()
     );
     let mut process = Process::spawn(fixture.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let main = open_library(&process, fixture.path());
     let rgb = |color: Color| u32::from_be_bytes([0, color.red, color.green, color.blue]);
     let colors = contrast_colors();
     let [window, text, highlight] = [colors.window, colors.window_text, colors.highlight].map(rgb);
@@ -526,7 +526,6 @@ fn a_contrast_theme_draws_text_and_keyboard_focus_in_its_system_colors() {
         (count(&capture, highlight) >= unfocused + 40).then_some(())
     });
 
-    close(manager);
     close(main);
     assert!(process.exit().success());
 }

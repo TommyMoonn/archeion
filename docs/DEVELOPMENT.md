@@ -528,6 +528,45 @@ can remain in the chosen directory if that write is refused or fails.
   entry and clears it as active. Neither touches the directory.
 - `reveal_target` returns the displayed path of an available archive for the
   host's Explorer launch.
+- `validate_folder_name` applies the folder-name rules of `create` without
+  touching the filesystem, for validation while the user types.
+- `reset` is the recovery for a registry that cannot be opened because its
+  record is damaged (`InvalidData`) or was saved by a newer version
+  (`Unsupported`). It renames the whole `registry/` directory to
+  `registry.unreadable-<ms>` (or `-<ms>-<n>`) beside it, keeping every byte, and
+  opens a new empty registry. A readable registry is opened as it is, and any
+  other failure, such as a held store, is returned without moving anything.
+
+#### Startup and Archive Manager
+
+The host opens preferences and the archive registry together, off the UI
+thread, once per process. A normal launch opens Main with the active archive
+when the startup preference is Open last archive and that archive is
+available; otherwise it opens Archive Manager. An unavailable last archive is
+never presented. Archive Manager lists it with its problem and offers Open,
+Locate folder, Rename and Forget. A damaged or newer registry opens Archive
+Manager with Try again and Start a new list (`reset`); an inaccessible one
+offers Try again only. If preferences cannot be opened, Main reports the
+failure as before.
+
+Archive Manager is one window. Its view emits typed requests and the host runs
+each registry operation on the background executor. A window accepts one
+operation at a time. A successful Open, Open existing folder or Create activates
+the archive, opens or updates Main and then closes Archive Manager. If an added
+archive cannot be activated, it stays in the list to be opened from there.
+Closing Archive Manager before the Library has opened in this process resumes
+startup with the last archive that was available at launch, or exits when there
+was none; locating or rechecking an archive is not a selection. A pending
+archive operation keeps the process alive until its commit settles, and an open
+that settles after startup resumed switches Main to that archive. Until H
+replaces the Main shell, Main also carries the interim D.4 EPUB and folder input
+controls and its EPUB drop target.
+
+In host tests, `ARCHEION_HOST_TEST_ROOT` scripts the Windows picker for
+archive operations and the interim file input: `pick-folder` holds the path to
+return, `pick-cancel` dismisses it and `pick-fail` fails it.
+`hold-archive-<stage>` and `resume-archive-<stage>` hold the `open`, `create`,
+`change`, `reveal` and `store` stages.
 
 ## Tauri reference and website requirements
 

@@ -1,7 +1,7 @@
 //! The window's scroll region and shared scrollbar through native input and
 //! UI Automation (INT-018, INT-019, INT-020, LAY-013, A11Y-003, LAY-014).
 //!
-//! The layout probe shows the production Archive Manager content in a small
+//! The layout probe shows the production Main window content in a small
 //! native window, where it overflows. Distinctive colors let captures find
 //! the scrollbar thumb and the keyboard focus indicator without the
 //! foreground. Pointer, wheel and key input are posted to the probe's own
@@ -43,8 +43,17 @@ const DOWN: usize = 0x28;
 const ESCAPE: usize = 0x1b;
 
 /// The first action, whose position tells how far the content scrolled.
-const FIRST: &str = "Open Archeion";
-const ACTIONS: [&str; 4] = [FIRST, "Open EPUB", "Choose folder", "Paste folder path"];
+const FIRST: &str = "Archive Manager";
+const ACTIONS: [&str; 7] = [
+    FIRST,
+    "Settings",
+    "Theme Manager",
+    "About Archeion",
+    "Open EPUB",
+    "Choose folder",
+    "Paste folder path",
+];
+const CHOOSE: &str = "Choose folder";
 /// The probe's failure for Copy folder path: long copy that wraps at the
 /// content's width.
 const FAILURE: &str = "Could not open C:\\Users\\Reader\\Documents\\Archives\\\
@@ -204,7 +213,7 @@ fn the_window_scrollbar_drags_pages_and_scrolls_by_wheel_and_keys_to_the_actual_
     let start = shown.bounds(FIRST);
     // A folder chosen from the keyboard lengthens the content. Home, which
     // the focused button leaves alone, scrolls the window to the top.
-    for _ in 0..3 {
+    for _ in 0..6 {
         press(shown.window, TAB);
     }
     press(shown.window, ENTER);
@@ -360,7 +369,7 @@ fn keyboard_focus_below_the_bottom_scrolls_into_view_at_enlarged_text() {
     let start = shown.top();
     let client = shown.client();
     assert!(
-        shown.bounds(ACTIONS[3])[1] > client[3],
+        shown.bounds(ACTIONS[6])[1] > client[3],
         "the last action fits without scrolling"
     );
 
@@ -387,7 +396,7 @@ fn keyboard_focus_below_the_bottom_scrolls_into_view_at_enlarged_text() {
     shown.expect_scrolled("Home", start, 0.);
 
     // Assistive technology shows a control without moving focus to it.
-    with_named_element(shown.window, ACTIONS[2], |element| unsafe {
+    with_named_element(shown.window, CHOOSE, |element| unsafe {
         let item: IUIAutomationScrollItemPattern =
             element.GetCurrentPatternAs(UIA_ScrollItemPatternId).ok()?;
         item.ScrollIntoView().ok()
@@ -395,10 +404,10 @@ fn keyboard_focus_below_the_bottom_scrolls_into_view_at_enlarged_text() {
     // Focus would move while the action is handled, before the frame that
     // shows the control, so the capture after it is drawn shows the result.
     wait_for("Choose folder shown", || {
-        shown.visible(shown.bounds(ACTIONS[2])).then_some(())
+        shown.visible(shown.bounds(CHOOSE)).then_some(())
     });
     let capture = wait_for("a capture", || capture(shown.window));
-    let choose = shown.bounds(ACTIONS[2]);
+    let choose = shown.bounds(CHOOSE);
     let rect = RECT {
         left: shown.physical(choose[0] - client[0]) as i32,
         top: shown.physical(choose[1] - client[1]) as i32,

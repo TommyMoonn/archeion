@@ -461,6 +461,64 @@ fn corrupt_unsupported_and_inconsistent_registries_are_refused_unchanged() {
 }
 
 #[test]
+fn reset_sets_an_unreadable_registry_aside_and_never_a_readable_one() {
+    let fixture = fixture();
+    let root = fixture.archives.join("Library");
+    fs::create_dir(&root).unwrap();
+    let registry = open(&fixture.app_data);
+    registry.register(&root).unwrap();
+    drop(registry);
+    let path = store_path(&fixture.app_data);
+    let store = path.parent().unwrap().to_path_buf();
+    let data = store.parent().unwrap().to_path_buf();
+    let valid = fs::read(&path).unwrap();
+    let archive = tree(&root);
+
+    // A readable registry is opened as it is.
+    let (registry, kept) =
+        ArchiveRegistry::reset(&fixture.app_data, Installation::Installed).unwrap();
+    assert_eq!(kept, None);
+    assert_eq!(registry.read().unwrap().archives().len(), 1);
+    drop(registry);
+    assert_eq!(fs::read(&path).unwrap(), valid);
+
+    let newer = String::from_utf8(valid.clone())
+        .unwrap()
+        .replacen(r#""version":2"#, r#""version":9"#, 1)
+        .into_bytes();
+    for unreadable in [b"{ not json".to_vec(), newer] {
+        fs::write(&path, &unreadable).unwrap();
+        let before = tree(&store);
+        let (registry, kept) =
+            ArchiveRegistry::reset(&fixture.app_data, Installation::Installed).unwrap();
+        let kept = kept.expect("the unreadable registry is set aside");
+        assert!(kept.starts_with("registry.unreadable-"), "{kept}");
+        // The original store keeps every byte under its new name.
+        assert_eq!(tree(&data.join(&kept)), before);
+        assert!(registry.read().unwrap().archives().is_empty());
+        // The new store works and the archive itself is untouched.
+        registry.register(&root).unwrap();
+        drop(registry);
+        assert_eq!(tree(&root), archive);
+        assert_eq!(open(&fixture.app_data).read().unwrap().archives().len(), 1);
+    }
+
+    // Another failure is returned without moving anything.
+    fs::write(&path, b"{ not json").unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS opens the directory.
+        .open(&store)
+        .unwrap();
+    let listing = fs::read_dir(&data).unwrap().count();
+    assert!(ArchiveRegistry::reset(&fixture.app_data, Installation::Installed).is_err());
+    drop(held);
+    assert_eq!(fs::read_dir(&data).unwrap().count(), listing);
+    assert_eq!(fs::read(&path).unwrap(), b"{ not json");
+}
+
+#[test]
 fn concurrent_registration_of_one_directory_creates_one_entry() {
     let fixture = fixture();
     let root = fixture.archives.join("Shared");

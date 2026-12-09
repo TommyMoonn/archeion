@@ -46,7 +46,7 @@ fn ctrl_comma(window: HWND) {
 }
 
 /// Requests a view delivered under `name`, including refused requests.
-fn requests(root: &Path, name: &str) -> usize {
+pub(super) fn requests(root: &Path, name: &str) -> usize {
     fs::read(root.join(format!("{name}-activations"))).map_or(0, |log| log.len())
 }
 
@@ -61,8 +61,11 @@ fn open_settings_runs_from_its_shortcut_and_button_only_where_available() {
     let mut process = Process::spawn(root.path(), &identity);
 
     // Archive Manager offers no configurable commands. Input arrives in
-    // order, so once Tab and Enter open Main from its first control, the
-    // window has handled the shortcut before them.
+    // order, so once Tab and Enter open an archive from its first control,
+    // Open existing folder, the window has handled the shortcut before them.
+    let library = root.path().join("Library");
+    fs::create_dir(&library).unwrap();
+    fs::write(root.path().join("pick-folder"), library.to_str().unwrap()).unwrap();
     let manager = wait_for("Archive Manager", || {
         process
             .windows(WindowKind::ArchiveManager.title())
@@ -76,8 +79,14 @@ fn open_settings_runs_from_its_shortcut_and_button_only_where_available() {
             .flat_map(|&key| [keyboard(key, 0, 0), keyboard(key, 0, KEYEVENTF_KEYUP)]),
     );
     send(manager, input);
-    let main = wait_for("Main from Archive Manager", || {
+    let main = wait_for("Main from the opened archive", || {
         process.windows(WindowKind::Main.title()).first().copied()
+    });
+    wait_for("Archive Manager closed after opening", || {
+        (!process
+            .windows(WindowKind::ArchiveManager.title())
+            .contains(&manager))
+        .then_some(())
     });
     assert_eq!(requests(root.path(), SETTINGS), 0);
     assert!(process.windows(WindowKind::Settings.title()).is_empty());
@@ -120,8 +129,17 @@ fn open_settings_runs_from_its_shortcut_and_button_only_where_available() {
     });
 
     // While Main waits to close for its placement write, neither its
-    // shortcut nor its button opens a window. Archive Manager stays open, so
+    // shortcut nor its button opens a window. Archive Manager is open, so
     // the application itself is not closing.
+    invoke_ready_button(main, WindowKind::ArchiveManager.title());
+    let manager = wait_for("Archive Manager from the Library", || {
+        process
+            .windows(WindowKind::ArchiveManager.title())
+            .first()
+            .copied()
+    });
+    // Normal activation brings the Library forward again for its shortcut.
+    assert!(Process::spawn(root.path(), &identity).exit().success());
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
     // Main stays in its deferred close for the rest of this test.
     fs::write(root.path().join("hold-close-deadline"), []).unwrap();

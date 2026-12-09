@@ -37,6 +37,7 @@ use super::*;
 
 mod accessibility;
 mod appearance;
+mod archives;
 mod choices;
 mod commands;
 mod controls;
@@ -107,6 +108,30 @@ pub(super) fn record_activation(name: &str) {
     }
 }
 
+/// A scripted Windows picker: `pick-folder` holds the path it returns,
+/// `pick-cancel` dismisses it and `pick-fail` fails to show it. Each file is
+/// consumed by one pick, and the pick is recorded as `picker-activations`.
+pub(super) fn scripted_pick() -> Option<io::Result<Option<PathBuf>>> {
+    let root = PathBuf::from(std::env::var_os(TEST_ROOT)?);
+    record_activation("picker");
+    let script = |name: &str| {
+        let path = root.join(name);
+        let text = fs::read_to_string(&path).ok()?;
+        fs::remove_file(&path).ok()?;
+        Some(text)
+    };
+    if let Some(folder) = script("pick-folder") {
+        return Some(Ok(Some(PathBuf::from(folder))));
+    }
+    if script("pick-cancel").is_some() {
+        return Some(Ok(None));
+    }
+    if script("pick-fail").is_some() {
+        return Some(Err(io::Error::other("scripted picker failure")));
+    }
+    None
+}
+
 pub(super) fn record_placement_write_completion() {
     if let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from)
         && root.join("hold-placement-write").exists()
@@ -124,8 +149,8 @@ fn child() {
     // selects this entry point and the remaining Windows argv are ours.
     let args = std::env::args_os().skip_while(|arg| arg != "--").skip(2);
     let result = Request::from_args(args).and_then(|request| {
-        run(&identity, request, move || {
-            PreferencesStore::open(&root, Installation::Development)
+        run(&identity, request, Installation::Development, move || {
+            Ok(root)
         })
     });
     if let Err(error) = result {
@@ -188,14 +213,7 @@ fn first_main_close_times_out_and_reports_a_late_placement_failure() {
         .unwrap();
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
     let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
-    close(manager);
-    wait_for("only Main remains", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
+    let main = open_library(&process, root.path());
     let bounds = outer_bounds(main);
     let moved = RECT {
         left: bounds.left + 8,
@@ -261,7 +279,7 @@ fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, P
     let identity = format!("com.archeion.native.test.{case}.{}", std::process::id());
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
     let process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, root.path());
     invoke_ready_button(main, "Settings");
     let settings = wait_for("Settings window", || {
         process
@@ -314,7 +332,7 @@ fn settings_write_survives_closing_and_reopening_its_origin() {
     );
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
     let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, root.path());
     invoke_ready_button(main, "Settings");
     let settings = wait_for("first Settings window", || {
         process
@@ -377,7 +395,7 @@ fn reopened_settings_shows_a_failure_after_its_origin_closed() {
     let good = fs::read(&record).unwrap();
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
     let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, root.path());
     invoke_ready_button(main, "Settings");
     let settings = wait_for("first Settings window", || {
         process
@@ -438,7 +456,7 @@ fn reopened_about_tracks_the_previous_window_operation_until_it_settles() {
     );
     fs::write(root.path().join("hold-website"), []).unwrap();
     let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, root.path());
     invoke_ready_button(main, "About Archeion");
     let about = wait_for("first About window", || {
         process.windows(WindowKind::About.title()).first().copied()
@@ -678,12 +696,7 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
             .first()
             .copied()
     });
-    press(manager, 0x09);
-    press(manager, 0x0d);
-    let main = wait_for("the later main shell", || {
-        owner.windows(WindowKind::Main.title()).first().copied()
-    });
-    close(manager);
+    let main = select_archive(owner, manager, root.path());
     close(first);
     wait_for("the first Reader to close", || {
         owner.windows(&first_title).is_empty().then_some(())
@@ -836,7 +849,7 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
         .unwrap();
 
     let mut owner = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&owner);
+    let (manager, main) = open_main(&owner, root.path());
     let default = wait_for("a visible native caption on a recovered Main", || {
         let mut caption = TITLEBARINFO {
             cbSize: std::mem::size_of::<TITLEBARINFO>() as u32,
@@ -919,7 +932,7 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     assert!(owner.exit().success());
 
     let mut owner = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&owner);
+    let (manager, main) = open_main(&owner, root.path());
     let before = work_area(main);
     let before_dpi = unsafe { GetDpiForWindow(main) };
     let work = other_work_area(before).unwrap_or(before);
@@ -974,7 +987,7 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     assert!(owner.exit().success());
 
     let mut owner = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&owner);
+    let (manager, main) = open_main(&owner, root.path());
     wait_for("saved maximized state across restarts", || {
         (unsafe { IsZoomed(main) } != 0).then_some(())
     });
@@ -1015,7 +1028,8 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     wait_for("maximized Main before opening Settings", || {
         (unsafe { IsZoomed(main) } != 0).then_some(())
     });
-    press(main, 0x09);
+    // Opening Archive Manager from Main left focus on its button, so one Tab
+    // reaches Settings.
     press(main, 0x09);
     press(main, 0x0d);
     let settings = wait_for("Settings", || {
@@ -1119,19 +1133,57 @@ fn with_named_element<T>(
     })
 }
 
-fn open_main(owner: &Process) -> (HWND, HWND) {
-    let manager = wait_for("Archive Manager", || {
+/// The Library with the disposable `Library` archive: opened through the
+/// first-run Archive Manager, or directly once it is the usable last archive.
+/// No control in Main has been used.
+fn open_library(owner: &Process, root: &Path) -> HWND {
+    let first = wait_for("Archive Manager or Main", || {
+        let manager = owner.windows(WindowKind::ArchiveManager.title());
+        let main = owner.windows(WindowKind::Main.title());
+        match (manager.first(), main.first()) {
+            (Some(&manager), _) => Some(Ok(manager)),
+            (None, Some(&main)) => Some(Err(main)),
+            (None, None) => None,
+        }
+    });
+    match first {
+        Ok(manager) => select_archive(owner, manager, root),
+        Err(main) => main,
+    }
+}
+
+/// The Library and then Archive Manager opened from it, so a test has both
+/// windows. Opening Archive Manager leaves Main's focus on its button.
+fn open_main(owner: &Process, root: &Path) -> (HWND, HWND) {
+    let main = open_library(owner, root);
+    invoke_ready_button(main, WindowKind::ArchiveManager.title());
+    let manager = wait_for("Archive Manager from the Library", || {
         owner
             .windows(WindowKind::ArchiveManager.title())
             .first()
             .copied()
     });
-    press(manager, 0x09);
-    press(manager, 0x0d);
-    let main = wait_for("Main", || {
+    (manager, main)
+}
+
+/// Opens the disposable `Library` folder in `root` through Archive Manager's
+/// Open existing folder action and the scripted picker. Archive Manager
+/// closes once the Library presents the archive.
+fn select_archive(owner: &Process, manager: HWND, root: &Path) -> HWND {
+    let library = root.join("Library");
+    fs::create_dir_all(&library).unwrap();
+    fs::write(root.join("pick-folder"), library.to_str().unwrap()).unwrap();
+    invoke_ready_button(manager, "Open existing folder…");
+    let main = wait_for("Main presenting the archive", || {
         owner.windows(WindowKind::Main.title()).first().copied()
     });
-    (manager, main)
+    wait_for("Archive Manager closes after opening", || {
+        (!owner
+            .windows(WindowKind::ArchiveManager.title())
+            .contains(&manager))
+        .then_some(())
+    });
+    main
 }
 
 fn system_command(hwnd: HWND, command: u32) {
@@ -1278,18 +1330,8 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
         (unsafe { IsIconic(manager) } == 0).then_some(())
     });
     assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
-    press(manager, 0x09);
-    press(manager, 0x0d);
-    let main = wait_for("the main shell requested by Archive Manager", || {
-        owner.windows(WindowKind::Main.title()).first().copied()
-    });
-    close(manager);
-    wait_for("Archive Manager close", || {
-        owner
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
+    let main = select_archive(owner, manager, root.path());
+    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
     assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
     press(main, 0x09); // Tab to the Archive Manager action.
     press(main, 0x09); // Tab to Settings and open it through the view.
@@ -1348,14 +1390,16 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
     assert_eq!(fs::read(&settings).unwrap(), b"{broken");
     fs::remove_file(settings).expect("remove only disposable corrupt input");
 
+    // Recovered preferences open the usable last archive (ARC-006).
     let mut restarted = Process::spawn(root.path(), &identity);
-    let manager = wait_for("the recovered Archive Manager", || {
+    let main = wait_for("the recovered Library", || {
+        restarted.windows(WindowKind::Main.title()).first().copied()
+    });
+    assert!(
         restarted
             .windows(WindowKind::ArchiveManager.title())
-            .first()
-            .copied()
-    });
-    assert!(restarted.windows(WindowKind::Main.title()).is_empty());
-    close(manager);
+            .is_empty()
+    );
+    close(main);
     assert!(restarted.exit().success());
 }

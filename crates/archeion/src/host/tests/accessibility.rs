@@ -42,8 +42,7 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
     );
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
     let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
-    close(manager);
+    let main = open_library(&process, root.path());
     invoke_ready_button(main, "Settings");
     let settings = wait_for("Settings window", || {
         process
@@ -184,8 +183,7 @@ fn a_utility_window_takes_focus_and_returns_it_to_its_invoking_control() {
     let root = tempfile::tempdir().unwrap();
     let identity = format!("com.archeion.native.test.a11y-focus.{}", std::process::id());
     let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
-    close(manager);
+    let main = open_library(&process, root.path());
     in_foreground(main);
     // Tab follows the visible order. Wait for the painted tree first and for
     // each step, so no key arrives before the frame registers its tab stops.
@@ -220,7 +218,7 @@ fn about_and_archive_manager_name_the_product_in_text_beside_a_decorative_logo()
         std::process::id()
     );
     let mut process = Process::spawn(fixture.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, fixture.path());
     invoke_ready_button(main, "About Archeion");
     let about = wait_for("About window", || {
         process.windows(WindowKind::About.title()).first().copied()

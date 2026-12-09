@@ -3,12 +3,16 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 use domain::preferences::{ShortcutCommand, ShortcutContext};
 use epub::Publication;
 use gpui::{
-    App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+    App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder,
 };
 use ui::{Availability, ButtonVariant, Control, FocusModality, Scroll, Typography};
 
-use crate::commands::{Dispatch, dispatch_commands};
+use crate::{
+    archive_manager::{ActiveArchive, ArchiveManager, ArchiveStore},
+    commands::{Dispatch, dispatch_commands},
+};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
@@ -32,13 +36,16 @@ impl WindowKind {
 }
 
 pub enum WindowContent {
-    Workspace,
-    StartupFailed,
-    ArchiveManager {
+    /// The Main window's shell until H replaces it with the Library. It
+    /// presents the active archive and carries the interim D.4 file input.
+    Workspace {
+        archive: Option<ActiveArchive>,
         input: fn(FileInput, &mut Window, &mut App),
         drop_bounds: EpubDropBounds,
         input_busy: bool,
     },
+    StartupFailed,
+    ArchiveManager(ArchiveStore),
     Settings {
         startup: &'static str,
         scan_on_startup: bool,
@@ -121,6 +128,7 @@ pub struct HostWindow {
     placement_error: Option<&'static str>,
     file_controls: Option<FileControls>,
     website: Option<WebsiteControl>,
+    archive_manager: Option<Entity<ArchiveManager>>,
 }
 
 struct WebsiteControl {
@@ -137,13 +145,12 @@ impl HostWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let destinations: &[WindowKind] = match content {
-            WindowContent::Workspace => &[
+            WindowContent::Workspace { .. } => &[
                 WindowKind::ArchiveManager,
                 WindowKind::Settings,
                 WindowKind::ThemeManager,
                 WindowKind::About,
             ],
-            WindowContent::ArchiveManager { .. } => &[WindowKind::Main],
             _ => &[],
         };
         let utilities = destinations
@@ -153,8 +160,16 @@ impl HostWindow {
             .collect();
         let navigation = cx.focus_handle();
         window.focus(&navigation, cx);
+        let modality = FocusModality::default();
+        let archive_manager = match &content {
+            WindowContent::ArchiveManager(store) => {
+                let store = store.clone();
+                Some(cx.new(|cx| ArchiveManager::new(store, &modality, window, cx)))
+            }
+            _ => None,
+        };
         Self {
-            file_controls: if let WindowContent::ArchiveManager { input_busy, .. } = &content {
+            file_controls: if let WindowContent::Workspace { input_busy, .. } = &content {
                 Some(FileControls {
                     focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
                     folder: None,
@@ -186,9 +201,25 @@ impl HostWindow {
             content,
             open,
             navigation,
-            modality: FocusModality::default(),
+            modality,
             scroll: Scroll::default(),
             utilities,
+            archive_manager,
+        }
+    }
+
+    /// The Archive Manager this window presents, if it is that window.
+    pub fn archive_manager(&self) -> Option<&Entity<ArchiveManager>> {
+        self.archive_manager.as_ref()
+    }
+
+    /// Presents the active archive in the Main window.
+    pub fn set_archive(&mut self, active: Option<ActiveArchive>, cx: &mut Context<Self>) {
+        if let WindowContent::Workspace { archive, .. } = &mut self.content
+            && *archive != active
+        {
+            *archive = active;
+            cx.notify();
         }
     }
 
@@ -220,7 +251,7 @@ impl HostWindow {
         }
         controls.busy = true;
         controls.drop_hover = false;
-        if let WindowContent::ArchiveManager { drop_bounds, .. } = &self.content {
+        if let WindowContent::Workspace { drop_bounds, .. } = &self.content {
             drop_bounds.set(None);
         }
         cx.notify();
@@ -264,7 +295,7 @@ impl HostWindow {
     fn command_context(&self) -> Option<ShortcutContext> {
         match self.content {
             // The Main window is the Library until H replaces this shell.
-            WindowContent::Workspace | WindowContent::StartupFailed => {
+            WindowContent::Workspace { .. } | WindowContent::StartupFailed => {
                 Some(ShortcutContext::Library)
             }
             WindowContent::Settings { .. } => Some(ShortcutContext::Settings),
@@ -336,7 +367,11 @@ impl Render for HostWindow {
         // The host installs the theme before opening any window.
         let theme = cx.global::<ui::Theme>().clone();
         let text = match &self.content {
-            WindowContent::Workspace | WindowContent::ArchiveManager { .. } => "No archive is open.".into(),
+            WindowContent::Workspace { archive, .. } => match archive {
+                Some(archive) => archive.path.display().to_string(),
+                None => "No archive is open.".into(),
+            },
+            WindowContent::ArchiveManager(_) => String::new(),
             WindowContent::StartupFailed => {
                 "Archeion could not load preferences. Restore access to the preferences and reopen Archeion.".into()
             }
@@ -348,10 +383,17 @@ impl Render for HostWindow {
             WindowContent::About { version, .. } => format!("Version {version}"),
             WindowContent::Standalone(_) => "Reading is unavailable in this build.".into(),
         };
-        // About and Archive Manager open with the product identity (DSN-007).
+        // About opens with the product identity (DSN-007); Archive Manager
+        // presents its own.
         let logo = match self.content {
             WindowContent::About { .. } => Some(ui::layout::ABOUT_LOGO),
-            WindowContent::ArchiveManager { .. } => Some(ui::layout::ARCHIVE_MANAGER_LOGO),
+            _ => None,
+        };
+        let archive_name = match &self.content {
+            WindowContent::Workspace {
+                archive: Some(archive),
+                ..
+            } => Some(archive.name.clone()),
             _ => None,
         };
         let open = self.open;
@@ -382,10 +424,13 @@ impl Render for HostWindow {
             .flex()
             .flex_col()
             .gap_4()
-            // Long copy keeps a readable line length in a wide window (TYP-016).
-            .when_some(body.measure(&theme, window), |content, measure| {
-                content.max_w(measure)
-            })
+            // Long copy keeps a readable line length in a wide window
+            // (TYP-016). Archive Manager lays out its own columns.
+            .when_some(
+                body.measure(&theme, window)
+                    .filter(|_| self.archive_manager.is_none()),
+                |content, measure| content.max_w(measure),
+            )
             .children(logo.map(|logo| {
                 div()
                     .flex()
@@ -403,23 +448,24 @@ impl Render for HostWindow {
                             .child(PRODUCT),
                     )
             }))
-            .child(gpui::text!(id = "window-message", text))
+            .children(archive_name.map(|name| {
+                div()
+                    .id("archive-name")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label(name.clone())
+                    .typography(ui::TypeRole::PageTitle.style(), &theme)
+                    .child(name)
+            }))
+            .when(self.archive_manager.is_none(), |content| {
+                content.child(gpui::text!(id = "window-message", text))
+            })
+            .children(self.archive_manager.clone())
             .children(self.utilities.iter().map(|(kind, focus)| {
                 let kind = *kind;
-                let label = if kind == WindowKind::Main {
-                    "Open Archeion"
-                } else {
-                    kind.title()
-                };
-                // Opening the Library is Archive Manager's one primary action
-                // (CMP-006); the interim shell's other actions are secondary.
-                let variant = if kind == WindowKind::Main {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                };
+                let label = kind.title();
                 button(
-                    variant,
+                    ButtonVariant::Secondary,
                     label,
                     label,
                     focus,
@@ -430,7 +476,7 @@ impl Render for HostWindow {
                 )
             }))
             .children(self.file_controls.iter().filter_map(|controls| {
-                let WindowContent::ArchiveManager {
+                let WindowContent::Workspace {
                     input, drop_bounds, ..
                 } = &self.content
                 else {

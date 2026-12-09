@@ -13,7 +13,6 @@ use windows_sys::{
 
 pub use domain::archive_storage::{LEGACY_APPLICATION_ID, NATIVE_APPLICATION_ID};
 pub use domain::preferences::Installation;
-use domain::preferences::PreferencesStore;
 
 /// Describes paths without opening or validating the filesystem destinations.
 /// A storage opener must validate the actual targets before it writes.
@@ -37,10 +36,11 @@ impl AppStoragePaths {
     }
 }
 
-/// Open preferences from the platform anchor, keeping path descriptions out of
-/// the write authorization path.
-pub fn open_preferences(installation: Installation) -> io::Result<PreferencesStore> {
-    PreferencesStore::open(&known_folder(&FOLDERID_LocalAppData)?, installation)
+/// The platform anchor that the preference and archive stores open and
+/// validate themselves, keeping path descriptions out of the write
+/// authorization path.
+pub fn local_app_data() -> io::Result<PathBuf> {
+    known_folder(&FOLDERID_LocalAppData)
 }
 
 /// Resolve the independent Tauri recovery source without opening it.

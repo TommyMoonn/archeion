@@ -10,7 +10,7 @@ use std::{
 
 use archeion::{appearance::Appearance, system_appearance::SystemAppearance};
 use domain::preferences::{
-    PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
+    Installation, PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
 };
 use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, DisplayId, Global, QuitMode, Task, Window,
@@ -22,6 +22,7 @@ use crate::activation::{ExternalFile, Failure, FileIdentity, Request};
 use crate::instance::{Instance, Launch};
 use crate::window_geometry::{Geometry, TextScale, configure_dpi};
 
+mod archives;
 mod file_input;
 
 #[cfg(test)]
@@ -37,6 +38,7 @@ struct PendingClose {
 struct Services {
     store: Arc<PreferencesStore>,
     preferences: Preferences,
+    archives: archives::Archives,
 }
 
 struct Host {
@@ -51,6 +53,12 @@ struct Host {
     website_owner: Option<WindowId>,
     picker_owner: Option<WindowId>,
     archive_drop: Option<(WindowId, Task<()>)>,
+    /// Archive operations that have not settled. The process waits for them
+    /// before it exits (DAM-010).
+    archive_work: usize,
+    /// Whether the Library has opened in this process. Until it has, closing
+    /// Archive Manager resumes startup with a usable last archive or exits.
+    launched: bool,
     exiting: bool,
     text_scale: f32,
     text_scale_task: Option<Task<()>>,
@@ -71,7 +79,8 @@ impl Host {
 pub(crate) fn run(
     identity: &str,
     request: Request,
-    open_preferences: impl FnOnce() -> io::Result<PreferencesStore> + Send + 'static,
+    installation: Installation,
+    local_app_data: impl FnOnce() -> io::Result<PathBuf> + Send + 'static,
 ) -> io::Result<()> {
     let Launch::Primary(instance, requests) = Instance::acquire(identity, &request)? else {
         return Ok(());
@@ -90,11 +99,16 @@ pub(crate) fn run(
         // Every text field shares these editing keys (A11Y-006).
         ui::bind_text_input_keys(cx);
         let services = cx.background_spawn(async move {
-            let store = open_preferences()?;
+            let local_app_data = local_app_data()?;
+            let store = PreferencesStore::open(&local_app_data, installation)?;
             let preferences = store.read()?;
+            // An unreadable archive list is reported in Archive Manager,
+            // which offers its recovery (PERS-012).
+            let archives = archives::Archives::open(local_app_data, installation);
             Ok(Services {
                 store: Arc::new(store),
                 preferences,
+                archives,
             })
         });
         cx.on_window_closed(window_closed).detach();
@@ -136,6 +150,8 @@ pub(crate) fn run(
                     website_owner: None,
                     picker_owner: None,
                     archive_drop: None,
+                    archive_work: 0,
+                    launched: false,
                     exiting: false,
                     text_scale: 1.0,
                     text_scale_task: None,
@@ -150,13 +166,7 @@ pub(crate) fn run(
             });
             match request {
                 Request::Normal => {
-                    // With no selected archive, Archive Manager owns normal startup.
-                    let destination = if initialized {
-                        WindowKind::ArchiveManager
-                    } else {
-                        WindowKind::Main
-                    };
-                    let opened = cx.update(|cx| open(destination, None, cx));
+                    let opened = cx.update(|cx| open(startup_destination(cx), None, cx));
                     started_in_app.set(Some(if initialized && opened {
                         Ok(())
                     } else {
@@ -246,7 +256,7 @@ fn window_closed(cx: &mut App, closed: WindowId) {
 
 fn quit_if_settled(cx: &mut App) {
     let host = cx.global::<Host>();
-    if host.exiting && !host.placement_busy && cx.windows().is_empty() {
+    if host.exiting && !host.placement_busy && host.archive_work == 0 && cx.windows().is_empty() {
         cx.quit();
     }
 }
@@ -277,10 +287,52 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
             return false;
         }
         file_input::release_epub_drop(window, cx);
+        let resume = resumes_startup(id, cx);
         // WM_CLOSE can destroy the HWND before GPUI reports logical closure.
         retire_window(cx, id);
+        if resume {
+            cx.global_mut::<Host>().exiting = false;
+            cx.defer(|cx| {
+                if !open(WindowKind::Main, None, cx) {
+                    cx.global_mut::<Host>().exiting = true;
+                    quit_if_settled(cx);
+                }
+            });
+        }
         true
     });
+}
+
+/// Closing Archive Manager before the Library has opened completes startup
+/// with the usable last archive, if there is one; otherwise Archeion exits
+/// without a Library (ARC-008, DAM-010).
+fn resumes_startup(closing: WindowId, cx: &App) -> bool {
+    let host = cx.global::<Host>();
+    !host.launched
+        && host
+            .windows
+            .get(&WindowKind::ArchiveManager)
+            .is_some_and(|manager| manager.window_id() == closing)
+        && host
+            .services
+            .as_ref()
+            .is_ok_and(|services| services.archives.active.is_some())
+}
+
+/// The window a normal launch presents: the Library with the usable last
+/// archive when the startup preference asks for it, otherwise Archive
+/// Manager (ARC-006). Without preferences, Main reports the failure.
+fn startup_destination(cx: &App) -> WindowKind {
+    match &cx.global::<Host>().services {
+        Ok(services)
+            if services.preferences.startup_behavior == StartupBehavior::OpenLastArchive
+                && services.archives.active.is_some() =>
+        {
+            WindowKind::Main
+        }
+        Ok(_) => WindowKind::ArchiveManager,
+        Err(_) => WindowKind::Main,
+    }
 }
 
 fn start_text_scale(cx: &mut App) {
@@ -499,8 +551,7 @@ impl OpenOrigin {
             Self::Warm(deadline) => check_warm_activation(cx, Some(deadline)),
             Self::Selection(owner)
                 if !cx.global::<Host>().closing()
-                    && cx.global::<Host>().windows.get(&WindowKind::ArchiveManager)
-                        == Some(&owner) =>
+                    && cx.global::<Host>().windows.get(&WindowKind::Main) == Some(&owner) =>
             {
                 Ok(())
             }
@@ -616,12 +667,10 @@ fn focus_startup_window(cx: &mut App) -> bool {
         open(WindowKind::Main, None, cx);
         return false;
     }
-    let destination =
-        if host.windows.is_empty() || host.windows.contains_key(&WindowKind::ArchiveManager) {
-            WindowKind::ArchiveManager
-        } else {
-            WindowKind::Main
-        };
+    let destination = [WindowKind::Main, WindowKind::ArchiveManager]
+        .into_iter()
+        .find(|kind| host.windows.contains_key(kind))
+        .unwrap_or_else(|| startup_destination(cx));
     open(destination, None, cx)
 }
 
@@ -645,7 +694,12 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         .ok()
         .and_then(|services| services.preferences.window_placement);
     let content = match (kind, services) {
-        (WindowKind::Main, Ok(_)) => WindowContent::Workspace,
+        (WindowKind::Main, Ok(services)) => WindowContent::Workspace {
+            archive: services.archives.active.clone(),
+            input: file_input::request_file_input,
+            drop_bounds: Default::default(),
+            input_busy: host.file_input_owner.is_some(),
+        },
         (WindowKind::Main, Err(_)) => WindowContent::StartupFailed,
         (WindowKind::Settings, Ok(services)) => WindowContent::Settings {
             startup: match services.preferences.startup_behavior {
@@ -658,11 +712,9 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
             placement_error: host.placement_error,
             change_window_setting,
         },
-        (WindowKind::ArchiveManager, Ok(_)) => WindowContent::ArchiveManager {
-            input: file_input::request_file_input,
-            drop_bounds: Default::default(),
-            input_busy: host.file_input_owner.is_some(),
-        },
+        (WindowKind::ArchiveManager, Ok(services)) => {
+            WindowContent::ArchiveManager(services.archives.store.clone())
+        }
         (WindowKind::ThemeManager, Ok(_)) => WindowContent::ThemeManager,
         (WindowKind::About, Ok(_)) => WindowContent::About {
             version: env!("CARGO_PKG_VERSION"),
@@ -676,7 +728,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         ..Default::default()
     };
     let drop_bounds = match &content {
-        WindowContent::ArchiveManager { drop_bounds, .. } => Some(Rc::clone(drop_bounds)),
+        WindowContent::Workspace { drop_bounds, .. } => Some(Rc::clone(drop_bounds)),
         _ => None,
     };
     match cx.open_window(options, |window, cx| {
@@ -700,9 +752,14 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         cx.new(|cx| HostWindow::new(content, request_window, window, cx))
     }) {
         Ok(handle) => {
-            cx.global_mut::<Host>().windows.insert(kind, handle);
+            let host = cx.global_mut::<Host>();
+            host.windows.insert(kind, handle);
+            host.launched |= kind == WindowKind::Main;
             if let Some(bounds) = drop_bounds {
                 file_input::track_epub_drop(handle, bounds, cx);
+            }
+            if kind == WindowKind::ArchiveManager {
+                archives::attach(handle, cx);
             }
             if kind == WindowKind::Settings && cx.global::<Host>().placement_prompt {
                 project_settings(cx);

@@ -1,5 +1,6 @@
 //! Native feature views and window roots.
 
+pub mod archive_manager;
 mod commands;
 mod host_window;
 

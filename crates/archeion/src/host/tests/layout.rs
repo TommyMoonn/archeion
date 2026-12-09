@@ -1,7 +1,7 @@
 //! Adaptive window content under resizing and text scaling (LAY-012,
 //! LAY-014, LAY-015, LAY-016, TYP-015, TYP-016, TYP-017).
 //!
-//! A probe process shows the production Archive Manager content in a real
+//! A probe process shows the production Main window content in a real
 //! native window at a given Windows text scale. The test resizes the window
 //! between a narrow and a large size, changes the content and the text scale
 //! while it is shown, and reads the content's bounds through UI Automation in
@@ -27,8 +27,11 @@ pub(super) const THUMB: u32 = 0x208060;
 pub(super) const ACTIVE_THUMB: u32 = 0x806020;
 const SCALE: &str = "ARCHEION_LAYOUT_PROBE_SCALE";
 const ENLARGED: f32 = 1.5;
-const ACTIONS: [&str; 4] = [
-    "Open Archeion",
+const ACTIONS: [&str; 7] = [
+    "Archive Manager",
+    "Settings",
+    "Theme Manager",
+    "About Archeion",
     "Open EPUB",
     "Choose folder",
     "Paste folder path",
@@ -98,7 +101,8 @@ fn probe() {
             cx.open_window(options, |window, cx| {
                 window.set_window_title(PROBE);
                 apply_text_scale(window, scale);
-                let content = WindowContent::ArchiveManager {
+                let content = WindowContent::Workspace {
+                    archive: None,
                     input,
                     drop_bounds: Default::default(),
                     input_busy: false,
@@ -365,9 +369,9 @@ fn window_content_reflows_scrolls_and_stays_stable_under_resizing_and_text_scale
         items.push(("the failure", status));
         assert_contained(&case, client, &items, scale);
         // The selected folder action slots keep the action rhythm.
-        let gap = before[3][1] - before[2][3];
+        let gap = before[6][1] - before[5][3];
         assert!(
-            (folder_actions[0][1] - before[3][3] - gap).abs() <= TOLERANCE,
+            (folder_actions[0][1] - before[6][3] - gap).abs() <= TOLERANCE,
             "{case}: the folder actions do not occupy their reserved slot"
         );
 
@@ -412,11 +416,12 @@ fn text_scale_changes_relayout_without_losing_focus_or_content() {
     let shown = Shown::open(1.);
     shown.resize(640., 560.);
     // Keyboard only, so focus never depends on the desktop foreground: Tab
-    // from the window to Choose folder (after Open Archeion and Open EPUB),
+    // from the window to Choose folder (after the four utilities and Open
+    // EPUB),
     // select a folder, then Tab to the paste action. The probe answers the
     // paste action by toggling enlarged text, as a Windows text-size change
     // does.
-    for _ in 0..3 {
+    for _ in 0..6 {
         press(shown.window, 0x09);
     }
     press(shown.window, 0x0d);

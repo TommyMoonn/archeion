@@ -66,7 +66,7 @@ pub(super) fn request_file_input(input: FileInput, window: &mut Window, cx: &mut
             if host.closing() || host.file_input_owner.is_some() {
                 return None;
             }
-            let owner = *host.windows.get(&WindowKind::ArchiveManager)?;
+            let owner = *host.windows.get(&WindowKind::Main)?;
             if owner.window_id() != id {
                 return None;
             }
@@ -143,7 +143,7 @@ pub(super) fn request_file_input(input: FileInput, window: &mut Window, cx: &mut
         cx.update(|cx| {
             let host = cx.global_mut::<Host>();
             host.file_input_owner = None;
-            if let Some(current) = host.windows.get(&WindowKind::ArchiveManager).copied() {
+            if let Some(current) = host.windows.get(&WindowKind::Main).copied() {
                 let result = if current == owner {
                     result
                 } else {
@@ -162,17 +162,33 @@ async fn pick_input(
     folder: Option<PathBuf>,
     cx: &mut AsyncApp,
 ) -> FileInputResult {
+    #[cfg(test)]
+    if let Some(scripted) = super::tests::scripted_pick() {
+        return match scripted {
+            Ok(Some(path)) if matches!(kind, Picker::Epub) => {
+                open_selected_epub(path, owner, cx).await
+            }
+            Ok(Some(path)) => validate_selected_folder(path),
+            Ok(None) => FileInputResult::Cancelled,
+            Err(error) => input_failure("Could not open the Windows picker. Try again.", &error),
+        };
+    }
     let handle = cx.update(|cx| {
         let hwnd = owner
             .update(cx, |_, window, _| hwnd(window).map(|hwnd| hwnd as isize))
             .map_err(io::Error::other)??;
+        // One Windows picker at a time; another window's picker keeps its
+        // claim, so neither window can close under its picker.
+        if cx.global::<Host>().picker_owner.is_some() {
+            return Err(io::Error::other("Another picker is open"));
+        }
         cx.global_mut::<Host>().picker_owner = Some(owner.window_id());
         Ok::<_, io::Error>(hwnd)
     });
     let selection = match handle {
         Ok(handle) => {
             let result = native_input::pick(handle, kind, folder).await;
-            cx.update(|cx| cx.global_mut::<Host>().picker_owner = None);
+            cx.update(|cx| super::archives::release_picker(owner.window_id(), cx));
             result
         }
         Err(error) => Err(error),
