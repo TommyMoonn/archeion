@@ -54,6 +54,7 @@ impl std::error::Error for UnsupportedSchemaVersion {}
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum StoreKind {
+    Books,
     Preferences,
     Reading,
     Registry,
@@ -62,6 +63,7 @@ pub(crate) enum StoreKind {
 impl StoreKind {
     fn directory(self) -> &'static str {
         match self {
+            Self::Books => "books",
             Self::Preferences | Self::Reading => "records",
             Self::Registry => "registry",
         }

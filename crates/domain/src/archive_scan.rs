@@ -10,6 +10,7 @@ use std::{
     fmt,
     fs::File,
     io,
+    os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -20,12 +21,14 @@ use std::{
 };
 
 use epub::SourceMetadata;
+use serde::{Deserialize, Serialize};
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN},
     Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT,
         FILE_ATTRIBUTE_SYSTEM, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+        GetVolumeInformationByHandleW,
     },
 };
 
@@ -34,7 +37,7 @@ use crate::{
         is_archive_storage_name, same_name,
         windows::{DirectoryEntry, open_at, read_directory},
     },
-    operation_targets::{ArchiveTargets, validate_name},
+    operation_targets::{ArchiveTargets, Identity, file_id, validate_name},
 };
 
 /// Hard limit on folder nesting below the archive root. Discovery holds one
@@ -46,6 +49,10 @@ pub const MAX_INSPECTIONS: usize = 4;
 /// EPUBs waiting for an inspector. A queued EPUB keeps its folder open.
 const QUEUED_EPUBS: usize = 64;
 const NAME_SURROGATE: u32 = 0x2000_0000;
+// The volume keeps a file's ID for its lifetime, across renames and moves
+// (FILE_SUPPORTS_OPEN_BY_FILE_ID). FAT volumes derive IDs from the directory
+// entry instead, so a moved file changes ID and a new file can reuse one.
+const STABLE_FILE_IDS: u32 = 0x0100_0000;
 
 /// The folders and EPUB files found under an archive root. Paths are relative
 /// to the root and sorted.
@@ -56,6 +63,7 @@ pub struct ArchiveScan {
     /// Entries this scan found but did not examine or follow, sorted by path.
     pub issues: Vec<ScanIssue>,
     pub work: ScanWork,
+    pub(crate) archive: Identity,
 }
 
 impl ArchiveScan {
@@ -76,7 +84,19 @@ pub struct ScannedBook {
     pub bytes: u64,
     /// Last write time as a Windows FILETIME.
     pub modified: i64,
+    /// Present when the volume keeps file IDs stable and the file could be opened.
+    pub file: Option<FileKey>,
     pub inspection: Inspection,
+}
+
+/// A file's identity on its volume. It survives renames and moves within the
+/// volume but not a copy. An overwrite in place keeps it, so it identifies the
+/// file, not the publication.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileKey {
+    pub volume: u64,
+    pub id: [u8; 16],
 }
 
 #[derive(Debug)]
@@ -139,6 +159,8 @@ impl std::error::Error for ScanError {}
 /// scan reads only; it never changes the archive.
 pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan, ScanError> {
     let root = archive.open_root().map_err(ScanError::Unavailable)?;
+    // A scan never leaves the root's volume: mount points are links.
+    let stable_ids = stable_file_ids(&root);
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
         .min(MAX_INSPECTIONS);
@@ -151,7 +173,7 @@ pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan
         for _ in 0..workers {
             let finished = finished.clone();
             let (queue, counters) = (&queue, &counters);
-            scope.spawn(move || inspect_queued(queue, &finished, cancel, counters));
+            scope.spawn(move || inspect_queued(queue, &finished, cancel, counters, stable_ids));
         }
         drop(finished);
         let mut discovery = Discovery {
@@ -186,10 +208,11 @@ pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan
     for ((path, bytes, modified), outcome) in found.into_iter().zip(outcomes) {
         // Every queued EPUB yields an outcome unless the scan was cancelled.
         match outcome {
-            Some(Outcome::Inspected(inspection)) => books.push(ScannedBook {
+            Some(Outcome::Inspected { file, inspection }) => books.push(ScannedBook {
                 path,
                 bytes,
                 modified,
+                file,
                 inspection,
             }),
             Some(Outcome::Removed) => {}
@@ -211,7 +234,27 @@ pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan
             inspected: counters.inspected.load(Ordering::Acquire),
             peak_inspections: counters.peak_inspections.load(Ordering::Acquire),
         },
+        archive: archive.identity(),
     })
+}
+
+fn stable_file_ids(root: &File) -> bool {
+    let mut flags = 0;
+    // SAFETY: The handle is open for the call, and every optional buffer is
+    // null with a zero size.
+    let queried = unsafe {
+        GetVolumeInformationByHandleW(
+            root.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    queried != 0 && flags & STABLE_FILE_IDS != 0
 }
 
 /// An EPUB to open relative to its folder and inspect.
@@ -222,7 +265,10 @@ struct Job {
 }
 
 enum Outcome {
-    Inspected(Inspection),
+    Inspected {
+        file: Option<FileKey>,
+        inspection: Inspection,
+    },
     /// Removed after it was listed.
     Removed,
 }
@@ -395,7 +441,7 @@ impl Discovery<'_> {
 }
 
 /// `path` is `ancestor` or below it, comparing names as Windows does.
-fn within(path: &Path, ancestor: &Path) -> bool {
+pub(crate) fn within(path: &Path, ancestor: &Path) -> bool {
     let mut names = path.components();
     ancestor.components().all(|expected| {
         names
@@ -415,6 +461,7 @@ fn inspect_queued(
     finished: &mpsc::Sender<(usize, Outcome)>,
     cancel: &AtomicBool,
     counters: &Counters,
+    stable_ids: bool,
 ) {
     loop {
         let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
@@ -426,7 +473,7 @@ fn inspect_queued(
         }
         let now = counters.inspections.fetch_add(1, Ordering::AcqRel) + 1;
         counters.peak_inspections.fetch_max(now, Ordering::AcqRel);
-        let outcome = open_and_inspect(&job);
+        let outcome = open_and_inspect(&job, stable_ids);
         counters.inspections.fetch_sub(1, Ordering::AcqRel);
         counters.inspected.fetch_add(1, Ordering::AcqRel);
         if finished.send((job.index, outcome)).is_err() {
@@ -435,7 +482,7 @@ fn inspect_queued(
     }
 }
 
-fn open_and_inspect(job: &Job) -> Outcome {
+fn open_and_inspect(job: &Job, stable_ids: bool) -> Outcome {
     // Writers are excluded while the package is read; renames and deletions are not.
     let opened = open_at(
         &job.folder,
@@ -448,10 +495,19 @@ fn open_and_inspect(job: &Job) -> Outcome {
     let file = match opened {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Outcome::Removed,
-        Err(error) => return Outcome::Inspected(Inspection::Unreadable(error.kind())),
+        Err(error) => {
+            return Outcome::Inspected {
+                file: None,
+                inspection: Inspection::Unreadable(error.kind()),
+            };
+        }
     };
+    let key = stable_ids
+        .then(|| file_id(&file).ok())
+        .flatten()
+        .map(|(volume, id)| FileKey { volume, id });
     // The inspection consumes the file, so its handle closes before the outcome is reported.
-    Outcome::Inspected(match epub::inspect_open_metadata(file) {
+    let inspection = match epub::inspect_open_metadata(file) {
         Ok(metadata) => Inspection::Metadata(Box::new(metadata)),
         Err(error) => {
             // An operating system read failure is not evidence that the EPUB is
@@ -466,5 +522,9 @@ fn open_and_inspect(job: &Job) -> Outcome {
                 None => Inspection::Invalid(format!("{error:#}")),
             }
         }
-    })
+    };
+    Outcome::Inspected {
+        file: key,
+        inspection,
+    }
 }

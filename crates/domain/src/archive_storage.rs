@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     ffi::OsStr,
     fs::File,
     io::{self, Read, Write},
@@ -6,7 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+use windows_sys::Win32::Globalization::{
+    CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringOrdinal,
+};
 
 pub(crate) mod windows;
 
@@ -43,13 +46,24 @@ pub(crate) fn same_name(left: &OsStr, right: &OsStr) -> bool {
     }
     let left: Vec<u16> = left.encode_wide().collect();
     let right: Vec<u16> = right.encode_wide().collect();
+    compare_names(&left, &right) == Some(Ordering::Equal)
+}
+
+/// Order UTF-16 names or relative paths as Windows compares them, ignoring
+/// case. The order is total and agrees with [`same_name`]. `None` only for a
+/// length beyond what Windows accepts.
+pub(crate) fn compare_names(left: &[u16], right: &[u16]) -> Option<Ordering> {
     let (Ok(left_len), Ok(right_len)) = (i32::try_from(left.len()), i32::try_from(right.len()))
     else {
-        return false;
+        return None;
     };
     // SAFETY: Both buffers are readable for the supplied lengths.
-    (unsafe { CompareStringOrdinal(left.as_ptr(), left_len, right.as_ptr(), right_len, 1) })
-        == CSTR_EQUAL
+    match unsafe { CompareStringOrdinal(left.as_ptr(), left_len, right.as_ptr(), right_len, 1) } {
+        CSTR_LESS_THAN => Some(Ordering::Less),
+        CSTR_EQUAL => Some(Ordering::Equal),
+        CSTR_GREATER_THAN => Some(Ordering::Greater),
+        _ => None,
+    }
 }
 
 #[derive(Debug)]

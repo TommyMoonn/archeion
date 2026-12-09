@@ -40,7 +40,7 @@ const CACHE: &str = "cache";
 const SEPARATORS: [u16; 2] = [b'\\' as u16, b'/' as u16];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Identity {
+pub(crate) struct Identity {
     volume: u64,
     file: [u8; 16],
     created: i64,
@@ -92,6 +92,11 @@ impl ArchiveTargets {
 
     pub fn inspect_epub(&self, path: &Path) -> io::Result<AuthorizedExisting> {
         self.inspect(path, Kind::Epub)
+    }
+
+    /// The selected directory's identity, which binds results to this archive.
+    pub(crate) fn identity(&self) -> Identity {
+        self.identity
     }
 
     pub(crate) fn open_metadata(&self) -> io::Result<File> {
@@ -677,13 +682,19 @@ fn check_changeable(basic: &FILE_BASIC_INFO, standard: &FILE_STANDARD_INFO) -> i
 }
 
 fn file_identity(file: &File, created: i64) -> io::Result<Identity> {
-    let mut info = FILE_ID_INFO::default();
-    query(file, FileIdInfo, &mut info)?;
+    let (volume, file) = file_id(file)?;
     Ok(Identity {
-        volume: info.VolumeSerialNumber,
-        file: info.FileId.Identifier,
+        volume,
+        file,
         created,
     })
+}
+
+/// The volume serial number and 128-bit file ID of an open file.
+pub(crate) fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
+    let mut info = FILE_ID_INFO::default();
+    query(file, FileIdInfo, &mut info)?;
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
 }
 
 fn basic_info(file: &File) -> io::Result<FILE_BASIC_INFO> {

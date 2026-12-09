@@ -7,6 +7,8 @@ pub mod archive_scan;
 #[cfg(windows)]
 pub mod archive_storage;
 #[cfg(windows)]
+pub mod book_catalog;
+#[cfg(windows)]
 pub mod durable_commit;
 #[cfg(windows)]
 pub mod operation_targets;

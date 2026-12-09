@@ -600,6 +600,64 @@ release build:
 cargo test --locked --release -p domain --test archive_scan measures_scan_workloads -- --ignored --nocapture
 ```
 
+On a volume that keeps file IDs stable across renames, which includes NTFS and
+ReFS but not FAT, each scanned EPUB also carries its volume serial number and
+128-bit file ID.
+
+#### Book identity
+
+`domain::book_catalog::BookCatalog` owns each archive's book IDs. Reading
+records and other archive data are keyed by them. The catalog is the versioned
+record `books/books.json` under the native metadata directory, in the store
+format described above, with store name `books`. It is bounded at 64 MiB. Each
+entry holds a random ID of the form `book-` followed by 32 lowercase hex
+digits, the path relative to the archive root with `\` separators, a
+`detached` flag, an optional pending move destination, the file ID, size and
+last write time, the package identifier, title and author, and the time the
+book was first listed. A path is a JSON string, or an array of UTF-16 code
+units when a name is not valid Unicode. The `generation` revision advances
+with every change to the catalog.
+
+Read `generation()` before scanning, then pass it with the scan to `publish`.
+If the catalog changed in between, or the scan or generation belongs to another
+archive, `publish` returns `Stale` and writes nothing. Each scanned EPUB keeps
+a known ID on the first of these that applies:
+
+1. It is where a pending application move expected it, with the same file ID,
+   or the same size and write time where IDs are unavailable.
+2. It has the record's file ID, and no other scanned EPUB or record has that ID.
+3. It is at the record's path. Windows rules for case apply, and names that
+   differ only by case are told apart by their exact spelling.
+4. The record's old place was examined, and either the package identifier is
+   unique among both the scanned EPUBs and the records and the titles do not
+   differ, or the size and write time are unique on both sides and the file
+   name or the title and author match.
+
+A file whose identifier contradicts the record never keeps its ID. Without an
+identifier on both sides, a different title contradicts. Titles compare after
+trimming and lowercasing only, so a rewrite into another Unicode normal form
+also differs. A file that could not be read keeps its association and the
+record's evidence. Every other EPUB becomes a new book.
+
+A known book not found is `Missing` when its place was examined. It is
+`Unavailable` when its place was not examined, or when two names there differ
+only by case and neither is spelled as recorded. It is `Replaced` when another
+publication holds its path. A replaced record is detached, so it no longer
+claims the path, and it can return only through step 4. A missing or replaced
+record also drops its file ID, which the volume may reuse. Records are never
+removed by a scan.
+
+Call `expect_move(from, to)` before an application rename or move of a book or
+folder. An accepted reconciliation finds each affected book at either path,
+and the move stays pending until the book is found at its destination. The
+move owner settles a failed move; G.5 provides no cancel operation yet.
+
+Measure reconciliation of 50, 500 and 2,000 EPUBs in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_catalog measures_reconciliation -- --ignored --nocapture
+```
+
 ## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:
