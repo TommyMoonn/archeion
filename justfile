@@ -9,6 +9,10 @@ default:
 run:
     cargo run --locked -p archeion; exit $LASTEXITCODE
 
+# Open the shared component gallery with mock data.
+gallery:
+    cargo run --locked -p archeion --example gallery; exit $LASTEXITCODE
+
 # Build the native workspace.
 build:
     cargo build --locked --workspace; exit $LASTEXITCODE

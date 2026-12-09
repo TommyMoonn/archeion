@@ -274,7 +274,7 @@ const DARK: BuiltinPalette = BuiltinPalette {
         c(0x8FBF9D), // success
         c(0xD8B46D), // warning
         c(0xE07D9D), // error
-        c(0x80B6A8), // info
+        c(0x82A9E0), // info
     ],
     background: c(0x0B0B0C),
     surface: c(0x1A1A1B),
@@ -307,7 +307,7 @@ const LIGHT: BuiltinPalette = BuiltinPalette {
         c(0x477B58), // success
         c(0x8A641F), // warning
         c(0xA64B68), // error
-        c(0x2D7F78), // info
+        c(0x3C67A6), // info
     ],
     background: c(0xF8F9F8),
     surface: c(0xECEDEC),

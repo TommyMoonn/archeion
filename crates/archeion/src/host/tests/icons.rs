@@ -6,11 +6,10 @@
 
 use domain::preferences::{IconFamily, ThemeSelection};
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, TitlebarOptions, Toggled, Window, WindowBounds,
-    WindowOptions, div, px, size,
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
 };
-use ui::{Control, FocusModality, IconRole};
+use ui::{Availability, Control, FocusModality, IconRole};
 use windows::Win32::UI::Accessibility::{
     IUIAutomationTogglePattern, ToggleState_On, UIA_TogglePatternId,
 };
@@ -60,6 +59,7 @@ pub(in crate::host) fn open_icon_specimen(cx: &mut App) {
     };
     cx.open_window(options, |_, cx| {
         cx.new(|cx| Specimen {
+            root: cx.focus_handle(),
             focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             modality: FocusModality::default(),
         })
@@ -68,6 +68,7 @@ pub(in crate::host) fn open_icon_specimen(cx: &mut App) {
 }
 
 struct Specimen {
+    root: FocusHandle,
     focus: [FocusHandle; CONTROLS.len()],
     modality: FocusModality,
 }
@@ -77,44 +78,58 @@ impl Render for Specimen {
         let theme = cx.global::<ui::Theme>().clone();
         let button = |index: usize| {
             let (label, role) = CONTROLS[index];
-            let button = ui::icon_button(
-                Control {
-                    id: label,
-                    label: label.into(),
-                    description: None,
-                    focus: &self.focus[index],
-                    unavailable: (label == "Save").then_some("Nothing to save."),
+            let control = Control {
+                id: label,
+                label: label.into(),
+                description: None,
+                focus: &self.focus[index],
+                availability: if label == "Save" {
+                    Availability::Unavailable("Nothing to save.")
+                } else {
+                    Availability::Available
                 },
-                role,
-                &theme,
-                &self.modality,
-                window,
-                move |_, _| record_activation(label),
-            );
+            };
+            let activate = move |_: &mut Window, _: &mut App| record_activation(label);
             if label == FAVORITE {
-                button.aria_toggled(Toggled::True)
+                ui::icon_toggle(
+                    control,
+                    role,
+                    true,
+                    &theme,
+                    &self.modality,
+                    window,
+                    activate,
+                )
             } else {
-                button
+                ui::icon_button(control, role, &theme, &self.modality, window, activate)
             }
         };
         self.modality
-            .track(div().id("specimen"))
+            .track(div().id("specimen"), &self.root)
             .size_full()
             .flex()
             .flex_col()
             .gap_4()
             .p_6()
-            .bg(theme.canvas)
-            .text_color(theme.text)
+            .bg(theme.colors.canvas)
+            .text_color(theme.colors.text)
             // The shown family, so the test knows which frame it inspects.
             .child(gpui::text!(id = "icon-family", theme.icons.name()))
-            .child(div().flex().gap_2().children((0..3).map(button)))
+            // One line of controls with nothing below it: an assistive
+            // technology focuses Delete before invoking it, and the keyboard
+            // tooltip that follows (CMP-023) must not cover another glyph.
             .child(
                 div()
-                    .id("reader-toolbar")
                     .flex()
-                    .gap_2()
-                    .children((3..CONTROLS.len()).map(button)),
+                    .gap_8()
+                    .child(div().flex().gap_2().children((0..3).map(button)))
+                    .child(
+                        div()
+                            .id("reader-toolbar")
+                            .flex()
+                            .gap_2()
+                            .children((3..CONTROLS.len()).map(button)),
+                    ),
             )
     }
 }

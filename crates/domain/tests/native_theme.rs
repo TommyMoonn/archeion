@@ -25,7 +25,7 @@ const SHARED: &[(&str, &str, &str)] = &[
     ("success", "#8FBF9D", "#477B58"),
     ("warning", "#D8B46D", "#8A641F"),
     ("error", "#E07D9D", "#A64B68"),
-    ("info", "#80B6A8", "#2D7F78"),
+    ("info", "#82A9E0", "#3C67A6"),
 ];
 
 const PUBLICATION: &[(&str, &str, &str)] = &[

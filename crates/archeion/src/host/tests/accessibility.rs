@@ -97,7 +97,7 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
     let status = with_status(settings, |name, live| {
         (!name.is_empty()).then_some((name, live))
     });
-    assert_eq!(status, ("Saving window settings…".to_owned(), Polite));
+    assert_eq!(status, ("Saving window settings".to_owned(), Polite));
 
     // While the write is pending the switch keeps focus and its committed
     // state, and refuses automation, keyboard and pointer input.
@@ -386,7 +386,7 @@ fn with_status<T>(window: HWND, mut check: impl FnMut(String, LiveSetting) -> Op
 }
 
 /// Posts a left click at the centre of a named control, in client coordinates.
-fn click(window: HWND, label: &str) {
+pub(super) fn click(window: HWND, label: &str) {
     // SAFETY: Both UI Automation and the conversion below use physical pixels.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mut point = with_named_element(window, label, |element| unsafe {

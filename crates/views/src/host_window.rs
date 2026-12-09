@@ -1,11 +1,14 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
+use domain::preferences::{ShortcutCommand, ShortcutContext};
 use epub::Publication;
 use gpui::{
     App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
-use ui::{Control, FocusModality, Typography};
+use ui::{Availability, ButtonVariant, Control, FocusModality, Scroll, Typography};
+
+use crate::commands::{Dispatch, dispatch_commands};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
@@ -109,9 +112,10 @@ impl StandaloneSource {
 
 pub struct HostWindow {
     content: WindowContent,
-    open: fn(WindowKind, &mut Window, &mut App),
+    open: fn(WindowKind, &mut Window, &mut App) -> bool,
     navigation: FocusHandle,
     modality: FocusModality,
+    scroll: Scroll,
     utilities: Vec<(WindowKind, FocusHandle)>,
     window_settings: Option<[FocusHandle; 2]>,
     placement_error: Option<&'static str>,
@@ -128,7 +132,7 @@ struct WebsiteControl {
 impl HostWindow {
     pub fn new(
         content: WindowContent,
-        open: fn(WindowKind, &mut Window, &mut App),
+        open: fn(WindowKind, &mut Window, &mut App) -> bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -183,6 +187,7 @@ impl HostWindow {
             open,
             navigation,
             modality: FocusModality::default(),
+            scroll: Scroll::default(),
             utilities,
         }
     }
@@ -255,6 +260,46 @@ impl HostWindow {
         cx.notify();
     }
 
+    /// The command context of windows that support configurable commands.
+    fn command_context(&self) -> Option<ShortcutContext> {
+        match self.content {
+            // The Main window is the Library until H replaces this shell.
+            WindowContent::Workspace | WindowContent::StartupFailed => {
+                Some(ShortcutContext::Library)
+            }
+            WindowContent::Settings { .. } => Some(ShortcutContext::Settings),
+            WindowContent::Standalone(_) => Some(ShortcutContext::Reader),
+            WindowContent::ArchiveManager { .. }
+            | WindowContent::ThemeManager
+            | WindowContent::About { .. } => None,
+        }
+    }
+
+    /// Runs a command through the operation its visible control uses. A
+    /// command without an operation in this build leaves its key unhandled.
+    fn run_command(
+        &mut self,
+        command: ShortcutCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Dispatch {
+        match command {
+            ShortcutCommand::OpenSettings => match self.content {
+                // Settings needs the preferences that failed to load.
+                WindowContent::StartupFailed => Dispatch::Refused,
+                _ if (self.open)(WindowKind::Settings, window, cx) => Dispatch::Ran,
+                _ => Dispatch::Refused,
+            },
+            ShortcutCommand::OpenQuickActions
+            | ShortcutCommand::FocusSearch
+            | ShortcutCommand::ToggleSidebar
+            | ShortcutCommand::ToggleBookNavigation
+            | ShortcutCommand::ToggleAnnotations
+            | ShortcutCommand::ToggleBookmark
+            | ShortcutCommand::ToggleReaderSettings => Dispatch::Unhandled,
+        }
+    }
+
     pub fn set_placement_settings(
         &mut self,
         remember: bool,
@@ -276,7 +321,13 @@ impl HostWindow {
     }
 }
 
-const BUSY: Option<&str> = Some("Unavailable while an operation is in progress.");
+fn available_unless(busy: bool) -> Availability {
+    if busy {
+        Availability::Unavailable("Unavailable while an operation is in progress.")
+    } else {
+        Availability::Available
+    }
+}
 /// The in-app product name is text, never the README wordmark (DSN-007).
 const PRODUCT: &str = "Archeion";
 
@@ -305,7 +356,8 @@ impl Render for HostWindow {
         };
         let open = self.open;
         let modality = &self.modality;
-        let button = |id: &'static str,
+        let button = |variant: ButtonVariant,
+                      id: &'static str,
                       label: &'static str,
                       focus: &FocusHandle,
                       busy: bool,
@@ -316,8 +368,9 @@ impl Render for HostWindow {
                     label: label.into(),
                     description: None,
                     focus,
-                    unavailable: BUSY.filter(|_| busy),
+                    availability: available_unless(busy),
                 },
+                variant,
                 &theme,
                 modality,
                 window,
@@ -358,12 +411,22 @@ impl Render for HostWindow {
                 } else {
                     kind.title()
                 };
+                // Opening the Library is Archive Manager's one primary action
+                // (CMP-006); the interim shell's other actions are secondary.
+                let variant = if kind == WindowKind::Main {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                };
                 button(
+                    variant,
                     label,
                     label,
                     focus,
                     false,
-                    Box::new(move |window, cx| open(kind, window, cx)),
+                    Box::new(move |window, cx| {
+                        open(kind, window, cx);
+                    }),
                 )
             }))
             .children(self.file_controls.iter().filter_map(|controls| {
@@ -393,7 +456,7 @@ impl Render for HostWindow {
                                 .border_2()
                                 .rounded(ui::layout::radius::CONTROL)
                                 .border_color(if controls.drop_hover {
-                                    theme.focus
+                                    theme.colors.focus
                                 } else {
                                     gpui::transparent_black()
                                 })
@@ -412,6 +475,7 @@ impl Render for HostWindow {
                                     .left_0(),
                                 )
                                 .child(button(
+                                    ButtonVariant::Secondary,
                                     "open-epub",
                                     "Open EPUB",
                                     epub,
@@ -426,6 +490,7 @@ impl Render for HostWindow {
                                 })),
                         )
                         .child(button(
+                            ButtonVariant::Secondary,
                             "choose-folder",
                             "Choose folder",
                             folder,
@@ -433,6 +498,7 @@ impl Render for HostWindow {
                             action(|| FileInput::PickFolder),
                         ))
                         .child(button(
+                            ButtonVariant::Secondary,
                             "paste-folder",
                             "Paste folder path",
                             paste,
@@ -443,6 +509,7 @@ impl Render for HostWindow {
                             div()
                                 .children(controls.folder.is_some().then(|| {
                                     button(
+                                        ButtonVariant::Secondary,
                                         "copy-folder",
                                         "Copy folder path",
                                         copy,
@@ -461,6 +528,7 @@ impl Render for HostWindow {
                             div()
                                 .children(controls.folder.is_some().then(|| {
                                     button(
+                                        ButtonVariant::Secondary,
                                         "show-folder",
                                         "Open in Explorer",
                                         show,
@@ -492,6 +560,7 @@ impl Render for HostWindow {
                 Some(
                     div()
                         .child(button(
+                            ButtonVariant::Secondary,
                             "open-website",
                             "Open Archeion website",
                             &website.focus,
@@ -527,7 +596,7 @@ impl Render for HostWindow {
                                     "Restores the previous window layout when supported.",
                                 ),
                                 focus: toggle,
-                                unavailable: BUSY.filter(|_| placement_busy),
+                                availability: available_unless(placement_busy),
                             },
                             remember_placement,
                             &theme,
@@ -536,31 +605,41 @@ impl Render for HostWindow {
                             move |_, cx| change_window_setting(WindowSetting::ToggleRemember, cx),
                         ))
                         .child(button(
+                            ButtonVariant::Secondary,
                             "reset-placement",
                             "Reset window",
                             reset,
                             placement_busy,
                             Box::new(move |_, cx| change_window_setting(WindowSetting::Reset, cx)),
                         ))
-                        .child(ui::status(
-                            "window-setting-feedback",
-                            self.placement_error
-                                .or(placement_busy.then_some("Saving window settings…"))
-                                .map(Into::into),
-                            &theme,
-                        )),
+                        .child(
+                            ui::status(
+                                "window-setting-feedback",
+                                self.placement_error.map(Into::into),
+                                &theme,
+                            )
+                            // The pending write is announced, never shown:
+                            // its controls keep their labels and stay
+                            // unavailable until it settles (STATE-016,
+                            // STATE-031, COPY-011).
+                            .when(placement_busy && self.placement_error.is_none(), |status| {
+                                status.aria_label("Saving window settings")
+                            }),
+                        ),
                 )
             }));
         // The native caption frames the window; the content below it is the
         // window's single scroll owner (LAY-001, LAY-012).
-        modality
-            .track(div().id("host-window"))
-            .track_focus(&self.navigation)
+        let root = modality.track(div().id("host-window"), &self.navigation);
+        let root = match self.command_context() {
+            Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
+            None => root,
+        };
+        let root = root
             .tab_group()
             .size_full()
-            .overflow_y_scroll()
-            .bg(theme.canvas)
-            .text_color(theme.text)
+            .bg(theme.colors.canvas)
+            .text_color(theme.colors.text)
             .typography(body, &theme)
             .p(theme.density.content_inset())
             .on_key_down(|event, window, cx| {
@@ -572,8 +651,8 @@ impl Render for HostWindow {
                     }
                     cx.stop_propagation();
                 }
-            })
-            .child(content)
+            });
+        ui::scroll_area(root, &self.scroll, &theme, modality, content)
     }
 }
 

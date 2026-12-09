@@ -16,8 +16,8 @@ use domain::{
         Density, IconFamily, PreferenceChange, Preferences, PreferencesStore, ThemeSelection,
     },
     theme::{
-        BuiltinTheme, Color, EffectiveAppearance, Role, SystemTheme, ThemeCandidate,
-        resolve_appearance,
+        BuiltinTheme, Color, DerivedRole, EffectiveAppearance, ResolvedTheme, Role, SystemTheme,
+        ThemeCandidate, resolve_appearance,
     },
 };
 use gpui::{App, AppContext, Global, Window, WindowId};
@@ -490,20 +490,9 @@ fn ui_theme(
     reduced_motion: bool,
 ) -> ui::Theme {
     let fonts = &presentation.fonts;
-    let color = |color: Color| -> gpui::Hsla {
-        gpui::rgba(u32::from_be_bytes([
-            color.red,
-            color.green,
-            color.blue,
-            color.alpha,
-        ]))
-        .into()
-    };
     ui::Theme {
         dark: effective.theme.base() == BuiltinTheme::Dark,
-        canvas: color(effective.theme.role(Role::Canvas)),
-        text: color(effective.theme.role(Role::Text)),
-        focus: color(effective.theme.role(Role::Focus)),
+        colors: palette(&effective.theme),
         // Windows reduced motion applies even when Animations is on.
         animate: presentation.animations && !reduced_motion,
         icons: presentation.icons,
@@ -511,6 +500,126 @@ fn ui_theme(
         interface: fonts.interface.family.clone(),
         display: fonts.display.family.clone(),
         monospace: fonts.monospace.clone(),
+    }
+}
+
+fn hsla(color: Color) -> gpui::Hsla {
+    gpui::rgba(u32::from_be_bytes([
+        color.red,
+        color.green,
+        color.blue,
+        color.alpha,
+    ]))
+    .into()
+}
+
+/// The control roles of a resolved theme, after the reference tokens
+/// (`tokens.css`, `built-in-palettes.css`, `forced-colors.css`).
+pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
+    let role = |role: Role| theme.role(role);
+    let derived = |role: DerivedRole| theme.derived(role);
+    // A pressed fill is its hover fill moved slightly toward another role.
+    let pressed = |fill: Color, toward: Color| fill.mix(toward, 0.12);
+    let deep = role(Role::CanvasDeep);
+    let tone = |text: Color, fill: DerivedRole, line: DerivedRole| ui::ToneColors {
+        text: hsla(text),
+        fill: hsla(derived(fill)),
+        line: hsla(derived(line)),
+    };
+    let colors = ui::Palette {
+        canvas: hsla(role(Role::Canvas)),
+        text: hsla(role(Role::Text)),
+        text_strong: hsla(role(Role::TextStrong)),
+        muted: hsla(role(Role::Muted)),
+        focus: hsla(role(Role::Focus)),
+        line: hsla(role(Role::LineStrong)),
+        quiet_line: gpui::transparent_black(),
+        hover: hsla(role(Role::SurfaceHover)),
+        pressed: hsla(pressed(role(Role::SurfaceHover), role(Role::Text))),
+        selected: hsla(derived(DerivedRole::Selected)),
+        selected_text: hsla(role(Role::Text)),
+        accent: hsla(role(Role::Accent)),
+        accent_strong: hsla(role(Role::AccentStrong)),
+        accent_pressed: hsla(pressed(role(Role::AccentStrong), deep)),
+        accent_soft: hsla(derived(DerivedRole::AccentSoft)),
+        accent_border: hsla(derived(DerivedRole::AccentBorder)),
+        // The reference paints canvasDeep here, under 4.5:1 on the Light
+        // accent; the surface role passes in both built-in palettes (CLR-019).
+        on_accent: hsla(role(Role::Surface)),
+        danger: hsla(derived(DerivedRole::Danger)),
+        danger_strong: hsla(derived(DerivedRole::DangerStrong)),
+        danger_pressed: hsla(pressed(derived(DerivedRole::DangerStrong), deep)),
+        on_danger: hsla(role(Role::Surface)),
+        field: hsla(role(Role::Surface)),
+        error: hsla(derived(DerivedRole::ErrorStrong)),
+        track: hsla(deep),
+        raised: hsla(role(Role::SurfaceRaised)),
+        raised_text: hsla(role(Role::TextStrong)),
+        divider: hsla(role(Role::Line)),
+        popup: hsla(role(Role::SurfaceRaised)),
+        dialog: hsla(role(Role::Surface)),
+        box_line: hsla(role(Role::MutedSoft)),
+        box_fill: hsla(if theme.base() == BuiltinTheme::Dark {
+            role(Role::LineStrong)
+        } else {
+            role(Role::Surface)
+        }),
+        disabled: hsla(derived(DerivedRole::DisabledText)),
+        // Status tones: the text of each moves toward the strong text, as
+        // error text does, to stay legible on its fill while keeping the
+        // hue of its fill and boundary.
+        info: tone(
+            role(Role::Info).mix(role(Role::TextStrong), 0.2),
+            DerivedRole::InfoSoft,
+            DerivedRole::InfoBorder,
+        ),
+        success: tone(
+            role(Role::Success).mix(role(Role::TextStrong), 0.2),
+            DerivedRole::SuccessSoft,
+            DerivedRole::SuccessBorder,
+        ),
+        warning: tone(
+            role(Role::Warning).mix(role(Role::TextStrong), 0.2),
+            DerivedRole::WarningSoft,
+            DerivedRole::WarningBorder,
+        ),
+        failure: tone(
+            derived(DerivedRole::ErrorStrong),
+            DerivedRole::ErrorSoft,
+            DerivedRole::ErrorBorder,
+        ),
+        contrast: false,
+    };
+    let Some(system) = theme.system_contrast_colors() else {
+        return colors;
+    };
+    // The contrast treatment already maps the roles to system colors; these
+    // states need the highlight pair or a boundary instead of a tint.
+    let window = hsla(system.window);
+    // Every tone is the system text on the window, told apart by its glyph
+    // and wording.
+    let tone = ui::ToneColors {
+        text: hsla(system.window_text),
+        fill: window,
+        line: hsla(system.window_text),
+    };
+    ui::Palette {
+        quiet_line: hsla(system.window_text),
+        pressed: window,
+        accent_pressed: hsla(system.highlight),
+        danger_pressed: hsla(system.window_text),
+        selected: hsla(system.highlight),
+        selected_text: hsla(system.highlight_text),
+        raised: hsla(system.highlight),
+        raised_text: hsla(system.highlight_text),
+        on_accent: hsla(system.highlight_text),
+        box_fill: window,
+        info: tone,
+        success: tone,
+        warning: tone,
+        failure: tone,
+        contrast: true,
+        ..colors
     }
 }
 

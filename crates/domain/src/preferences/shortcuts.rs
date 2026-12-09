@@ -240,6 +240,21 @@ impl ShortcutOverrides {
         }
     }
 
+    /// The command a key press runs in `context`, if any. Validation keeps the
+    /// effective bindings of overlapping scopes distinct, so at most one
+    /// command matches.
+    pub fn command_for(
+        &self,
+        pressed: ShortcutBinding,
+        context: ShortcutContext,
+    ) -> Option<ShortcutCommand> {
+        let pressed = pressed.normalized();
+        ShortcutCommand::ALL.iter().copied().find(|&command| {
+            command.scope().allows(context)
+                && self.effective_binding(command).as_ref() == Some(&pressed)
+        })
+    }
+
     /// Preview against this snapshot. A commit repeats validation under the store lock.
     pub fn validate_binding(
         &self,

@@ -87,6 +87,8 @@ pub(crate) fn run(
         if let Err(error) = ui::register_fonts(cx) {
             eprintln!("Could not load the bundled fonts: {error:#}");
         }
+        // Every text field shares these editing keys (A11Y-006).
+        ui::bind_text_input_keys(cx);
         let services = cx.background_spawn(async move {
             let store = open_preferences()?;
             let preferences = store.read()?;
@@ -121,6 +123,7 @@ pub(crate) fn run(
                             reduced_motion: false,
                         });
                 Appearance::install(preferences, store, system, cx);
+                cx.set_global(views::Shortcuts(preferences.shortcut_overrides.clone()));
                 cx.set_global(Host {
                     services,
                     windows: HashMap::new(),
@@ -714,8 +717,19 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
     }
 }
 
-fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) {
-    open(kind, window.display(cx).map(|display| display.id()), cx);
+/// Opens a window that a control or command in `window` asked for. A window
+/// that is closing refuses, so its controls and shortcuts cannot outlive it
+/// (CMD-002). Returns whether the window is open.
+fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) -> bool {
+    let retiring = cx
+        .global::<Host>()
+        .deferred_close
+        .as_ref()
+        .is_some_and(|close| close.window == window.window_handle());
+    let opened = !retiring && open(kind, window.display(cx).map(|display| display.id()), cx);
+    #[cfg(test)]
+    tests::record_activation(&format!("open-{}", kind.title()));
+    opened
 }
 
 fn change_window_setting(action: WindowSetting, cx: &mut App) {
@@ -835,7 +849,11 @@ fn defer_close_for_write(window: AnyWindowHandle, cx: &mut App) {
     {
         return;
     }
-    let deadline = cx.background_executor().timer(CLOSE_WRITE_WAIT);
+    #[cfg(test)]
+    let wait = tests::close_write_wait(CLOSE_WRITE_WAIT);
+    #[cfg(not(test))]
+    let wait = CLOSE_WRITE_WAIT;
+    let deadline = cx.background_executor().timer(wait);
     let task = cx.spawn(async move |cx| {
         deadline.await;
         cx.update(|cx| {

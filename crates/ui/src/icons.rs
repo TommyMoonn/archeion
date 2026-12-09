@@ -213,7 +213,7 @@ pub fn icon(role: IconRole, theme: &Theme) -> Svg {
         .when_some(resolve(theme.icons, role), Svg::path)
         .size(ControlSize::Standard.glyph())
         .flex_none()
-        .text_color(theme.text)
+        .text_color(theme.colors.text)
 }
 
 #[cfg(test)]

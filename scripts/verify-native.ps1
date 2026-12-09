@@ -105,6 +105,9 @@ try {
         Invoke-Cargo fmt --all --check
         Invoke-Cargo check $lockMode --workspace --all-targets --target $target
         Invoke-Cargo -Arguments @('clippy', $lockMode, '--workspace', '--all-targets', '--target', $target, '--', '-D', 'warnings')
+        & (Join-Path $PSScriptRoot 'check-routine-loading.ps1')
+        # The shared controls' behavior, including held, pending and terminal states on a controlled clock.
+        Invoke-Cargo test $lockMode --package ui --target $target
     }
     if ($Scope -in @('All', 'Independent')) {
         Invoke-Cargo check $lockMode --package domain --all-targets --target $target
@@ -121,6 +124,12 @@ try {
 
         $startupTest = 'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
         $activationTest = 'host::tests::external_epubs_launch_and_reuse_real_windows_without_opening_the_library'
+        # Real-window intermediate states: one routine indicator, scoped publication and terminal outcomes (STATE-053).
+        $intermediateTests = @(
+            'host::tests::loading::one_routine_indicator_keeps_its_owner_and_anchor_through_each_episode'
+            'host::tests::readiness::book_details_publish_only_the_current_books_resolved_reading_data'
+            'host::tests::outcomes::outcomes_are_truthful_owned_once_and_keep_their_region'
+        )
         # Streamed, so a failing test's report reaches the log before Cargo's status throws.
         Invoke-Cargo -Arguments @('test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion', '--target', $target, '--', '--format', 'pretty', '--test-threads', '1') |
             Tee-Object -Variable startupResults | Write-Host
@@ -129,6 +138,11 @@ try {
         }
         if ($startupResults -cnotcontains "test $activationTest ... ok") {
             throw 'Windows external EPUB activation did not report a passing execution'
+        }
+        foreach ($test in $intermediateTests) {
+            if ($startupResults -cnotcontains "test $test ... ok") {
+                throw "Intermediate-state probe $test did not report a passing execution"
+            }
         }
         Write-Host 'PASS Windows startup smoke: isolated Archeion processes opened real windows and exited cleanly'
         if ($env:GITHUB_OUTPUT) {

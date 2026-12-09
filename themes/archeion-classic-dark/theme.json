@@ -28,7 +28,7 @@
     "success": "#A0CDB0",
     "warning": "#D1AD68",
     "error": "#D9707E",
-    "info": "#83BDC9"
+    "info": "#86AEDC"
   },
   "reader": {
     "base": "dark",

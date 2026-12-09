@@ -857,6 +857,52 @@ fn all_eight_commands_follow_cmd_005_and_round_trip_each_state() {
 }
 
 #[test]
+fn a_key_press_runs_only_the_effective_command_of_its_context() {
+    use PreferenceChange::Shortcut;
+    use ShortcutCommand::*;
+    use ShortcutContext::*;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let store = open(fixture.path());
+    let pressed = |key: &str, ctrl, shift, context| {
+        store
+            .read()
+            .unwrap()
+            .shortcut_overrides
+            .command_for(chord(key, ctrl, shift), context)
+    };
+    // The same key means different commands, or none, by context.
+    assert_eq!(
+        pressed("b", false, false, ManagedReader),
+        Some(ToggleBookmark)
+    );
+    assert_eq!(pressed("b", false, false, Reader), None);
+    assert_eq!(pressed("b", false, false, Library), None);
+    assert_eq!(pressed("b", true, false, Folders), Some(ToggleSidebar));
+    assert_eq!(pressed("b", true, false, Reader), None);
+    assert_eq!(pressed(",", true, false, Settings), Some(OpenSettings));
+    // Modifiers must match exactly; letter case is not a modifier.
+    assert_eq!(pressed(",", true, true, Settings), None);
+    assert_eq!(pressed(",", false, false, Settings), None);
+    assert_eq!(pressed("P", true, true, Library), Some(OpenQuickActions));
+
+    // A saved shifted symbol matches the key that produces it, and the
+    // replaced and cleared bindings no longer run anything.
+    store
+        .update(Shortcut(ShortcutChange::Bind(
+            OpenSettings,
+            chord("1", true, true),
+        )))
+        .unwrap();
+    assert_eq!(pressed("!", true, false, Library), Some(OpenSettings));
+    assert_eq!(pressed(",", true, false, Library), None);
+    store
+        .update(Shortcut(ShortcutChange::Clear(ToggleBookmark)))
+        .unwrap();
+    assert_eq!(pressed("b", false, false, ManagedReader), None);
+}
+
+#[test]
 fn reserved_invalid_and_conflicting_mutations_preserve_active_bytes() {
     use PreferenceChange::Shortcut;
     use ShortcutCommand::*;

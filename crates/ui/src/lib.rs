@@ -2,21 +2,49 @@
 
 mod brand;
 mod controls;
+mod dialog;
+mod feedback;
 mod focus;
 mod fonts;
 mod icons;
 pub mod layout;
+mod loading;
+mod menu;
+mod motion;
+mod overlay;
+mod picker;
+mod popup;
+mod readiness;
+mod scroll;
+mod segmented;
+mod slider;
 mod text;
 mod text_input;
 mod theme;
+mod tooltip;
 mod typography;
 
 pub use brand::logo;
-pub use controls::{Control, button, group, icon_button, status, switch};
+pub use controls::{
+    Availability, ButtonVariant, CheckState, Control, button, checkbox, group, icon_button,
+    icon_toggle, list_row, nav_item, preference_row, status, switch,
+};
+pub use dialog::{Dialog, Dismiss, Request, dialog};
+pub use feedback::{
+    Expiry, Operation, Progress, Stage, Tone, empty_state, failure_state, notice, operation,
+};
 pub use focus::FocusModality;
 pub use fonts::{ATKINSON_HYPERLEGIBLE, INTER_VARIABLE, LITERATA, SOURCE_SERIF_4, register_fonts};
 pub use icons::{Assets, IconFamily, IconRole, icon};
 pub use layout::{ControlSize, Density};
-pub use text_input::{TextInput, bind_text_input_keys};
-pub use theme::Theme;
+pub use loading::loading;
+pub use menu::{Menu, MenuItem, context_menu, menu_button};
+pub use overlay::region;
+pub use picker::{Choice, SearchCopy, search_picker, select};
+pub use readiness::{Current, Readiness, Scoped};
+pub use scroll::{Scroll, scroll_area};
+pub use segmented::{Segment, icon_segmented, segmented};
+pub use slider::{SliderRange, slider};
+pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, text_entry_focused};
+pub use theme::{Palette, Theme, ToneColors};
 pub use typography::{DisplayRole, FontRole, ReaderChromeRole, TypeRole, TypeStyle, Typography};
