@@ -92,6 +92,20 @@ pub(crate) fn local_drive(letter: u8) -> bool {
     matches!(drive_kind(letter), 2 | 3 | 5 | 6)
 }
 
+/// The path names a drive letter with no mounted volume, such as removed storage.
+pub(crate) fn drive_absent(path: &Path) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            // DRIVE_UNKNOWN and DRIVE_NO_ROOT_DIR.
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                matches!(drive_kind(letter), 0 | 1)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn drive_kind(letter: u8) -> u32 {
     let drive = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
     // SAFETY: The drive is a null-terminated UTF-16 root.
@@ -105,15 +119,20 @@ pub(crate) fn valid_prefix(prefix: Prefix<'_>) -> bool {
             matches!(drive_kind(letter), 2..=4)
         }
         Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
-            !server.is_empty()
-                && server != "."
-                && !share.is_empty()
-                && !share.eq_ignore_ascii_case("pipe")
-                && !share.eq_ignore_ascii_case("mailslot")
-                && !is_archive_storage_name(share)
+            valid_share(server, share)
         }
         _ => false,
     }
+}
+
+/// A UNC server and share that can hold a filesystem directory.
+pub(crate) fn valid_share(server: &OsStr, share: &OsStr) -> bool {
+    !server.is_empty()
+        && server != "."
+        && !share.is_empty()
+        && !share.eq_ignore_ascii_case("pipe")
+        && !share.eq_ignore_ascii_case("mailslot")
+        && !is_archive_storage_name(share)
 }
 
 pub(crate) fn resolved_path(archive: &File) -> io::Result<PathBuf> {

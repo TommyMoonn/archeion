@@ -69,7 +69,7 @@ For focused runs, append one of the CI scopes to the direct command.
 | Scope          | Verification                                                                                                                                                               |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied, the [routine loading check](#routine-loading-check), and `ui` tests. |
-| `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                                                                                   |
+| `Independent`  | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                        |
 | `WindowsSmoke` | Locked release build, optimized real-window startup and shutdown tests in a disposable profile, and the required intermediate-state probes.                                |
 
 To exercise the native launch arguments from a development shell, run
@@ -295,9 +295,10 @@ current workload, including path and auxiliary-file handling at the Windows
 authorization boundary. Reassess the choice if measured workloads require
 indexed or multi-record transactions.
 
-Both durable roots use a `records/` directory. Its `schema.json` selects store
-version 2 independently of the parent directory's `layout` marker. It identifies
-the store as `preferences` or `reading` and declares record baseline 1. Each JSON
+Preferences and archive reading records use a `records/` directory. Its
+`schema.json` selects store version 2 independently of the parent directory's
+`layout` marker. It identifies the store as `preferences` or `reading` and
+declares record baseline 1. Each JSON
 record carries its own `version` and `data`. Since record version 2,
 `revisions` contains a required unsigned counter for each writable field.
 Reading records and preferences write version 4. Preference
@@ -457,6 +458,47 @@ second draft, the next write reports a conflict and preserves both files for
 explicit recovery. Ordinary reads still use the committed record. Emergency
 recovery lives under `records/`, separate from retained EPUB writeback copies
 and cache cleanup.
+
+#### Archive registry
+
+`domain::archive_registry::ArchiveRegistry` owns the registered archives and
+the active selection for one installation. It uses the same record store
+mechanics in its own `registry/` directory beside `records/` under the
+installation's `data` directory. The schema marker names the store
+`registry`. `archives.json` (record version 2, at most 4 MiB) holds `next_id`,
+the `archives` list and the optional `active` ID. Each entry has a numeric `id`,
+a `display_name`, the resolved `root`, `registered_at_ms` and optional
+`last_opened_at_ms` (UTC Unix epoch milliseconds). `revisions.registry` advances
+on every committed change.
+
+IDs are issued from `next_id` and never reused, so a forgotten and re-added
+directory receives a new ID. A display name is trimmed, nonblank, free of
+control characters and at most 255 Unicode scalars, and never renames the
+directory. It defaults to the directory name, or to the displayed path for a
+volume root or a name without visible characters. The root is the verbatim
+normalized final path that Windows reports for the opened directory handle.
+Two entries cannot share a root under Windows ordinal case-insensitive
+comparison. Case, short names, verbatim prefixes, `/` separators and trailing
+separators therefore resolve to the existing entry. A case-only rename updates
+the stored spelling only when the registered spelling now opens that same
+directory. In a case-sensitive directory, a sibling that differs only by case
+is refused with `AlreadyExists` and the entry keeps its directory. UNC
+spellings of a local directory, such as an administrative share, are distinct
+locations. Paths through reparse points, parent traversal, relative paths,
+device paths and the reserved storage names are refused. Registration
+validates the root, its default name and the spelling before claiming
+`.archeion-native`, then writes the registry. A refused root writes nothing.
+Unknown fields, duplicate IDs or roots, a non-verbatim root, an unregistered
+active ID, an out-of-sequence ID or an invalid name fail validation and leave
+the active bytes unchanged.
+
+`availability` opens a registered root without writing. It reports `Missing`
+when the volume is present and the path is not found, `Inaccessible` for a
+removed drive, an offline share or denied access, and `Unsupported` when the
+path names a file, a reparse point or a reserved location. The entry is
+retained in every case. Each process opens one `ArchiveRegistry` and shares
+it, because that instance serializes access. A second instance, or another
+process, that meets a held store lock receives a sharing error.
 
 ## Tauri reference and website requirements
 

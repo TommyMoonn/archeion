@@ -1,6 +1,8 @@
 //! Archive operations and durable application data.
 
 #[cfg(windows)]
+pub mod archive_registry;
+#[cfg(windows)]
 pub mod archive_storage;
 #[cfg(windows)]
 pub mod durable_commit;

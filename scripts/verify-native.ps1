@@ -112,6 +112,9 @@ try {
     if ($Scope -in @('All', 'Independent')) {
         Invoke-Cargo check $lockMode --package domain --all-targets --target $target
         Invoke-Cargo check $lockMode --package epub --all-targets --target $target
+        # Each GPUI-free package's own tests, against its own dependency graph.
+        Invoke-Cargo test $lockMode --package domain --target $target
+        Invoke-Cargo test $lockMode --package epub --target $target
     }
     if ($Scope -in @('All', 'WindowsSmoke')) {
         $release = Invoke-Cargo build $lockMode --release --package archeion --target $target --message-format=json-render-diagnostics |
