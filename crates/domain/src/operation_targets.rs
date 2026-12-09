@@ -102,6 +102,15 @@ impl ArchiveTargets {
         open_owned_directory(&directories.current, NATIVE_METADATA, LAYOUT_V1)
     }
 
+    /// The selected archive directory, opened for listing, if it is still the same directory.
+    pub(crate) fn open_root(&self) -> io::Result<File> {
+        let directories = self.path.open(FILE_LIST_DIRECTORY)?;
+        if identity(&directories.current)? != self.identity {
+            return Err(changed_target());
+        }
+        Ok(directories.current)
+    }
+
     pub(crate) fn reading_epub(
         &self,
         path: &Path,

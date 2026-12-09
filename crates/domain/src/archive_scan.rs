@@ -1,0 +1,470 @@
+//! Recursive discovery of an archive's folders and EPUB files.
+//!
+//! Every folder and file is opened relative to its already open parent, and
+//! the kernel refuses to follow reparse points, so discovery stays inside the
+//! selected directory tree and cannot loop. A scan reports what it could not
+//! examine instead of treating it as empty.
+
+use std::{
+    ffi::{OsStr, OsString},
+    fmt,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+};
+
+use epub::SourceMetadata;
+use windows_sys::{
+    Wdk::Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN},
+    Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_ATTRIBUTE_SYSTEM, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+    },
+};
+
+use crate::{
+    archive_storage::{
+        is_archive_storage_name, same_name,
+        windows::{DirectoryEntry, open_at, read_directory},
+    },
+    operation_targets::{ArchiveTargets, validate_name},
+};
+
+/// Hard limit on folder nesting below the archive root. Discovery holds one
+/// open directory handle per level.
+pub const MAX_FOLDER_DEPTH: usize = 64;
+/// Hard limit on EPUB inspections that run at once. Each holds the only open
+/// handle to its EPUB and that EPUB's parsed package.
+pub const MAX_INSPECTIONS: usize = 4;
+/// EPUBs waiting for an inspector. A queued EPUB keeps its folder open.
+const QUEUED_EPUBS: usize = 64;
+const NAME_SURROGATE: u32 = 0x2000_0000;
+
+/// The folders and EPUB files found under an archive root. Paths are relative
+/// to the root and sorted.
+#[derive(Debug)]
+pub struct ArchiveScan {
+    pub folders: Vec<PathBuf>,
+    pub books: Vec<ScannedBook>,
+    /// Entries this scan found but did not examine or follow, sorted by path.
+    pub issues: Vec<ScanIssue>,
+    pub work: ScanWork,
+}
+
+impl ArchiveScan {
+    /// Whether this scan examined everything at `path`, so that a book absent
+    /// from the result is absent from the archive. False under a folder that
+    /// could not be listed and at an entry that was not examined.
+    pub fn examined(&self, path: &Path) -> bool {
+        !self
+            .issues
+            .iter()
+            .any(|issue| !matches!(issue.kind, IssueKind::Link) && within(path, &issue.path))
+    }
+}
+
+#[derive(Debug)]
+pub struct ScannedBook {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// Last write time as a Windows FILETIME.
+    pub modified: i64,
+    pub inspection: Inspection,
+}
+
+#[derive(Debug)]
+pub enum Inspection {
+    Metadata(Box<SourceMetadata>),
+    /// Not a usable EPUB package. The message is for diagnostics only.
+    Invalid(String),
+    /// The file could not be read, for example because another program holds it.
+    Unreadable(io::ErrorKind),
+}
+
+#[derive(Debug)]
+pub struct ScanIssue {
+    pub path: PathBuf,
+    pub kind: IssueKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IssueKind {
+    /// A folder that could not be listed, or was only partly listed.
+    Unreadable(io::ErrorKind),
+    /// A symbolic link or junction. Its target is outside the archive tree.
+    Link,
+    /// A folder or EPUB with a name Archeion cannot safely address, or one
+    /// that is a placeholder or other non-link reparse point.
+    Unsupported,
+    /// A folder nested deeper than [`MAX_FOLDER_DEPTH`].
+    TooDeep,
+}
+
+/// Work counters for measurement and resource review.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScanWork {
+    pub inspected: usize,
+    /// The most EPUBs open and inspected at once.
+    pub peak_inspections: usize,
+}
+
+#[derive(Debug)]
+pub enum ScanError {
+    /// The archive folder could not be opened or fully listed, or it is no
+    /// longer the selected folder.
+    Unavailable(io::Error),
+    Cancelled,
+}
+
+impl fmt::Display for ScanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(error) => write!(f, "archive folder unavailable: {error}"),
+            Self::Cancelled => f.write_str("archive scan cancelled"),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {}
+
+/// Discover the archive's folders and EPUB files and inspect each EPUB's
+/// metadata. Setting `cancel` stops the scan with [`ScanError::Cancelled`]. A
+/// scan reads only; it never changes the archive.
+pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan, ScanError> {
+    let root = archive.open_root().map_err(ScanError::Unavailable)?;
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_INSPECTIONS);
+    let counters = Counters::default();
+    let (jobs, queue) = mpsc::sync_channel::<Job>(QUEUED_EPUBS);
+    let queue = Mutex::new(queue);
+    let (finished, results) = mpsc::channel();
+
+    let discovery = thread::scope(|scope| {
+        for _ in 0..workers {
+            let finished = finished.clone();
+            let (queue, counters) = (&queue, &counters);
+            scope.spawn(move || inspect_queued(queue, &finished, cancel, counters));
+        }
+        drop(finished);
+        let mut discovery = Discovery {
+            jobs,
+            cancel,
+            folders: Vec::new(),
+            books: Vec::new(),
+            issues: Vec::new(),
+        };
+        let outcome = discovery.run(root);
+        let Discovery {
+            jobs,
+            folders,
+            books,
+            issues,
+            ..
+        } = discovery;
+        // The scope joins the inspectors, which finish once the queue closes.
+        drop(jobs);
+        outcome.map(|()| (folders, books, issues))
+    });
+    if cancel.load(Ordering::Acquire) {
+        return Err(ScanError::Cancelled);
+    }
+    let (mut folders, found, mut issues) = discovery?;
+    let mut outcomes: Vec<Option<Outcome>> =
+        std::iter::repeat_with(|| None).take(found.len()).collect();
+    for (index, outcome) in results {
+        outcomes[index] = Some(outcome);
+    }
+    let mut books = Vec::with_capacity(found.len());
+    for ((path, bytes, modified), outcome) in found.into_iter().zip(outcomes) {
+        // Every queued EPUB yields an outcome unless the scan was cancelled.
+        match outcome {
+            Some(Outcome::Inspected(inspection)) => books.push(ScannedBook {
+                path,
+                bytes,
+                modified,
+                inspection,
+            }),
+            Some(Outcome::Removed) => {}
+            None => {
+                return Err(ScanError::Unavailable(io::Error::other(
+                    "an EPUB inspection did not finish",
+                )));
+            }
+        }
+    }
+    folders.sort();
+    books.sort_by(|left, right| left.path.cmp(&right.path));
+    issues.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(ArchiveScan {
+        folders,
+        books,
+        issues,
+        work: ScanWork {
+            inspected: counters.inspected.load(Ordering::Acquire),
+            peak_inspections: counters.peak_inspections.load(Ordering::Acquire),
+        },
+    })
+}
+
+/// An EPUB to open relative to its folder and inspect.
+struct Job {
+    index: usize,
+    folder: Arc<File>,
+    name: OsString,
+}
+
+enum Outcome {
+    Inspected(Inspection),
+    /// Removed after it was listed.
+    Removed,
+}
+
+#[derive(Default)]
+struct Counters {
+    inspected: AtomicUsize,
+    inspections: AtomicUsize,
+    peak_inspections: AtomicUsize,
+}
+
+struct Discovery<'a> {
+    jobs: mpsc::SyncSender<Job>,
+    cancel: &'a AtomicBool,
+    folders: Vec<PathBuf>,
+    books: Vec<(PathBuf, u64, i64)>,
+    issues: Vec<ScanIssue>,
+}
+
+/// An open folder and the subfolders it still has to visit.
+struct Pending {
+    directory: Arc<File>,
+    path: PathBuf,
+    folders: Vec<DirectoryEntry>,
+}
+
+impl Discovery<'_> {
+    fn run(&mut self, root: File) -> Result<(), ScanError> {
+        let root = Arc::new(root);
+        let folders = self
+            .list(&root, Path::new(""))
+            .map_err(ScanError::Unavailable)?;
+        // Depth-first, so open handles stay bounded by the folder depth and the queue.
+        let mut stack = vec![Pending {
+            directory: root,
+            path: PathBuf::new(),
+            folders,
+        }];
+        while let Some(depth) = stack.len().checked_sub(1) {
+            self.check_cancel()?;
+            let top = &mut stack[depth];
+            let Some(entry) = top.folders.pop() else {
+                stack.pop();
+                continue;
+            };
+            let path = top.path.join(&entry.name);
+            self.folders.push(path.clone());
+            // `depth` is the parent's depth below the root.
+            if depth >= MAX_FOLDER_DEPTH {
+                self.issue(path, IssueKind::TooDeep);
+                continue;
+            }
+            let opened = open_at(
+                &top.directory,
+                &entry.name,
+                FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                FILE_OPEN,
+                FILE_DIRECTORY_FILE,
+            );
+            let directory = match opened {
+                Ok(directory) => Arc::new(directory),
+                // Removed since it was listed: nothing remains to examine.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    self.folders.pop();
+                    continue;
+                }
+                Err(error) => {
+                    self.issue(path, IssueKind::Unreadable(error.kind()));
+                    continue;
+                }
+            };
+            match self.list(&directory, &path) {
+                Ok(folders) => stack.push(Pending {
+                    directory,
+                    path,
+                    folders,
+                }),
+                Err(error) => self.issue(path, IssueKind::Unreadable(error.kind())),
+            }
+        }
+        self.check_cancel()
+    }
+
+    /// Queue this directory's EPUBs, record its issues and return its
+    /// subfolders. On a listing error, entries already recorded stay; the
+    /// caller marks the folder.
+    fn list(&mut self, directory: &Arc<File>, path: &Path) -> io::Result<Vec<DirectoryEntry>> {
+        let mut folders = Vec::new();
+        let mut stopped = false;
+        read_directory(directory, |entry| {
+            if self.cancel.load(Ordering::Acquire) {
+                stopped = true;
+                return false;
+            }
+            self.classify(directory, path, entry, &mut folders);
+            true
+        })?;
+        if stopped {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+        Ok(folders)
+    }
+
+    fn classify(
+        &mut self,
+        directory: &Arc<File>,
+        parent: &Path,
+        entry: DirectoryEntry,
+        folders: &mut Vec<DirectoryEntry>,
+    ) {
+        if is_archive_storage_name(&entry.name) {
+            return;
+        }
+        let folder = entry.attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        // Protected operating system folders, such as a volume's Recycle Bin,
+        // exist only at a volume root. Deeper folders belong to the user.
+        let protected = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+        if folder && parent.as_os_str().is_empty() && entry.attributes & protected == protected {
+            return;
+        }
+        if !folder && !is_epub_name(&entry.name) {
+            return;
+        }
+        let path = parent.join(&entry.name);
+        if entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            let kind = if entry.reparse_tag & NAME_SURROGATE != 0 {
+                IssueKind::Link
+            } else {
+                IssueKind::Unsupported
+            };
+            if folder {
+                self.folders.push(path.clone());
+            }
+            self.issue(path, kind);
+            return;
+        }
+        if validate_name(&entry.name).is_err() {
+            if folder {
+                self.folders.push(path.clone());
+            }
+            self.issue(path, IssueKind::Unsupported);
+            return;
+        }
+        if folder {
+            folders.push(entry);
+            return;
+        }
+        let index = self.books.len();
+        self.books.push((path, entry.bytes, entry.modified));
+        // Blocks while the queue is full. A send fails only if every inspector
+        // has stopped, which leaves this book without an outcome.
+        let _ = self.jobs.send(Job {
+            index,
+            folder: Arc::clone(directory),
+            name: entry.name,
+        });
+    }
+
+    fn issue(&mut self, path: PathBuf, kind: IssueKind) {
+        self.issues.push(ScanIssue { path, kind });
+    }
+
+    fn check_cancel(&self) -> Result<(), ScanError> {
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(ScanError::Cancelled);
+        }
+        Ok(())
+    }
+}
+
+/// `path` is `ancestor` or below it, comparing names as Windows does.
+fn within(path: &Path, ancestor: &Path) -> bool {
+    let mut names = path.components();
+    ancestor.components().all(|expected| {
+        names
+            .next()
+            .is_some_and(|name| same_name(name.as_os_str(), expected.as_os_str()))
+    })
+}
+
+fn is_epub_name(name: &OsStr) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("epub"))
+}
+
+fn inspect_queued(
+    queue: &Mutex<mpsc::Receiver<Job>>,
+    finished: &mpsc::Sender<(usize, Outcome)>,
+    cancel: &AtomicBool,
+    counters: &Counters,
+) {
+    loop {
+        let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        let Ok(job) = job else {
+            return;
+        };
+        if cancel.load(Ordering::Acquire) {
+            continue;
+        }
+        let now = counters.inspections.fetch_add(1, Ordering::AcqRel) + 1;
+        counters.peak_inspections.fetch_max(now, Ordering::AcqRel);
+        let outcome = open_and_inspect(&job);
+        counters.inspections.fetch_sub(1, Ordering::AcqRel);
+        counters.inspected.fetch_add(1, Ordering::AcqRel);
+        if finished.send((job.index, outcome)).is_err() {
+            return;
+        }
+    }
+}
+
+fn open_and_inspect(job: &Job) -> Outcome {
+    // Writers are excluded while the package is read; renames and deletions are not.
+    let opened = open_at(
+        &job.folder,
+        &job.name,
+        FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,
+        FILE_OPEN,
+        FILE_NON_DIRECTORY_FILE,
+    );
+    let file = match opened {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Outcome::Removed,
+        Err(error) => return Outcome::Inspected(Inspection::Unreadable(error.kind())),
+    };
+    // The inspection consumes the file, so its handle closes before the outcome is reported.
+    Outcome::Inspected(match epub::inspect_open_metadata(file) {
+        Ok(metadata) => Inspection::Metadata(Box::new(metadata)),
+        Err(error) => {
+            // An operating system read failure is not evidence that the EPUB is
+            // malformed. Decoders also report damaged content as io::Error, but
+            // without an OS error code.
+            let failed_read = error
+                .chain()
+                .filter_map(|cause| cause.downcast_ref::<io::Error>())
+                .find(|cause| cause.raw_os_error().is_some());
+            match failed_read {
+                Some(cause) => Inspection::Unreadable(cause.kind()),
+                None => Inspection::Invalid(format!("{error:#}")),
+            }
+        }
+    })
+}

@@ -568,6 +568,38 @@ return, `pick-cancel` dismisses it and `pick-fail` fails it.
 `hold-archive-<stage>` and `resume-archive-<stage>` hold the `open`, `create`,
 `change`, `reveal` and `store` stages.
 
+#### Archive scanning
+
+`domain::archive_scan::scan` lists an `ArchiveTargets` root and returns its
+folders, its EPUB files with their size, last write time and `epub` metadata
+inspection, and the entries it did not examine. It only reads. Each folder and
+file is opened relative to its open parent and Windows refuses reparse
+traversal, so a scan cannot leave the archive or loop. Names ending in `.epub`
+in any case are books. The reserved storage names are skipped at every level,
+which excludes native and legacy app data, backups and operation stages.
+Folders at the root that are both hidden and system, such as a volume's
+`$RECYCLE.BIN`, are skipped. Interrupted legacy imports (`*.epub.tmp-import-*`) are not EPUB
+names.
+
+The result never reports an unexamined entry as empty. Links and junctions are
+reported and not followed. A folder that cannot be listed, a name Archeion
+cannot address (such as `CON.epub` or a trailing dot), a non-link reparse point
+such as a cloud placeholder, and a folder deeper than `MAX_FOLDER_DEPTH` (64)
+are reported as issues. `ArchiveScan::examined(path)` is false at and below
+them, so a known book there is not confirmed missing. A root that is missing,
+cannot be listed or is no longer the selected directory fails with
+`Unavailable`. Setting the cancel flag returns `Cancelled` without a result.
+At most `MAX_INSPECTIONS` (4) EPUBs are open and inspected at once, behind a
+queue of 64. Discovery holds one directory handle per level plus those of
+queued EPUBs.
+
+Measure complete scans of 50, 500 and 2,000 EPUBs, and cancellation, in a
+release build:
+
+```powershell
+cargo test --locked --release -p domain --test archive_scan measures_scan_workloads -- --ignored --nocapture
+```
+
 ## Tauri reference and website requirements
 
 Archeion development currently targets Windows and requires:
