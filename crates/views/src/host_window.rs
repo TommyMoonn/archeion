@@ -1,5 +1,7 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
+use domain::book_catalog::Absence;
+
 use domain::preferences::{ShortcutCommand, ShortcutContext};
 use epub::Publication;
 use gpui::{
@@ -12,6 +14,7 @@ use ui::{Availability, ButtonVariant, Control, FocusModality, Scroll, Typography
 use crate::{
     archive_manager::{ActiveArchive, ArchiveManager, ArchiveStore},
     commands::{Dispatch, dispatch_commands},
+    library::{Library, LibraryProblem},
 };
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -37,9 +40,12 @@ impl WindowKind {
 
 pub enum WindowContent {
     /// The Main window's shell until H replaces it with the Library. It
-    /// presents the active archive and carries the interim D.4 file input.
+    /// presents the active archive with its Library's readiness and carries
+    /// the interim D.4 file input.
     Workspace {
-        archive: Option<ActiveArchive>,
+        archive: Option<(ActiveArchive, Library)>,
+        /// Prepares a failed Library again.
+        retry: fn(&mut Window, &mut App),
         input: fn(FileInput, &mut Window, &mut App),
         drop_bounds: EpubDropBounds,
         input_busy: bool,
@@ -129,6 +135,9 @@ pub struct HostWindow {
     file_controls: Option<FileControls>,
     website: Option<WebsiteControl>,
     archive_manager: Option<Entity<ArchiveManager>>,
+    /// The Library region: its loading owner, its scroll and Try again.
+    library: [FocusHandle; 2],
+    library_scroll: Scroll,
 }
 
 struct WebsiteControl {
@@ -205,6 +214,8 @@ impl HostWindow {
             scroll: Scroll::default(),
             utilities,
             archive_manager,
+            library: [cx.focus_handle(), cx.focus_handle().tab_stop(true)],
+            library_scroll: Scroll::default(),
         }
     }
 
@@ -213,12 +224,16 @@ impl HostWindow {
         self.archive_manager.as_ref()
     }
 
-    /// Presents the active archive in the Main window.
-    pub fn set_archive(&mut self, active: Option<ActiveArchive>, cx: &mut Context<Self>) {
-        if let WindowContent::Workspace { archive, .. } = &mut self.content
-            && *archive != active
-        {
-            *archive = active;
+    /// Presents the active archive and its Library in the Main window. The
+    /// two change together, so a name never shows over another archive's
+    /// books (ST-002).
+    pub fn set_archive(
+        &mut self,
+        presented: Option<(ActiveArchive, Library)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let WindowContent::Workspace { archive, .. } = &mut self.content {
+            *archive = presented;
             cx.notify();
         }
     }
@@ -368,7 +383,9 @@ impl Render for HostWindow {
         let theme = cx.global::<ui::Theme>().clone();
         let text = match &self.content {
             WindowContent::Workspace { archive, .. } => match archive {
-                Some(archive) => archive.path.display().to_string(),
+                Some((archive, Library::Ready(_))) => archive.path.display().to_string(),
+                // The Library region reports a pending or failed archive.
+                Some(_) => String::new(),
                 None => "No archive is open.".into(),
             },
             WindowContent::ArchiveManager(_) => String::new(),
@@ -389,11 +406,20 @@ impl Render for HostWindow {
             WindowContent::About { .. } => Some(ui::layout::ABOUT_LOGO),
             _ => None,
         };
+        // The name appears with the archive's Library, never before it.
         let archive_name = match &self.content {
             WindowContent::Workspace {
-                archive: Some(archive),
+                archive: Some((archive, library)),
                 ..
-            } => Some(archive.name.clone()),
+            } if !matches!(library, Library::Pending) => Some(archive.name.clone()),
+            _ => None,
+        };
+        let library = match &self.content {
+            WindowContent::Workspace {
+                archive: Some((archive, library)),
+                retry,
+                ..
+            } => Some(self.render_library(archive, library, *retry, &theme, window)),
             _ => None,
         };
         let open = self.open;
@@ -457,9 +483,11 @@ impl Render for HostWindow {
                     .typography(ui::TypeRole::PageTitle.style(), &theme)
                     .child(name)
             }))
-            .when(self.archive_manager.is_none(), |content| {
-                content.child(gpui::text!(id = "window-message", text))
-            })
+            .when(
+                self.archive_manager.is_none() && !text.is_empty(),
+                |content| content.child(gpui::text!(id = "window-message", text)),
+            )
+            .children(library)
             .children(self.archive_manager.clone())
             .children(self.utilities.iter().map(|(kind, focus)| {
                 let kind = *kind;
@@ -703,3 +731,129 @@ impl Render for HostWindow {
 }
 
 type Activate = Box<dyn Fn(&mut Window, &mut App)>;
+
+impl HostWindow {
+    /// The archive's Library until H replaces this shell: one loading owner
+    /// with stable bounds, then the accepted counts, a confirmed empty
+    /// archive or the failure with Try again (STATE-008, STATE-012,
+    /// STATE-033, STATE-038).
+    fn render_library(
+        &self,
+        archive: &ActiveArchive,
+        library: &Library,
+        retry: fn(&mut Window, &mut App),
+        theme: &ui::Theme,
+        window: &Window,
+    ) -> gpui::Stateful<gpui::Div> {
+        let [owner, retry_focus] = &self.library;
+        let modality = &self.modality;
+        let region = div()
+            .id("library")
+            .w_full()
+            .h(gpui::rems(14.))
+            .flex()
+            .flex_col();
+        let region = match library {
+            Library::Pending => region,
+            Library::Failed(problem) => region.child(ui::failure_state(
+                "library-failure",
+                "Could not open this archive",
+                Some(
+                    match problem {
+                        LibraryProblem::Folder => {
+                            "Archeion could not read the archive's folder. Check that it is available, then try again."
+                        }
+                        LibraryProblem::Data => {
+                            "Archeion could not read the archive's list of books. Try again."
+                        }
+                    }
+                    .into(),
+                ),
+                vec![
+                    ui::button(
+                        Control {
+                            id: "retry-library",
+                            label: "Try again".into(),
+                            description: None,
+                            focus: retry_focus,
+                            availability: Availability::Available,
+                        },
+                        ButtonVariant::Primary,
+                        theme,
+                        modality,
+                        window,
+                        retry,
+                    )
+                    .into_any_element(),
+                ],
+                &self.library_scroll,
+                theme,
+                modality,
+            )),
+            Library::Ready(snapshot)
+                if snapshot.present.is_empty()
+                    && snapshot.absent.is_empty()
+                    && snapshot.scan.issues.is_empty() =>
+            {
+                region.child(ui::empty_state(
+                    "library-empty",
+                    "No books in this archive",
+                    Some("Add EPUB files to the archive's folder.".into()),
+                    Some(ui::IconRole::Book),
+                    Vec::new(),
+                    &self.library_scroll,
+                    theme,
+                    modality,
+                ))
+            }
+            Library::Ready(snapshot) => {
+                let count = |absence| {
+                    snapshot
+                        .absent
+                        .iter()
+                        .filter(|book| book.absence == absence)
+                        .count()
+                };
+                let books = counted(snapshot.present.len(), "book", "books");
+                let summary = match snapshot.scan.folders.len() {
+                    0 => format!("{books}."),
+                    folders => format!("{books} in {}.", counted(folders, "folder", "folders")),
+                };
+                let missing = match count(Absence::Missing) + count(Absence::Replaced) {
+                    0 => None,
+                    1 => Some("1 book is missing.".to_owned()),
+                    missing => Some(format!("{missing} books are missing.")),
+                };
+                let unchecked = match count(Absence::Unavailable) {
+                    0 => None,
+                    1 => Some("1 book could not be checked.".to_owned()),
+                    unchecked => Some(format!("{unchecked} books could not be checked.")),
+                };
+                let issues = (!snapshot.scan.issues.is_empty())
+                    .then(|| "Some folders or files could not be read.".to_owned());
+                region
+                    .gap_2()
+                    .child(gpui::text!(id = "library-count", summary))
+                    .children(missing.map(|text| gpui::text!(id = "library-missing", text)))
+                    .children(unchecked.map(|text| gpui::text!(id = "library-unchecked", text)))
+                    .children(issues.map(|text| gpui::text!(id = "library-issues", text)))
+            }
+        };
+        ui::loading(
+            region,
+            owner,
+            matches!(library, Library::Pending),
+            archive.name.clone(),
+            theme,
+            modality,
+        )
+    }
+}
+
+/// A count with its noun, such as `1 book` or `12 books`.
+fn counted(count: usize, one: &str, many: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {many}"),
+    }
+}

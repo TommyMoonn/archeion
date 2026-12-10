@@ -9,8 +9,9 @@
 use std::{io, path::PathBuf, sync::Arc};
 
 use domain::archive_registry::{
-    ArchiveError, ArchiveId, ArchiveRegistry, Availability, RegisteredArchive, Registration,
+    ArchiveError, ArchiveId, ArchiveRegistry, Availability, RegisteredArchive,
 };
+use domain::book_catalog::Reconciliation;
 use domain::preferences::Installation;
 use gpui::{App, AppContext, AsyncApp, Entity, WindowHandle};
 use views::{
@@ -19,12 +20,17 @@ use views::{
         ActiveArchive, ArchiveDone, ArchiveFailure, ArchiveManager, ArchiveRequest, ArchiveResult,
         ArchiveStore, Unreadable,
     },
+    library::Library,
 };
 
 use crate::native_input::{self, Picker};
 use archeion::{native_window::hwnd, shell};
 
-use super::{Host, open, quit_if_settled, retire_window};
+use super::{
+    Host,
+    library::{self, Scans, Unready},
+    open, quit_if_settled, retire_window,
+};
 
 /// The registry and the archive the Library presents.
 pub(super) struct Archives {
@@ -32,6 +38,10 @@ pub(super) struct Archives {
     /// The registry's active archive while its folder can be opened. An
     /// unavailable last archive is never presented (ARC-006).
     pub(super) active: Option<ActiveArchive>,
+    /// The presented archive's Library. It belongs to `active` and changes
+    /// with it.
+    pub(super) library: Library,
+    pub(super) scans: Scans,
     local_app_data: PathBuf,
     installation: Installation,
 }
@@ -51,6 +61,8 @@ impl Archives {
         Self {
             store,
             active,
+            library: Library::Pending,
+            scans: Scans::default(),
             local_app_data,
             installation,
         }
@@ -85,6 +97,7 @@ fn active_archive(archive: &RegisteredArchive) -> ActiveArchive {
         id: archive.id,
         name: archive.display_name.clone(),
         path: archive.display_path(),
+        root: archive.root().to_path_buf(),
     }
 }
 
@@ -109,8 +122,9 @@ enum Effect {
     /// The registry changed. The presented archive takes its new name and
     /// path, or is cleared when forgotten.
     Changed(Option<ActiveArchive>),
-    /// The archive is active and the Library presents it.
-    Opened(ActiveArchive),
+    /// The archive is active and the Library presents it with its accepted
+    /// snapshot.
+    Opened(ActiveArchive, Arc<Reconciliation>),
     /// The registry was reopened or replaced.
     Store(ArchiveStore, Option<ActiveArchive>),
 }
@@ -161,23 +175,6 @@ async fn perform(
     owner: WindowHandle<HostWindow>,
     cx: &mut AsyncApp,
 ) -> (ArchiveResult, Effect) {
-    let refused = |error: ArchiveError| {
-        if matches!(
-            error,
-            ArchiveError::Failed(_) | ArchiveError::Incomplete { .. }
-        ) {
-            eprintln!("Archive operation failed: {error:?}");
-        }
-        (Err(ArchiveFailure::Refused(error)), Effect::None)
-    };
-    let opened = |result: Result<ActiveArchive, Unopened>| match result {
-        Ok(active) => (Ok(ArchiveDone::Opened), Effect::Opened(active)),
-        Err(Unopened::Refused(error)) => refused(error),
-        Err(Unopened::Added(error)) => {
-            eprintln!("A new archive was registered but could not be opened: {error:?}");
-            (Err(ArchiveFailure::Added(error)), Effect::Refresh)
-        }
-    };
     let Some(registry) = registry else {
         let reset = matches!(request, ArchiveRequest::Reset);
         let outcome = background(cx, "archive-store", move || {
@@ -206,28 +203,27 @@ async fn perform(
         };
     };
     match request {
-        ArchiveRequest::Open(id) => opened(
-            background(cx, "archive-open", move || {
-                open_registered(&registry, id).map_err(Unopened::Refused)
-            })
-            .await,
-        ),
+        ArchiveRequest::Open(id) => {
+            open_archive(registry, "archive-open", move |_| Ok((id, false)), cx).await
+        }
         ArchiveRequest::OpenFolder => match pick_folder(owner, None, cx).await {
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
-            Ok(Some(folder)) => opened(
-                background(cx, "archive-open", move || {
-                    add_and_open(&registry, |registry| registry.register(&folder))
-                })
-                .await,
-            ),
+            Ok(Some(folder)) => {
+                let add = move |registry: &ArchiveRegistry| {
+                    let registration = registry.register(&folder)?;
+                    Ok((registration.id, registration.added))
+                };
+                open_archive(registry, "archive-open", add, cx).await
+            }
             Err(_) => (Err(ArchiveFailure::Picker), Effect::None),
         },
-        ArchiveRequest::Create { parent, name } => opened(
-            background(cx, "archive-create", move || {
-                add_and_open(&registry, |registry| registry.create(&parent, &name))
-            })
-            .await,
-        ),
+        ArchiveRequest::Create { parent, name } => {
+            let add = move |registry: &ArchiveRegistry| {
+                let registration = registry.create(&parent, &name)?;
+                Ok((registration.id, registration.added))
+            };
+            open_archive(registry, "archive-create", add, cx).await
+        }
         ArchiveRequest::ChooseParent(initial) => match pick_folder(owner, initial, cx).await {
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
             Ok(Some(parent)) => (Ok(ArchiveDone::Parent(parent)), Effect::None),
@@ -291,28 +287,73 @@ async fn perform(
     }
 }
 
-/// Why adding and opening an archive stopped.
-enum Unopened {
-    /// Nothing was added.
-    Refused(ArchiveError),
-    /// The archive was registered, but making it active failed. It stays in
-    /// the list to be opened from there.
-    Added(ArchiveError),
+fn refused(error: ArchiveError) -> (ArchiveResult, Effect) {
+    if matches!(
+        error,
+        ArchiveError::Failed(_) | ArchiveError::Incomplete { .. }
+    ) {
+        eprintln!("Archive operation failed: {error:?}");
+    }
+    (Err(ArchiveFailure::Refused(error)), Effect::None)
 }
 
-fn add_and_open(
-    registry: &ArchiveRegistry,
-    add: impl FnOnce(&ArchiveRegistry) -> Result<Registration, ArchiveError>,
-) -> Result<ActiveArchive, Unopened> {
-    let registration = add(registry).map_err(Unopened::Refused)?;
-    open_registered(registry, registration.id).map_err(|error| {
-        // An archive that was already in the list was not added.
-        if registration.added {
-            Unopened::Added(error)
-        } else {
-            Unopened::Refused(error)
+/// Adds an archive to the list if needed, prepares its Library and only then
+/// makes it active, so the Library switches to it complete or not at all
+/// (ST-002, DAM-009). Until the activation commits, the Library keeps what
+/// it presents and a failure leaves the registry's active archive as it was.
+/// An archive that `add` newly registered stays in the list whatever
+/// happens next, to be opened from there.
+async fn open_archive(
+    registry: Arc<ArchiveRegistry>,
+    stage: &'static str,
+    add: impl FnOnce(&ArchiveRegistry) -> Result<(ArchiveId, bool), ArchiveError> + Send + 'static,
+    cx: &mut AsyncApp,
+) -> (ArchiveResult, Effect) {
+    let found = background(cx, stage, {
+        let registry = Arc::clone(&registry);
+        move || {
+            let (id, added) = add(&registry).map_err(|error| (error, false))?;
+            usable(&registry, id)
+                .map(|archive| (archive, added))
+                .map_err(|error| (error, added))
         }
     })
+    .await;
+    // The list shows a newly added archive whatever the outcome.
+    let effect = |added: bool| {
+        if added { Effect::Refresh } else { Effect::None }
+    };
+    let (archive, added) = match found {
+        Ok(found) => found,
+        Err((error, false)) => return refused(error),
+        Err((error, true)) => {
+            eprintln!("A new archive was registered but could not be opened: {error:?}");
+            return (Err(ArchiveFailure::Added(error)), Effect::Refresh);
+        }
+    };
+    let prepared = cx.update(|cx| library::reconcile(&archive, cx));
+    let snapshot = match prepared.recv().await {
+        Ok(Ok(snapshot)) => snapshot,
+        Ok(Err(Unready::Problem(problem))) => {
+            return (
+                Err(ArchiveFailure::Library { problem, added }),
+                effect(added),
+            );
+        }
+        // Archeion is exiting before the archive was opened.
+        Ok(Err(Unready::Cancelled)) | Err(_) => {
+            return (Ok(ArchiveDone::Cancelled), effect(added));
+        }
+    };
+    let id = archive.id;
+    match background(cx, "archive-commit", move || registry.activate(id)).await {
+        Ok(_) => (Ok(ArchiveDone::Opened), Effect::Opened(archive, snapshot)),
+        Err(error) if added => {
+            eprintln!("A new archive was registered but could not be opened: {error:?}");
+            (Err(ArchiveFailure::Added(error)), Effect::Refresh)
+        }
+        Err(error) => refused(error),
+    }
 }
 
 /// The effect of a committed change. If the registry cannot be read back,
@@ -328,19 +369,15 @@ fn committed(active: io::Result<Option<ActiveArchive>>) -> Effect {
     }
 }
 
-/// Makes a registered archive active. Its name and path are read before the
-/// commit, so an accepted activation always has an archive to present.
-fn open_registered(
-    registry: &ArchiveRegistry,
-    id: ArchiveId,
-) -> Result<ActiveArchive, ArchiveError> {
-    let active = registry
-        .read()?
-        .get(id)
-        .map(active_archive)
-        .ok_or(ArchiveError::NotRegistered)?;
-    registry.activate(id)?;
-    Ok(active)
+/// A registered archive whose folder can be opened now. An unavailable one
+/// is refused as activation would refuse it, before any Library work.
+fn usable(registry: &ArchiveRegistry, id: ArchiveId) -> Result<ActiveArchive, ArchiveError> {
+    let current = registry.read()?;
+    let archive = current.get(id).ok_or(ArchiveError::NotRegistered)?;
+    match archive.availability() {
+        Availability::Available => Ok(active_archive(archive)),
+        unavailable => Err(ArchiveError::Location(unavailable)),
+    }
 }
 
 /// Runs blocking registry work off the UI thread. A test may hold it at
@@ -406,6 +443,19 @@ fn settle(
     effect: Effect,
     cx: &mut App,
 ) {
+    apply(owner, manager, result, effect, cx);
+    // The finished request no longer waits for its Library, and the
+    // presented archive may have changed.
+    library::sync(cx);
+}
+
+fn apply(
+    owner: WindowHandle<HostWindow>,
+    manager: &Entity<ArchiveManager>,
+    result: ArchiveResult,
+    effect: Effect,
+    cx: &mut App,
+) {
     match effect {
         Effect::None => finish(owner, manager, result, cx),
         Effect::Refresh => {
@@ -419,10 +469,11 @@ fn settle(
                 let archives = &mut services.archives;
                 // Only the presented archive follows the change; a change to
                 // another archive never presents it.
-                archives.active = archives
+                let active = archives
                     .active
                     .as_ref()
                     .and_then(|current| registry_active.filter(|active| active.id == current.id));
+                present(archives, active);
             }
             publish_active(cx);
             finish(owner, manager, result, cx);
@@ -433,7 +484,7 @@ fn settle(
         Effect::Store(store, active) => {
             if let Ok(services) = &mut cx.global_mut::<Host>().services {
                 services.archives.store = store.clone();
-                services.archives.active = active;
+                present(&mut services.archives, active);
             }
             publish_active(cx);
             for manager in managers(manager, cx) {
@@ -442,9 +493,10 @@ fn settle(
             }
             finish(owner, manager, result, cx);
         }
-        Effect::Opened(active) => {
+        Effect::Opened(active, snapshot) => {
             if let Ok(services) = &mut cx.global_mut::<Host>().services {
                 services.archives.active = Some(active);
+                services.archives.library = Library::Ready(snapshot);
             }
             let display = owner
                 .update(cx, |_, window, cx| {
@@ -501,15 +553,37 @@ fn finish(
     });
 }
 
-/// Presents the active archive in the Main window.
+/// Presents `active`. Another archive, or the same archive at another
+/// folder, starts without a snapshot; a new name keeps it.
+fn present(archives: &mut Archives, active: Option<ActiveArchive>) {
+    let same = |current: &ActiveArchive| {
+        active
+            .as_ref()
+            .is_some_and(|active| active.id == current.id && active.root == current.root)
+    };
+    if !archives.active.as_ref().is_some_and(same) {
+        archives.library = Library::Pending;
+    }
+    archives.active = active;
+}
+
+/// The archive and Library the Main window presents.
+pub(super) fn presented(archives: &Archives) -> Option<(ActiveArchive, Library)> {
+    archives
+        .active
+        .clone()
+        .map(|active| (active, archives.library.clone()))
+}
+
+/// Presents the active archive and its Library in the Main window.
 pub(super) fn publish_active(cx: &mut App) {
     let host = cx.global::<Host>();
     let Ok(services) = &host.services else {
         return;
     };
-    let active = services.archives.active.clone();
+    let presented = presented(&services.archives);
     if let Some(main) = host.windows.get(&WindowKind::Main).copied() {
-        let _ = main.update(cx, |view, _, cx| view.set_archive(active, cx));
+        let _ = main.update(cx, |view, _, cx| view.set_archive(presented, cx));
     }
 }
 

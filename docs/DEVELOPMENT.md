@@ -551,9 +551,12 @@ failure as before.
 
 Archive Manager is one window. Its view emits typed requests and the host runs
 each registry operation on the background executor. A window accepts one
-operation at a time. A successful Open, Open existing folder or Create activates
-the archive, opens or updates Main and then closes Archive Manager. If an added
-archive cannot be activated, it stays in the list to be opened from there.
+operation at a time. Open, Open existing folder and Create first prepare the
+archive's Library, then activate the archive, open or update Main and close
+Archive Manager. Until the activation commits, Main keeps what it presents and
+the registry's active archive is unchanged; a Library that cannot be prepared
+is reported in Archive Manager and changes neither. An added archive that
+cannot be prepared or activated stays in the list to be opened from there.
 Closing Archive Manager before the Library has opened in this process resumes
 startup with the last archive that was available at launch, or exits when there
 was none; locating or rechecking an archive is not a selection. A pending
@@ -562,11 +565,35 @@ that settles after startup resumed switches Main to that archive. Until H
 replaces the Main shell, Main also carries the interim D.4 EPUB and folder input
 controls and its EPUB drop target.
 
+The host's Library owner (`host/library.rs`) runs every reconciliation of an
+archive: it opens the `BookCatalog`, reads its generation, scans with a
+per-request cancel flag and publishes, scanning again up to three times when the
+catalog changed meanwhile. A request for an archive and folder that is already
+being reconciled joins that work. Work that neither Main nor a pending request
+waits for is cancelled. Work cancelled before it publishes leaves the catalog
+unchanged, and a cancelled result is never shown, even if it finished.
+Exiting cancels all of it, and the process waits for it to settle. Main presents the archive's name and books together: one loading
+indicator while no snapshot exists, then the counts, a confirmed empty archive,
+or a failure with Try again. Reconciling the presented archive again keeps its
+snapshot until the new one is accepted. Every open of an archive reconciles it:
+the native Library has no snapshot store apart from the catalog and the cached
+facts, so the Scan on startup preference is not read yet. Covers are not
+requested before the reveal.
+
+Measure time to usable data (open to accepted reconciliation) for 50, 500 and
+2,000 EPUBs, first open and reopen, in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_catalog measures_time_to_usable_data -- --ignored --nocapture
+```
+
 In host tests, `ARCHEION_HOST_TEST_ROOT` scripts the Windows picker for
 archive operations and the interim file input: `pick-folder` holds the path to
 return, `pick-cancel` dismisses it and `pick-fail` fails it.
 `hold-archive-<stage>` and `resume-archive-<stage>` hold the `open`, `create`,
-`change`, `reveal` and `store` stages.
+`commit`, `change`, `reveal` and `store` stages, and
+`hold-library-scan-<folder name>` and `resume-library-scan-<folder name>` hold
+the Library work for one archive folder.
 
 #### Archive scanning
 

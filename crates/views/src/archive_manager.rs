@@ -10,6 +10,8 @@
 
 use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
+use crate::library::LibraryProblem;
+
 use domain::archive_registry::{
     ArchiveError, ArchiveId, ArchiveRegistry, Availability as Location, NameProblem,
     create_destination, validate_folder_name,
@@ -104,6 +106,13 @@ pub enum ArchiveFailure {
     /// The archive was added to the list but could not be opened. The host
     /// refreshes the list, from which it can be opened again.
     Added(ArchiveError),
+    /// The archive's Library could not be prepared, so the archive was not
+    /// opened and the Library keeps what it presented. `added` when the
+    /// archive was newly added to the list, from which it can be opened again.
+    Library {
+        problem: LibraryProblem,
+        added: bool,
+    },
 }
 
 pub type ArchiveResult = Result<ArchiveDone, ArchiveFailure>;
@@ -114,6 +123,8 @@ pub struct ActiveArchive {
     pub id: ArchiveId,
     pub name: String,
     pub path: PathBuf,
+    /// The registered root the Library reads, which may be a verbatim path.
+    pub root: PathBuf,
 }
 
 /// One registered archive as listed, with the availability checked for this
@@ -430,6 +441,33 @@ impl ArchiveManager {
                     detail,
                 ));
             }
+            (busy, Err(ArchiveFailure::Library { problem, added })) => {
+                // A new archive is in the list now; a retried form would
+                // only meet it as a conflict.
+                if added {
+                    self.reset_form(window, cx);
+                }
+                let title = match busy {
+                    Busy::Open(id) => format!("Could not open {}", self.name_of(id)),
+                    _ => "Could not open the archive".into(),
+                };
+                let detail = match problem {
+                    LibraryProblem::Folder => {
+                        "Archeion could not read the archive's folder. Check that it is available, then try again."
+                    }
+                    LibraryProblem::Data => {
+                        "Archeion could not read the archive's list of books. Try again."
+                    }
+                };
+                let detail = if added {
+                    format!(
+                        "{detail} The archive was added to the list, so you can open it from there."
+                    )
+                } else {
+                    detail.into()
+                };
+                self.feedback = Some(Feedback::error(title, detail));
+            }
             (busy, Err(failure)) => self.failed(busy, failure),
         }
         cx.notify();
@@ -448,7 +486,7 @@ impl ArchiveManager {
                 }
                 return;
             }
-            ArchiveFailure::Added(_) => return,
+            ArchiveFailure::Added(_) | ArchiveFailure::Library { .. } => return,
             ArchiveFailure::Window => {
                 self.feedback = Some(Feedback::error(
                     "Could not show the Library",

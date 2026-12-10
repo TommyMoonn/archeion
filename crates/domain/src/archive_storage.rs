@@ -129,15 +129,46 @@ pub(crate) fn open_marked_directory(
     marker: &str,
     initial_bytes: &[u8],
 ) -> io::Result<File> {
-    match open_relative(parent, OsStr::new(name), OpenMode::Directory) {
-        Ok(directory) => {
-            verify_leaf(&directory, OsStr::new(name))?;
-            return Ok(directory);
+    // Concurrent initializers share one stage, so all but one can fail.
+    // A loser opens the directory the winner completed, or tries again.
+    let mut attempts = 0;
+    loop {
+        let result = match open_relative(parent, OsStr::new(name), OpenMode::Directory) {
+            Ok(directory) => verify_leaf(&directory, OsStr::new(name)).map(|()| directory),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                initialize_marked_directory(parent, name, marker, initial_bytes)
+            }
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(directory) => return Ok(directory),
+            Err(error) if attempts < INITIALIZE_ATTEMPTS && contended(&error) => {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => return Err(error),
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
     }
+}
 
+const INITIALIZE_ATTEMPTS: usize = 10;
+const ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// An error another initializer can cause while it holds or renames the
+/// stage: retrying may find its completed directory.
+fn contended(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    ) || error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+}
+
+fn initialize_marked_directory(
+    parent: &File,
+    name: &str,
+    marker: &str,
+    initial_bytes: &[u8],
+) -> io::Result<File> {
     let staging_name = format!("{name}.initializing");
     let stage = open_relative(parent, OsStr::new(&staging_name), OpenMode::StageDirectory)?;
     verify_leaf(&stage, OsStr::new(&staging_name))?;
@@ -146,13 +177,31 @@ pub(crate) fn open_marked_directory(
     #[cfg(test)]
     crate::storage_fault::stop_at(name, "directory-ready");
     // No replacement: a different initializer or an existing foreign store wins.
-    windows::rename_staged(&stage, parent, name, false)?;
+    if let Err(error) = windows::rename_staged(&stage, parent, name, false) {
+        // This stage lost to a completed directory: it would never be used
+        // again, so it does not stay in the archive.
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            discard_stage(&stage, marker);
+        }
+        return Err(error);
+    }
     drop(stage);
     #[cfg(test)]
     crate::storage_fault::stop_at(name, "directory-active");
     let directory = open_relative(parent, OsStr::new(name), OpenMode::Directory)?;
     verify_leaf(&directory, OsStr::new(name))?;
     Ok(directory)
+}
+
+/// Removes a stage this initializer holds, marker first. Best effort: a
+/// stage left behind is reused by the next initialization.
+fn discard_stage(stage: &File, marker: &str) {
+    let discarded = open_relative(stage, OsStr::new(marker), OpenMode::OpenStageFile)
+        .and_then(|file| windows::discard_staged(&file))
+        .and_then(|()| windows::discard_staged(stage));
+    if let Err(error) = discarded {
+        eprintln!("Could not remove an unused initialization stage: {error}");
+    }
 }
 
 fn complete_initial_marker(stage: &File, marker: &str, initial_bytes: &[u8]) -> io::Result<()> {

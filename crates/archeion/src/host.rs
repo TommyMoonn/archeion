@@ -24,6 +24,7 @@ use crate::window_geometry::{Geometry, TextScale, configure_dpi};
 
 mod archives;
 mod file_input;
+mod library;
 
 #[cfg(test)]
 mod tests;
@@ -246,6 +247,11 @@ fn retire_window(cx: &mut App, closed: WindowId) {
     }
     if host.windows.is_empty() && host.readers.values().all(Option::is_none) {
         host.exiting = true;
+        // Nothing is left to present a Library; its catalog stays as the
+        // last accepted reconciliation left it.
+        if let Ok(services) = &host.services {
+            services.archives.scans.cancel_all();
+        }
     }
 }
 
@@ -695,7 +701,8 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         .and_then(|services| services.preferences.window_placement);
     let content = match (kind, services) {
         (WindowKind::Main, Ok(services)) => WindowContent::Workspace {
-            archive: services.archives.active.clone(),
+            archive: archives::presented(&services.archives),
+            retry: library::retry,
             input: file_input::request_file_input,
             drop_bounds: Default::default(),
             input_busy: host.file_input_owner.is_some(),
@@ -760,6 +767,9 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
             }
             if kind == WindowKind::ArchiveManager {
                 archives::attach(handle, cx);
+            }
+            if kind == WindowKind::Main {
+                library::sync(cx);
             }
             if kind == WindowKind::Settings && cx.global::<Host>().placement_prompt {
                 project_settings(cx);

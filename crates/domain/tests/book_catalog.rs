@@ -541,3 +541,92 @@ fn measures_reconciliation() {
         report(count, "all-moved", moved);
     }
 }
+
+/// Time to usable data (QLT-022): what the Library waits for before it
+/// reveals an archive, from opening the archive to its accepted
+/// reconciliation. `first-open` has no catalog or cached facts; `reopen`
+/// has both, as when Archeion starts with the last archive.
+#[test]
+#[ignore = "measurement; run in release with --ignored --nocapture"]
+fn measures_time_to_usable_data() {
+    use domain::operation_targets::ArchiveTargets;
+    use std::time::{Duration, Instant};
+
+    fn usable(root: &Path) -> (Duration, usize) {
+        let started = Instant::now();
+        ArchiveTargets::open(root).unwrap();
+        let catalog = BookCatalog::open(root).unwrap();
+        let since = catalog.generation().unwrap();
+        let scan = catalog.scan(&AtomicBool::new(false)).unwrap();
+        let books = catalog.publish(since, scan, 0).unwrap().present.len();
+        (started.elapsed(), books)
+    }
+
+    for count in [50_usize, 500, 2_000] {
+        let fixture = tempdir().unwrap();
+        let root = fixture.path();
+        for index in 0..count {
+            write(
+                &root.join(format!(
+                    "Shelf-{:02}/Series-{:02}/Book-{index:04}.epub",
+                    index % 20,
+                    index % 7
+                )),
+                &epub(&format!("urn:book:{index}"), &format!("Book {index}")),
+            );
+        }
+        let (mut first, mut reopen) = (Vec::new(), Vec::new());
+        for _ in 0..5 {
+            let _ = fs::remove_dir_all(root.join(".archeion-native"));
+            let (elapsed, books) = usable(root);
+            assert_eq!(books, count);
+            first.push(elapsed);
+            reopen.push(usable(root).0);
+        }
+        for (case, mut samples) in [("first-open", first), ("reopen", reopen)] {
+            let raw: Vec<_> = samples.iter().map(Duration::as_micros).collect();
+            samples.sort();
+            println!(
+                "usable data measurement: books={count} case={case} median_ms={:.1} min_ms={:.1} max_ms={:.1} samples_us={raw:?}",
+                samples[2].as_secs_f64() * 1e3,
+                samples[0].as_secs_f64() * 1e3,
+                samples[4].as_secs_f64() * 1e3,
+            );
+        }
+    }
+}
+
+/// Two openers of a new archive race to create its metadata directory: both
+/// must open the one that wins (the Library can prepare an archive while
+/// retired work for it is still starting).
+#[test]
+fn concurrent_first_opens_of_an_archive_all_succeed() {
+    for _ in 0..50 {
+        let fixture = tempdir().unwrap();
+        let root = fixture.path().to_path_buf();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let openers: Vec<_> = (0..4)
+            .map(|_| {
+                let (root, barrier) = (root.clone(), std::sync::Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    BookCatalog::open(&root).map(|catalog| catalog.generation().is_ok())
+                })
+            })
+            .collect();
+        for opener in openers {
+            let result = opener.join().unwrap();
+            assert!(matches!(result, Ok(true)), "{result:?}");
+        }
+        // Losing initializers leave no stage behind.
+        for directory in [root.clone(), root.join(".archeion-native")] {
+            for entry in fs::read_dir(&directory).unwrap() {
+                let name = entry.unwrap().file_name();
+                assert!(
+                    !name.to_string_lossy().ends_with(".initializing"),
+                    "{name:?} left in {directory:?}"
+                );
+            }
+        }
+    }
+}
