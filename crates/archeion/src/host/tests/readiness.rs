@@ -357,19 +357,8 @@ impl Shown {
 fn show(root: &Path) -> Shown {
     // SAFETY: UI Automation bounds are physical on this thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
-    command
-        .args([
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "--",
-            "host::tests::readiness::probe",
-        ])
-        .env(TEST_ROOT, root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    let mut command = child_command("host::tests::readiness::probe");
+    command.env(TEST_ROOT, root);
     let process = Process(command.spawn().expect("launch readiness probe process"));
     let window = wait_for(PROBE, || process.windows(PROBE).first().copied());
     // The last element to lay out.

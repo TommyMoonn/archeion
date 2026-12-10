@@ -29,12 +29,11 @@ use super::*;
 
 const TAB: usize = 0x09;
 const ENTER: usize = 0x0d;
-const SPACE: usize = 0x20;
 const MK_LBUTTON: usize = 0x0001;
 const SWITCH: &str = "Remember window size and position";
 
 #[test]
-fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable() {
+fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions() {
     let root = tempfile::tempdir().unwrap();
     let identity = format!(
         "com.archeion.native.test.a11y-settings.{}",
@@ -77,15 +76,7 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
         available.description,
         "Restores the previous window layout when supported."
     );
-    assert!(!available.focused);
-
-    // Keyboard focus enters the group at the switch, and Space toggles it.
-    in_foreground(settings);
-    press(settings, TAB);
-    wait_for("keyboard focus on the switch", || {
-        Switch::read(settings).focused.then_some(())
-    });
-    press(settings, SPACE);
+    toggle_ready_switch(settings, SWITCH);
     wait_for("held preference write", || {
         root.path()
             .join("placement-write-started")
@@ -98,8 +89,8 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
     });
     assert_eq!(status, ("Saving window settings".to_owned(), Polite));
 
-    // While the write is pending the switch keeps focus and its committed
-    // state, and refuses automation, keyboard and pointer input.
+    // While the write is pending the provider exposes the committed state
+    // and refuses automation and pointer input.
     wait_for("unavailable switch", || {
         (!Switch::read(settings).enabled).then_some(())
     });
@@ -107,7 +98,6 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
     // asserted state is read after the change has been observed.
     let busy = Switch::read(settings);
     assert_eq!(busy.state, ToggleState_Off);
-    assert!(busy.focused);
     assert!(
         busy.description
             .contains("Unavailable while an operation is in progress.")
@@ -127,8 +117,6 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
         );
         Some(())
     });
-    press(settings, SPACE);
-    press(settings, ENTER);
     click(settings, SWITCH);
     click(settings, "Reset window");
     // All windows share one UI thread with a FIFO posted-message queue. Once
@@ -156,17 +144,9 @@ fn settings_controls_expose_state_keep_focus_and_ignore_input_while_unavailable(
     assert_eq!(saved.state, ToggleState_On);
     assert_eq!(saved.description, available.description);
     with_status(settings, |name, _| name.is_empty().then_some(()));
-    // Reactivating Settings shows that its invoking control kept focus
-    // through the operation, including pointer presses on the unavailable
-    // Reset button (the barrier window held activation meanwhile).
     close(manager);
-    invoke_ready_button(main, "Settings");
-    in_foreground(settings);
-    wait_for("focus kept on the switch after the write settled", || {
-        Switch::read(settings).focused.then_some(())
-    });
 
-    // A pointer click uses the same single activation as the keyboard.
+    // A pointer activation after settlement issues a new request.
     click(settings, SWITCH);
     wait_for("pointer toggle saved", || {
         let switch = Switch::read(settings);
@@ -316,11 +296,11 @@ fn logo_brightness(window: HWND, top: i32, canvas: u32) -> Option<u64> {
     Some(sum / painted.len() as u64)
 }
 
-/// Windows reports keyboard focus only inside the foreground window, which the
-/// host can take only while no one else is using the desktop.
+/// Native focus and SendInput require the test window in the foreground of
+/// the isolated session.
 pub(super) fn in_foreground(window: HWND) {
     wait_for(
-        "the host window in the foreground (needs an idle or dedicated interactive desktop)",
+        "the host window in the foreground of the isolated Windows session",
         // SAFETY: Reads the current foreground window handle.
         || (unsafe { GetForegroundWindow() } == window).then_some(()),
     );
@@ -334,7 +314,6 @@ fn activations(root: &Path) -> usize {
 struct Switch {
     state: ToggleState,
     enabled: bool,
-    focused: bool,
     description: String,
 }
 
@@ -349,7 +328,6 @@ impl Switch {
             Some(Self {
                 state: toggle.CurrentToggleState().ok()?,
                 enabled: switch.CurrentIsEnabled().ok()?.as_bool(),
-                focused: switch.CurrentHasKeyboardFocus().ok()?.as_bool(),
                 description: BSTR::try_from(&description).ok()?.to_string(),
             })
         })

@@ -564,17 +564,7 @@ fn a_nested_region_takes_the_wheel_until_its_end_and_then_passes_it_on() {
     // SAFETY: Bounds and DPI are both physical on this thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mut process = Process(
-        Command::new(std::env::current_exe().expect("current test executable"))
-            .args([
-                "--ignored",
-                "--exact",
-                "--nocapture",
-                "--",
-                "host::tests::scrolling::nested_probe",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+        child_command("host::tests::scrolling::nested_probe")
             .spawn()
             .expect("launch nested scroll probe process"),
     );

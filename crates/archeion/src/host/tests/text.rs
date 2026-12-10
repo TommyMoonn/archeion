@@ -35,7 +35,7 @@ use windows_sys::Win32::UI::{
         KeyboardAndMouse::{
             GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
             KEYEVENTF_UNICODE, SendInput, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE,
-            VK_HOME, VK_IME_ON, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
+            VK_HOME, VK_IME_ON, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
         },
     },
     WindowsAndMessaging::{SendMessageW, WM_CHAR},
@@ -312,18 +312,7 @@ fn open_background_probe() -> (Process, HWND) {
 fn open_background(contrast: bool) -> (Process, HWND) {
     // SAFETY: UI Automation bounds and captures are both physical on this thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
-    command
-        .args([
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "--",
-            "host::tests::text::probe",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    let mut command = child_command("host::tests::text::probe");
     if contrast {
         command.env(CONTRAST, "1");
     }
@@ -336,17 +325,7 @@ fn open_background(contrast: bool) -> (Process, HWND) {
 
 fn open_probe() -> (Process, HWND) {
     let process = Process(
-        Command::new(std::env::current_exe().expect("current test executable"))
-            .args([
-                "--ignored",
-                "--exact",
-                "--nocapture",
-                "--",
-                "host::tests::text::probe",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+        child_command("host::tests::text::probe")
             .spawn()
             .expect("launch text probe process"),
     );
@@ -823,8 +802,7 @@ fn keyboard_editing_moves_by_word_undoes_and_round_trips_the_clipboard() {
     assert!(process.exit().success());
 }
 
-/// Run in an isolated session where the Japanese input language is installed:
-/// `cargo test --locked --release -p archeion --bin archeion --features native-tests -- --ignored --exact --test-threads 1 host::tests::text::ime_composition_commits_and_cancels_in_the_text_field`
+/// Run through `just test-ime` in an isolated session with the Microsoft Japanese IME.
 #[test]
 #[ignore = "requires the Microsoft Japanese IME (Japanese input language installed)"]
 fn ime_composition_commits_and_cancels_in_the_text_field() {
@@ -835,53 +813,41 @@ fn ime_composition_commits_and_cancels_in_the_text_field() {
     });
     let japanese = JapaneseIme::activate(window);
 
-    // Romaji composes Hiragana in the field and Enter commits its conversion.
+    // Romaji composes Hiragana in the field. Commit it directly so the result
+    // is independent of the IME's learned conversion candidates.
     keys(window, &b"NIHONGO".map(u16::from));
     field_state(window, "にほんご", "にほんご", "");
     // A composition is not committed text, so the owner hears nothing yet.
     with_named_element(window, "Committed “”", |_| Some(()));
-    // Space converts; the candidate order follows the IME's learning, so
-    // further Spaces move through the candidates until 日本語.
-    let mut polls = 0;
-    wait_for("conversion to 日本語", || {
-        if field_value(window) == "日本語" {
-            return Some(());
-        }
-        if polls % 20 == 0 {
-            keys(window, &[VK_SPACE]);
-        }
-        polls += 1;
-        None
-    });
     keys(window, &[VK_RETURN]);
-    field_state(window, "日本語", "日本語", "");
-    with_named_element(window, "Committed “日本語”", |_| Some(()));
+    field_state(window, "にほんご", "にほんご", "");
+    with_named_element(window, "Committed “にほんご”", |_| Some(()));
 
     // Escape cancels a new composition and keeps the committed text.
     keys(window, &b"KA".map(u16::from));
-    field_state(window, "日本語か", "日本語か", "");
+    field_state(window, "にほんごか", "にほんごか", "");
     keys(window, &[VK_ESCAPE]);
-    field_state(window, "日本語", "日本語", "");
+    field_state(window, "にほんご", "にほんご", "");
     // A composition that focus leaves is committed in its field, not left
     // marked there. Windows' IME itself keeps the composition while the next
     // focused element also accepts text (a GPUI limitation recorded in
     // `.agent-work/gpui-f3.md`), so the search field is not checked here.
     keys(window, &b"KA".map(u16::from));
-    field_state(window, "日本語か", "日本語か", "");
+    field_state(window, "にほんごか", "にほんごか", "");
     click_into(window, SEARCH);
-    with_named_element(window, "Committed “日本語か”", |_| Some(()));
+    with_named_element(window, "Committed “にほんごか”", |_| Some(()));
     // Restored while the window can still receive the request.
     drop(japanese);
     // Neither the Enter that committed nor the Escape that cancelled reached
     // the field's owner: the next ones are the first.
     click_into(window, FIELD);
     keys(window, &[VK_RETURN]);
-    with_named_element(window, "Submitted “日本語か” (1)", |_| Some(()));
+    with_named_element(window, "Submitted “にほんごか” (1)", |_| Some(()));
     keys(window, &[VK_ESCAPE]);
     with_named_element(window, "Cancelled (1)", |_| Some(()));
     // Each committed composition is one undo step.
     chord(window, VK_CONTROL, b'Z'.into());
-    field_state(window, "日本語", "日本語", "");
+    field_state(window, "にほんご", "にほんご", "");
     chord(window, VK_CONTROL, b'Z'.into());
     field_state(window, "", "", "");
     close(window);

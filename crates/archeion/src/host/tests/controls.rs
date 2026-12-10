@@ -185,19 +185,8 @@ struct Shown {
 
 /// The probe's controls in logical pixels at the given text scale.
 fn show(scale: f32, density: Density) -> Shown {
-    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
-    command
-        .args([
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "--",
-            "host::tests::controls::probe",
-        ])
-        .env(SCALE, scale.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    let mut command = child_command("host::tests::controls::probe");
+    command.env(SCALE, scale.to_string());
     if density == Density::Compact {
         command.env(COMPACT, "1");
     }

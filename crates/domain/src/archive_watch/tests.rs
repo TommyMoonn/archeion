@@ -176,11 +176,13 @@ fn notifications_lost_to_an_overflow_count_as_a_change() {
     let first = watch.take();
     assert!(first.changed && !first.overflowed);
 
-    // Well past the 64 KiB of notifications the kernel keeps.
-    for index in 0..2_000 {
-        let name = format!("{index:04} a book whose long name fills the buffer.epub");
+    // Unrelated files can fill the 64 KiB kernel buffer before the EPUB arrives.
+    let suffix = "x".repeat(128);
+    for index in 0..400 {
+        let name = format!("{index:03}-{suffix}.tmp");
         fs::write(root.path().join(name), []).unwrap();
     }
+    fs::write(root.path().join("Missed.epub"), []).unwrap();
     drop(release);
     let overflowed = (0..4).any(|_| {
         woken.recv_timeout(TIMEOUT).unwrap();

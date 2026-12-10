@@ -162,6 +162,16 @@ fn child() {
 
 struct Process(Child);
 
+fn child_command(entry: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
+    command
+        .args(["--ignored", "--exact", "--nocapture", "--", entry])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    command
+}
+
 #[test]
 fn last_window_closes_after_an_accepted_preference_write() {
     let (root, identity, mut process, settings) = close_last_settings_during_write("shutdown");
@@ -505,21 +515,11 @@ impl Process {
 
     fn launch(root: &Path, identity: &str, cwd: &Path, args: &[&str]) -> Self {
         Self(
-            Command::new(std::env::current_exe().expect("current test executable"))
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "--nocapture",
-                    "--",
-                    "host::tests::child",
-                ])
+            child_command("host::tests::child")
                 .args(args)
                 .env(TEST_ROOT, root)
                 .env(TEST_ID, identity)
                 .current_dir(cwd)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
                 .spawn()
                 .expect("launch native host test process"),
         )

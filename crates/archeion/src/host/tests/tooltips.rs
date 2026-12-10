@@ -15,8 +15,7 @@
 //! measured from the input; the exact timing rules run under a controlled
 //! clock in `ui::tooltip::tests`. Where a tooltip must not appear, the test
 //! watches for it for twice the delay that would open it. Closing on window
-//! deactivation needs a window Windows has activated, so that probe is
-//! ignored and runs only on an idle desktop. The other probes post their
+//! deactivation needs a window Windows has activated. The other probes post their
 //! pointer input, so they need the real pointer to stay outside the probe
 //! window: a real pointer moving over it sends genuine moves that compete
 //! with the posted ones.
@@ -30,7 +29,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_ListItemControlTypeId, UIA_MenuControlTypeId,
     UIA_RadioButtonControlTypeId, UIA_ToolTipControlTypeId,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_ACTIVATE, WM_MOUSEMOVE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_MOUSEMOVE};
 
 use super::{
     accessibility::in_foreground,
@@ -325,20 +324,10 @@ fn show(width: f32, height: f32) -> Shown {
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let root = tempfile::tempdir().unwrap();
     let process = Process(
-        Command::new(std::env::current_exe().expect("current test executable"))
-            .args([
-                "--ignored",
-                "--exact",
-                "--nocapture",
-                "--",
-                "host::tests::tooltips::probe",
-            ])
+        child_command("host::tests::tooltips::probe")
             .env(TEST_ROOT, root.path())
             .env(WIDTH, width.to_string())
             .env(HEIGHT, height.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
             .spawn()
             .expect("launch tooltip probe process"),
     );
@@ -377,13 +366,6 @@ impl Shown {
             unsafe { PostMessageW(self.window, WM_MOUSEMOVE, 0, position) },
             0
         );
-    }
-
-    /// Posts the message Windows sends when another window takes the
-    /// foreground.
-    fn deactivate(&self) {
-        // SAFETY: Posts an ordinary activation message to this test's own window.
-        assert_ne!(unsafe { PostMessageW(self.window, WM_ACTIVATE, 0, 0) }, 0);
     }
 
     /// Moves the pointer to blank canvas, away from every control.
@@ -807,16 +789,15 @@ fn tooltips_stay_inside_a_small_window_and_wrap_long_text() {
 }
 
 #[test]
-#[ignore = "needs an idle or dedicated interactive desktop"]
 fn a_tooltip_closes_when_its_window_is_deactivated() {
     let shown = show(820., 420.);
     let window = shown.window;
-    // Opened from the test, the probe takes the foreground on an idle
-    // desktop; a window shown while inactive is not deactivated later.
     in_foreground(window);
     shown.hover(center(find_button(window, REFRESH)));
     shown.tooltip(REFRESH, Instant::now());
-    shown.deactivate();
+    let next = show(820., 420.);
+    in_foreground(next.window);
     shown.no_tooltip("after the window was deactivated");
     shown.close();
+    next.close();
 }

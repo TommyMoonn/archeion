@@ -10,6 +10,9 @@ use domain::preferences::{ShortcutBinding, ShortcutCommand, ShortcutContext, Sho
 use gpui::{Context, Div, Global, InteractiveElement, KeyDownEvent, Stateful, Window};
 use ui::FocusModality;
 
+#[cfg(test)]
+mod tests;
+
 /// The effective shortcut assignments for every window. The host installs
 /// the saved overrides before opening a window.
 pub struct Shortcuts(pub ShortcutOverrides);
@@ -18,7 +21,7 @@ impl Global for Shortcuts {}
 
 /// What a window did with a command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Dispatch {
+pub(crate) enum Dispatch {
     /// The window has no operation for the command; the key continues.
     Unhandled,
     Ran,
@@ -31,7 +34,7 @@ pub enum Dispatch {
 /// Nothing runs while focus is in a text field, where the key belongs to the
 /// text and any IME composition, or for a held key repeating. `run` decides
 /// whether the command is available in the view's current state.
-pub fn dispatch_commands<V: 'static>(
+pub(crate) fn dispatch_commands<V: 'static>(
     root: Stateful<Div>,
     context: ShortcutContext,
     modality: &FocusModality,

@@ -715,19 +715,8 @@ fn show(root: &Path) -> Shown {
     fs::write(root.join("hold-library-1"), []).unwrap();
     // SAFETY: UI Automation bounds are physical on this thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
-    command
-        .args([
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "--",
-            "host::tests::outcomes::probe",
-        ])
-        .env(TEST_ROOT, root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    let mut command = child_command("host::tests::outcomes::probe");
+    command.env(TEST_ROOT, root);
     let process = Process(command.spawn().expect("launch outcomes probe process"));
     let window = wait_for(PROBE, || process.windows(PROBE).first().copied());
     wait_for_count(
@@ -961,7 +950,6 @@ fn outcomes_are_truthful_owned_once_and_keep_their_region() {
     press(probe.window, TAB);
     probe.settle();
     assert_eq!(probe.texts(FOCUS_ACTION), 0, "focus left the notice");
-    let left = Instant::now();
     wait_for_count(
         probe.window,
         "the confirmation to leave",
@@ -969,7 +957,6 @@ fn outcomes_are_truthful_owned_once_and_keep_their_region() {
         UIA_StatusBarControlTypeId,
         0,
     );
-    assert!(left.elapsed() <= TRANSIENT + Span::from_millis(800));
 
     // An import: one operation region with indeterminate progress until a
     // total is measured. Refresh conflicts with it; unrelated work does

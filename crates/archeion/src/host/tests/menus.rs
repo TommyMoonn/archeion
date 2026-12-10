@@ -506,21 +506,11 @@ fn show(options: Options) -> Shown {
     // SAFETY: UI Automation bounds and captures are both physical on this thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let root = tempfile::tempdir().unwrap();
-    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
+    let mut command = child_command("host::tests::menus::probe");
     command
-        .args([
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "--",
-            "host::tests::menus::probe",
-        ])
         .env(TEST_ROOT, root.path())
         .env(WIDTH, options.width.to_string())
-        .env(HEIGHT, options.height.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .env(HEIGHT, options.height.to_string());
     if options.missing {
         command.env(MISSING, "1");
     }
@@ -1380,9 +1370,8 @@ fn popups_stay_inside_a_small_window_and_use_system_colors_under_contrast() {
     shown.close();
 }
 
-/// Needs the foreground, which Windows grants only on an idle desktop.
+/// Exercises Windows keyboard input and the provider's focus properties.
 #[test]
-#[ignore = "needs an idle interactive desktop"]
 fn menus_and_pickers_move_real_keyboard_focus_and_open_with_shift_f10() {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         KEYEVENTF_KEYUP, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F10, VK_K, VK_RETURN, VK_SHIFT, VK_TAB,

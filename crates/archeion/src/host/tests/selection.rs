@@ -322,19 +322,8 @@ fn show(contrast: bool) -> Shown {
     // SAFETY: UI Automation bounds and captures are both physical on this thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let root = tempfile::tempdir().unwrap();
-    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
-    command
-        .args([
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "--",
-            "host::tests::selection::probe",
-        ])
-        .env(TEST_ROOT, root.path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    let mut command = child_command("host::tests::selection::probe");
+    command.env(TEST_ROOT, root.path());
     if contrast {
         command.env(CONTRAST, "1");
     }

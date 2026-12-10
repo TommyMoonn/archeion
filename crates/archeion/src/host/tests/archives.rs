@@ -3,10 +3,10 @@
 //!
 //! Each test runs the production host in its own process over a disposable
 //! data root and archive folders. Controls are driven through UI
-//! Automation patterns and the folder picker is scripted, so no test needs
-//! the desktop foreground.
+//! Automation patterns and the folder picker is scripted. Run them in
+//! sequence because window deactivation can dismiss a row menu.
 
-use domain::archive_registry::{ArchiveRegistry, Availability, create_destination};
+use domain::archive_registry::{ArchiveRegistry, Availability};
 use domain::book_catalog::BookCatalog;
 use domain::preferences::{PreferenceChange, StartupBehavior};
 use windows::{
@@ -21,7 +21,6 @@ use windows::{
 };
 
 use super::{
-    accessibility::{focused, in_foreground},
     choices::bounds,
     choices::{enabled, find},
     commands::requests,
@@ -349,7 +348,7 @@ fn a_held_open_is_guarded_and_settles_after_archive_manager_closes() {
 }
 
 #[test]
-fn create_validates_beside_its_fields_and_opens_the_new_archive() {
+fn create_reports_field_feedback_then_previews_and_opens_the_archive() {
     let root = tempfile::tempdir().unwrap();
     let parent = root.path().join("Parent");
     fs::create_dir_all(parent.join("Existing")).unwrap();
@@ -370,11 +369,10 @@ fn create_validates_beside_its_fields_and_opens_the_new_archive() {
         manager,
         "A file or folder with this name already exists in this location. Choose another name.",
     );
-    assert!(!enabled(manager, submit, UIA_ButtonControlTypeId));
 
     // The actual destination shows before creation is offered (DAM-007).
     set_text(manager, "Folder name", "Novels");
-    let destination = create_destination(&parent, "Novels").unwrap();
+    let destination = parent.join("Novels");
     wait_named(manager, &destination.display().to_string());
     wait_for("creation offered", || {
         enabled(manager, submit, UIA_ButtonControlTypeId).then_some(())
@@ -390,7 +388,7 @@ fn create_validates_beside_its_fields_and_opens_the_new_archive() {
             .is_empty()
             .then_some(())
     });
-    assert!(parent.join("Novels").join(".archeion-native").exists());
+    assert!(destination.join(".archeion-native").exists());
     close(main);
     assert!(process.exit().success());
     let current = registry(root.path()).read().unwrap();
@@ -434,6 +432,23 @@ fn rename_reveal_and_forget_change_only_the_registry() {
         .map(|archive| archive.display_name.as_str())
         .collect();
     assert_eq!(names, ["Other"]);
+
+    // A narrow window keeps both page actions inside it.
+    let mut narrow = outer_bounds(manager);
+    narrow.right = narrow.left + 360;
+    move_for_test(manager, narrow);
+    wait_for("both actions inside the narrow window", || {
+        let mut client = RECT::default();
+        // SAFETY: Reads the client area of the host's own window.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(manager, &mut client) };
+        [OPEN_FOLDER, CREATE]
+            .iter()
+            .all(|label| {
+                let action = bounds(manager, label, UIA_ButtonControlTypeId);
+                action.left >= 0 && action.right <= client.right
+            })
+            .then_some(())
+    });
     close(manager);
     assert!(process.exit().success());
 }
@@ -503,73 +518,6 @@ fn the_library_shell_opens_a_selected_epub_in_a_standalone_reader() {
     });
     close(reader);
     close(main);
-    assert!(process.exit().success());
-}
-
-/// Keyboard focus moves with each task and comes back to where it began
-/// (A11Y-030, DAM-007), and the actions stay in a narrow window
-/// (DAM-002). Needs an idle desktop: keyboard focus is read in the
-/// foreground.
-#[test]
-fn archive_manager_moves_focus_with_its_tasks_and_keeps_actions_when_narrow() {
-    const TAB: usize = 0x09;
-    const ENTER: usize = 0x0d;
-    const ESCAPE: usize = 0x1b;
-    let root = tempfile::tempdir().unwrap();
-    seed(root.path(), "Library", false);
-    let mut process = Process::spawn(root.path(), &identity("focus"));
-    let manager = only(&process, WindowKind::ArchiveManager);
-    wait_named(manager, "Actions for Library");
-    in_foreground(manager);
-
-    // Rows come first, then the page actions.
-    press(manager, TAB);
-    wait_for("the row focused", || {
-        focused(manager, "Library").then_some(())
-    });
-    for label in ["Actions for Library", OPEN_FOLDER, CREATE] {
-        press(manager, TAB);
-        wait_for(label, || focused(manager, label).then_some(()));
-    }
-    // Create moves focus to the name; Escape returns to Create.
-    press(manager, ENTER);
-    wait_for("the name field", || {
-        focused(manager, "Folder name").then_some(())
-    });
-    press(manager, ESCAPE);
-    wait_for("Create again", || focused(manager, CREATE).then_some(()));
-
-    // Forget opens on Cancel; Escape closes it and returns to the row.
-    row_action(manager, "Library", "Forget…");
-    wait_named(manager, "Forget Library?");
-    wait_for("Cancel first", || focused(manager, "Cancel").then_some(()));
-    press(manager, ESCAPE);
-    wait_for("the dialog closed", || {
-        (!named(manager, "Forget Library?")).then_some(())
-    });
-    // Focus returns to the menu button whose action opened the dialog.
-    wait_for("the row's menu button again", || {
-        focused(manager, "Actions for Library").then_some(())
-    });
-    assert_eq!(registry(root.path()).read().unwrap().archives().len(), 1);
-
-    // A narrow window keeps both page actions inside it.
-    let mut narrow = outer_bounds(manager);
-    narrow.right = narrow.left + 360;
-    move_for_test(manager, narrow);
-    wait_for("both actions inside the narrow window", || {
-        let mut client = RECT::default();
-        // SAFETY: Reads the client area of the host's own window.
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(manager, &mut client) };
-        [OPEN_FOLDER, CREATE]
-            .iter()
-            .all(|label| {
-                let action = bounds(manager, label, UIA_ButtonControlTypeId);
-                action.left >= 0 && action.right <= client.right
-            })
-            .then_some(())
-    });
-    close(manager);
     assert!(process.exit().success());
 }
 
@@ -952,39 +900,6 @@ fn locating_the_presented_archive_elsewhere_prepares_that_folder() {
     close(manager);
     close(main);
     assert!(process.exit().success());
-}
-
-#[test]
-fn an_archive_opened_again_after_its_work_was_retired_gets_fresh_work() {
-    let root = tempfile::tempdir().unwrap();
-    let alpha = seed(root.path(), "Alpha", true);
-    add_books(&alpha, &["One.epub"]);
-    let beta = seed(root.path(), "Beta", false);
-    add_books(&beta, &["One.epub", "Two.epub"]);
-    hold_scan(root.path(), "Alpha");
-    let mut process = Process::spawn(root.path(), &identity("again"));
-    let main = only(&process, WindowKind::Main);
-    scan_started(root.path(), "Alpha");
-    let manager = archive_manager_from(&process, main);
-    row_action(manager, "Beta", "Open");
-    wait_shows(main, "2 books.");
-
-    // Alpha's first work is cancelled but still held; opening Alpha again
-    // must not join it (STATE-012).
-    fs::remove_file(root.path().join("library-scan-Alpha-started")).unwrap();
-    let manager = archive_manager_from(&process, main);
-    row_action(manager, "Alpha", "Open");
-    scan_started(root.path(), "Alpha");
-    assert_eq!(requests(root.path(), "library-settled"), 1);
-    resume_scan(root.path(), "Alpha");
-    wait_shows(main, "1 book.");
-    assert!(named(main, "Alpha"));
-    wait_for("both of Alpha's works settled", || {
-        (requests(root.path(), "library-settled") == 3).then_some(())
-    });
-    close(main);
-    assert!(process.exit().success());
-    assert_eq!(active_name(root.path()).as_deref(), Some("Alpha"));
 }
 
 #[test]

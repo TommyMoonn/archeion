@@ -196,7 +196,10 @@ fn a_replacement_does_not_inherit_reading_data() {
     let fixture = tempdir().unwrap();
     let root = fixture.path();
     write(&root.join("Renamed over.epub"), &epub("urn:a", "A"));
-    write(&root.join("Overwritten.epub"), &epub("urn:b", "B"));
+    write(
+        &root.join("Overwritten.epub"),
+        include_bytes!("fixtures/original.epub"),
+    );
     let catalog = BookCatalog::open(root).unwrap();
     let ids = present(&reconcile(&catalog));
     let records = ReadingRecords::open(root).unwrap();
@@ -207,7 +210,11 @@ fn a_replacement_does_not_inherit_reading_data() {
     // One replacement is renamed over the old file; the other overwrites it in place.
     write(&root.join("staged.tmp"), &epub("urn:c", "C"));
     fs::rename(root.join("staged.tmp"), root.join("Renamed over.epub")).unwrap();
-    fs::write(root.join("Overwritten.epub"), epub("urn:d", "D")).unwrap();
+    fs::write(
+        root.join("Overwritten.epub"),
+        include_bytes!("fixtures/other-publication.epub"),
+    )
+    .unwrap();
     let result = reconcile(&catalog);
 
     let replaced = present(&result);

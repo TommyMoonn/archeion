@@ -17,6 +17,9 @@ use crate::{
     library::{Library, LibraryProblem},
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
     Main,
@@ -469,6 +472,7 @@ impl Render for HostWindow {
                 window,
                 activate,
             )
+            .debug_selector(|| id.into())
         };
         let body = ui::TypeRole::Body.style();
         let content = div()
@@ -687,22 +691,27 @@ impl Render for HostWindow {
                 };
                 Some(
                     ui::group("window-behavior", "Window behavior", &theme)
-                        .child(ui::switch(
-                            Control {
-                                id: "remember-placement",
-                                label: "Remember window size and position".into(),
-                                description: Some(
-                                    "Restores the previous window layout when supported.",
-                                ),
-                                focus: toggle,
-                                availability: available_unless(placement_busy),
-                            },
-                            remember_placement,
-                            &theme,
-                            modality,
-                            window,
-                            move |_, cx| change_window_setting(WindowSetting::ToggleRemember, cx),
-                        ))
+                        .child(
+                            ui::switch(
+                                Control {
+                                    id: "remember-placement",
+                                    label: "Remember window size and position".into(),
+                                    description: Some(
+                                        "Restores the previous window layout when supported.",
+                                    ),
+                                    focus: toggle,
+                                    availability: available_unless(placement_busy),
+                                },
+                                remember_placement,
+                                &theme,
+                                modality,
+                                window,
+                                move |_, cx| {
+                                    change_window_setting(WindowSetting::ToggleRemember, cx)
+                                },
+                            )
+                            .debug_selector(|| "remember-placement".into()),
+                        )
                         .child(button(
                             ButtonVariant::Secondary,
                             "reset-placement",

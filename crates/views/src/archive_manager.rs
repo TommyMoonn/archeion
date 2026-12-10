@@ -26,6 +26,9 @@ use ui::{
     Readiness, Scoped, Scroll, TextInput, TextInputEvent, Theme, Tone, TypeRole, Typography,
 };
 
+#[cfg(all(test, windows))]
+mod tests;
+
 /// The registry as the host opened it.
 #[derive(Clone)]
 pub enum ArchiveStore {

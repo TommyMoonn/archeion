@@ -41,6 +41,9 @@ use views::{
 
 use super::{Host, archives::publish_active, quit_if_settled};
 
+#[cfg(test)]
+mod tests;
+
 /// How often a scan is repeated when the catalog changed while it ran.
 const STALE_ATTEMPTS: usize = 3;
 /// How long reported changes gather before they are reconciled together.
@@ -212,8 +215,6 @@ fn refresh(scope: Scope, cx: &mut App) {
 /// Reconciles the presented archive at the user's request, restarting
 /// watching that stopped (ARC-013).
 pub(super) fn rescan(_: &mut gpui::Window, cx: &mut App) {
-    #[cfg(all(test, feature = "native-tests"))]
-    super::tests::record_activation("library-rescan");
     let Ok(services) = &mut cx.global_mut::<Host>().services else {
         return;
     };
@@ -288,7 +289,6 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
                     eprintln!("Test hold for {stage} failed: {error}");
                 }
             }
-            // A test holds the watch's thread so that notifications overflow.
             #[cfg(all(test, feature = "native-tests"))]
             let stage = format!(
                 "library-watch-{}",
@@ -296,11 +296,13 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
             );
             // A full channel already holds a wake for the same news.
             let wake = watch.then_some(move || {
+                let _ = wake.try_send(());
+                // Let the host consume this wake while the next notifications
+                // accumulate in the kernel.
                 #[cfg(all(test, feature = "native-tests"))]
                 if let Err(error) = super::tests::wait_for_job(&stage) {
                     eprintln!("Test hold for {stage} failed: {error}");
                 }
-                let _ = wake.try_send(());
             });
             prepare(&root, &cancel, wake)
         }
@@ -355,15 +357,6 @@ fn reconcile_catalog(root: &Path, cancel: &AtomicBool) -> Outcome {
         };
         for warning in &scan.cache_warnings {
             eprintln!("Archive cache warning: {warning:?}");
-        }
-        // A test holds the work after discovery, before it publishes.
-        #[cfg(all(test, feature = "native-tests"))]
-        {
-            let name = root.file_name().unwrap_or_default().to_string_lossy();
-            let stage = format!("library-publish-{name}");
-            if let Err(error) = super::tests::wait_for_job(&stage) {
-                eprintln!("Test hold for {stage} failed: {error}");
-            }
         }
         // Work retired by now is not published; a later cancel only keeps
         // its result from being shown.

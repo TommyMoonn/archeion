@@ -17,7 +17,7 @@
 //! outside the probe window. GPUI reports focus leaving an element only in
 //! an active window, so closing a popup when focus leaves it or the window
 //! is deactivated, and real keyboard focus through UI Automation, are checked
-//! by an ignored probe that needs an idle desktop.
+//! in the foreground cases on an isolated desktop.
 
 use std::rc::Rc;
 
@@ -706,20 +706,10 @@ fn show(width: f32, height: f32) -> Shown {
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let root = tempfile::tempdir().unwrap();
     let process = Process(
-        Command::new(std::env::current_exe().expect("current test executable"))
-            .args([
-                "--ignored",
-                "--exact",
-                "--nocapture",
-                "--",
-                "host::tests::overlays::probe",
-            ])
+        child_command("host::tests::overlays::probe")
             .env(TEST_ROOT, root.path())
             .env(WIDTH, width.to_string())
             .env(HEIGHT, height.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
             .spawn()
             .expect("launch overlay probe process"),
     );
@@ -1293,7 +1283,6 @@ fn a_popup_closes_when_the_wheel_turns_outside_it() {
 }
 
 #[test]
-#[ignore = "needs an idle interactive desktop"]
 fn overlays_move_real_keyboard_focus_and_popups_close_on_focus_loss_and_deactivation() {
     use windows::Win32::UI::Accessibility::UIA_ListItemControlTypeId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{

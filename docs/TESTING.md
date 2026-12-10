@@ -6,7 +6,8 @@
 Use `just verify` for native changes. It runs the routine native scopes CI
 runs, opens no windows and can run during ordinary desktop use. The real-window
 `just smoke` and `just test-native` suites run in CI or an isolated interactive
-session, never on a desktop in use. See
+session, never on a desktop in use. Run `just test-ime` in an isolated session
+with the Microsoft Japanese IME. See
 [Routine and interactive verification](DEVELOPMENT.md#routine-and-interactive-verification).
 Use `pnpm run verify` for the legacy
 desktop reference and its existing release preparation. It runs the local

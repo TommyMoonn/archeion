@@ -57,6 +57,7 @@ files, and build output directories. Use the commands below for GPUI work.
 | `just verify-offline`   | Run the same routine gate offline with prepared tools and frozen Cargo resolution.     |
 | `just smoke`            | Run the real-window process, activation and shutdown smoke. Needs an isolated session. |
 | `just test-native`      | Run the real-window native integration suite. Needs an isolated session.               |
+| `just test-ime`         | Verify IME composition and cancellation in an isolated session.                      |
 
 The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
 Both use the root toolchain and the Windows x64 target with the same Cargo
@@ -69,51 +70,37 @@ features and locked dependency resolution.
 foreground focus or inject input, and can run while you use the machine. Run
 them for every native change and phase review.
 
-The tests that open real windows, require foreground ownership or inject OS
-input live in the `archeion` binary's `host::tests` module. They compile only
-with the `archeion` package's `native-tests` feature, so default Cargo test
-discovery cannot run them. Routine verification still lints them. Run them only
-through these recipes:
+Routine tests use GPUI's in-memory test platform for keyboard dispatch,
+focus, and controlled archive work. The real-window
+tests live in the `archeion` binary's `host::tests` module and compile only
+with the `native-tests` feature. Routine verification lints that target.
 
-- `just smoke` runs the minimal process lifecycle cases: single-instance
-  election, external EPUB activation and shutdown.
-- `just test-native` runs every other real-window case that is not marked
-  `#[ignore]`, including the required intermediate-state probes.
+- `just smoke` verifies single-instance election, external EPUB activation,
+  and shutdown.
+- `just test-native` runs the Windows integration suite, including the three
+  intermediate-state probes. Cases that depend on the shared desktop run in
+  sequence, including those whose overlays close on deactivation. The
+  independent font, control geometry, and file watcher probes run two at a
+  time against their own processes, windows, and temporary roots.
+- `just test-ime` verifies Windows IME composition, cancellation, and text
+  ownership. The isolated session needs Microsoft Japanese IME installed as
+  an input language. The ordinary Windows CI job runs smoke and native
+  integration and requires passing results from both. Record the separate
+  Japanese IME result for phases that require it.
 
-Neither recipe nor CI runs these ignored cases, and `just test-native` reports
-them as ignored. Phase G.10 of the migration plan decides whether each one moves into
-`just test-native`, moves to a lower layer, or is retired:
+Use an isolated interactive Windows desktop, such as the CI runner or a
+dedicated VM, with a resolution of at least 1920×1080. The suites can take
+focus and send keys. Keep them off your working desktop. Each case uses
+disposable preferences and instance identities.
 
-- `host::tests::menus::menus_and_pickers_move_real_keyboard_focus_and_open_with_shift_f10`,
-  `host::tests::overlays::overlays_move_real_keyboard_focus_and_popups_close_on_focus_loss_and_deactivation`
-  and `host::tests::tooltips::a_tooltip_closes_when_its_window_is_deactivated`
-  need sole ownership of the desktop's foreground and keyboard.
-- `host::tests::text::ime_composition_commits_and_cancels_in_the_text_field`
-  also needs the Microsoft Japanese IME.
-
-The other ignored items are child-process entry points that the suites launch
-themselves. They fail when run directly.
-
-Both build an optimized test harness that uses a disposable preference store
-and instance identity. They need Windows with an interactive desktop of at
-least 1920×1080 that nobody is using, such as a CI runner or a dedicated VM. The
-suites move focus and send keys, so a person using that desktop disturbs the
-results and is disturbed by them. Never run them on your working desktop. CI runs
-both in the `native-windows-smoke` job, and the CI Gate requires passing
-evidence from each.
-
-To run one native case in an isolated session, name it with the feature:
+To run one real-window case in an isolated session, enable the feature and use the exact test name.
 
 ```powershell
 cargo test --locked --release -p archeion --bin archeion --features native-tests -- --exact --test-threads 1 host::tests::loading::one_routine_indicator_keeps_its_owner_and_anchor_through_each_episode
 ```
 
-To run one of the ignored cases above in an isolated session, add `--ignored`
-and name the case. A bare `--ignored` would also start the child entry points.
-
-```powershell
-cargo test --locked --release -p archeion --bin archeion --features native-tests -- --ignored --exact --test-threads 1 host::tests::tooltips::a_tooltip_closes_when_its_window_is_deactivated
-```
+The native harness launches its ignored child-process entry points with their
+own fixtures. Use `just test-ime` to select the IME case explicitly.
 
 For focused routine runs, use a package command such as
 `cargo test --locked -p domain --test archive_scan` or append a scope to the
@@ -126,6 +113,7 @@ direct command.
 | `Independent` | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                                                                                                                                          |
 | `Smoke`       | The real-window process lifecycle cases behind `just smoke`.                                                                                                                                                                                                                                 |
 | `Native`      | The real-window integration suite behind `just test-native`. It fails unless the suite and each required probe report a pass.                                                                                                                                                                |
+| `Ime`         | The Japanese IME case behind `just test-ime`.                                                                                                                                                                                                                                                |
 
 To exercise the native launch arguments from a development shell, run
 `cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
