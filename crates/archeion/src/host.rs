@@ -26,7 +26,7 @@ mod archives;
 mod file_input;
 mod library;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-tests"))]
 mod tests;
 
 const CLOSE_WRITE_WAIT: Duration = Duration::from_secs(5);
@@ -160,9 +160,9 @@ pub(crate) fn run(
                     _system_appearance: appearance,
                 });
                 start_text_scale(cx);
-                #[cfg(test)]
+                #[cfg(all(test, feature = "native-tests"))]
                 tests::start_appearance_commands(cx);
-                #[cfg(test)]
+                #[cfg(all(test, feature = "native-tests"))]
                 tests::open_icon_specimen(cx);
             });
             match request {
@@ -217,7 +217,7 @@ pub(crate) fn run(
 
 /// The Windows appearance, or controlled values in an isolated test.
 fn read_system() -> io::Result<SystemAppearance> {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     if let Some(appearance) = tests::system_appearance()? {
         return Ok(appearance);
     }
@@ -415,7 +415,7 @@ fn open_website(window: &mut Window, cx: &mut App) {
         }
         let result = cx
             .background_spawn(async {
-                #[cfg(test)]
+                #[cfg(all(test, feature = "native-tests"))]
                 if tests::wait_for_job("website")? {
                     return Ok(());
                 }
@@ -467,7 +467,7 @@ fn prepare_main_close(geometry: &Geometry, window: &mut Window, cx: &mut App) ->
     defer_close_for_write(window.window_handle(), cx);
     project_settings(cx);
     let task = cx.background_spawn(async move {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "native-tests"))]
         tests::wait_for_placement_write_permission()?;
         let current = store.snapshot()?;
         if !current.values().remember_window_placement {
@@ -799,13 +799,13 @@ fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) -> bool {
         .as_ref()
         .is_some_and(|close| close.window == window.window_handle());
     let opened = !retiring && open(kind, window.display(cx).map(|display| display.id()), cx);
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     tests::record_activation(&format!("open-{}", kind.title()));
     opened
 }
 
 fn change_window_setting(action: WindowSetting, cx: &mut App) {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     tests::record_activation("window-setting");
     let host = cx.global::<Host>();
     if host.placement_busy || host.placement_prompt {
@@ -830,7 +830,7 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
     host.placement_error = None;
     cx.defer(project_settings);
     let task = cx.background_spawn(async move {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "native-tests"))]
         tests::wait_for_placement_write_permission()?;
         store.update(change)
     });
@@ -867,7 +867,7 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
             project_settings(cx);
             complete_pending_close(cx, saved);
             quit_if_settled(cx);
-            #[cfg(test)]
+            #[cfg(all(test, feature = "native-tests"))]
             tests::record_placement_write_completion();
         });
     }).detach();
@@ -921,9 +921,9 @@ fn defer_close_for_write(window: AnyWindowHandle, cx: &mut App) {
     {
         return;
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     let wait = tests::close_write_wait(CLOSE_WRITE_WAIT);
-    #[cfg(not(test))]
+    #[cfg(not(all(test, feature = "native-tests")))]
     let wait = CLOSE_WRITE_WAIT;
     let deadline = cx.background_executor().timer(wait);
     let task = cx.spawn(async move |cx| {

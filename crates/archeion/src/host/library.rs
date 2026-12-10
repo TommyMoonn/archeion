@@ -212,7 +212,7 @@ fn refresh(scope: Scope, cx: &mut App) {
 /// Reconciles the presented archive at the user's request, restarting
 /// watching that stopped (ARC-013).
 pub(super) fn rescan(_: &mut gpui::Window, cx: &mut App) {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     super::tests::record_activation("library-rescan");
     let Ok(services) = &mut cx.global_mut::<Host>().services else {
         return;
@@ -230,7 +230,7 @@ pub(super) fn rescan(_: &mut gpui::Window, cx: &mut App) {
 
 /// Prepares a failed Library again (ARC-012).
 pub(super) fn retry(_: &mut gpui::Window, cx: &mut App) {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     super::tests::record_activation("library-retry");
     if let Ok(services) = &mut cx.global_mut::<Host>().services
         && matches!(services.archives.library, Library::Failed(_))
@@ -280,7 +280,7 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
         let cancel = Arc::clone(&cancel);
         async move {
             // A test holds one archive's work by its folder name.
-            #[cfg(test)]
+            #[cfg(all(test, feature = "native-tests"))]
             {
                 let name = root.file_name().unwrap_or_default().to_string_lossy();
                 let stage = format!("library-scan-{name}");
@@ -289,14 +289,14 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
                 }
             }
             // A test holds the watch's thread so that notifications overflow.
-            #[cfg(test)]
+            #[cfg(all(test, feature = "native-tests"))]
             let stage = format!(
                 "library-watch-{}",
                 root.file_name().unwrap_or_default().to_string_lossy()
             );
             // A full channel already holds a wake for the same news.
             let wake = watch.then_some(move || {
-                #[cfg(test)]
+                #[cfg(all(test, feature = "native-tests"))]
                 if let Err(error) = super::tests::wait_for_job(&stage) {
                     eprintln!("Test hold for {stage} failed: {error}");
                 }
@@ -357,7 +357,7 @@ fn reconcile_catalog(root: &Path, cancel: &AtomicBool) -> Outcome {
             eprintln!("Archive cache warning: {warning:?}");
         }
         // A test holds the work after discovery, before it publishes.
-        #[cfg(test)]
+        #[cfg(all(test, feature = "native-tests"))]
         {
             let name = root.file_name().unwrap_or_default().to_string_lossy();
             let stage = format!("library-publish-{name}");
@@ -398,7 +398,7 @@ type StartedWatch = (io::Result<ArchiveWatch>, async_channel::Receiver<()>);
 /// Delivers a finished reconciliation to its waiters and, if the Library
 /// still presents its scope, to the Library.
 fn settle(cancel: &Arc<AtomicBool>, outcome: Outcome, watch: Option<StartedWatch>, cx: &mut App) {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     super::tests::record_activation("library-settled");
     cx.global_mut::<Host>().archive_work -= 1;
     deliver(cancel, outcome, watch, cx);
@@ -534,7 +534,7 @@ fn observe(scope: &Scope, woken: &async_channel::Receiver<()>, cx: &mut App) {
     };
     let observed = watch.take();
     if observed.overflowed {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "native-tests"))]
         super::tests::record_activation("library-overflow");
         eprintln!("Live refresh missed changes; reconciling the whole archive");
     }

@@ -138,7 +138,7 @@ fn request_operation(
     request: ArchiveRequest,
     cx: &mut App,
 ) {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     super::tests::record_activation("archive-request");
     let host = cx.global::<Host>();
     let Ok(services) = &host.services else {
@@ -387,11 +387,12 @@ fn usable(registry: &ArchiveRegistry, id: ArchiveId) -> Result<ActiveArchive, Ar
 /// `name` to observe the pending state.
 async fn background<T: Send + 'static>(
     cx: &mut AsyncApp,
-    #[cfg_attr(not(test), allow(unused_variables))] name: &'static str,
+    #[cfg_attr(not(all(test, feature = "native-tests")), allow(unused_variables))]
+    name: &'static str,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> T {
     cx.background_spawn(async move {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "native-tests"))]
         if let Err(error) = super::tests::wait_for_job(name) {
             eprintln!("Test hold for {name} failed: {error}");
         }
@@ -407,7 +408,7 @@ async fn pick_folder(
     initial: Option<PathBuf>,
     cx: &mut AsyncApp,
 ) -> io::Result<Option<PathBuf>> {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     if let Some(scripted) = super::tests::scripted_pick() {
         return scripted;
     }

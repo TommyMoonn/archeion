@@ -41,42 +41,97 @@ Native build outputs default to the root `target/`. The legacy Tauri reference
 and supplied Reader spike have their own Cargo workspaces, lockfiles, toolchain
 files, and build output directories. Use the commands below for GPUI work.
 
-| Command                 | Purpose                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------- |
-| `just` or `just --list` | List recipes.                                                                 |
-| `just run`              | Build and launch the native application in development mode.                  |
-| `just gallery`          | Open the shared `ui` component gallery with mock data.                        |
-| `just build`            | Build the native workspace.                                                   |
-| `just build-release`    | Build the optimized Windows x64 executable.                                   |
-| `just fmt`              | Format the native workspace.                                                  |
-| `just fmt-check`        | Check formatting without writing changes.                                     |
-| `just check`            | Check compilation of all native targets.                                      |
-| `just lint`             | Run Clippy for all native targets and fail on warnings.                       |
-| `just test`             | Run the native workspace tests.                                               |
-| `just verify`           | Run the complete native gate used by CI, including the Windows startup smoke. |
-| `just verify-offline`   | Run the same gate offline with prepared tools and frozen Cargo resolution.    |
+| Command                 | Purpose                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| `just` or `just --list` | List recipes.                                                                          |
+| `just run`              | Build and launch the native application in development mode.                           |
+| `just gallery`          | Open the shared `ui` component gallery with mock data.                                 |
+| `just build`            | Build the native workspace.                                                            |
+| `just build-release`    | Build the optimized Windows x64 executable.                                            |
+| `just fmt`              | Format the native workspace.                                                           |
+| `just fmt-check`        | Check formatting without writing changes.                                              |
+| `just check`            | Check compilation of all native targets, including the interactive host suite.         |
+| `just lint`             | Run Clippy for all native targets and the interactive host suite; fail on warnings.    |
+| `just test`             | Run the non-interactive native workspace tests.                                        |
+| `just verify`           | Run the routine native gate used by CI. It opens no windows.                           |
+| `just verify-offline`   | Run the same routine gate offline with prepared tools and frozen Cargo resolution.     |
+| `just smoke`            | Run the real-window process, activation and shutdown smoke. Needs an isolated session. |
+| `just test-native`      | Run the real-window native integration suite. Needs an isolated session.               |
 
 The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
 Both use the root toolchain and the Windows x64 target with the same Cargo
-features and locked dependency resolution. Use a Windows desktop session for
-the startup smoke. It builds and hashes the production release executable, then
-drives an optimized host harness with a disposable preference store and instance
-identity. The smoke verifies single-instance startup, standalone EPUB
-activation, and shutdown with real windows.
+features and locked dependency resolution.
 
-For focused runs, append one of the CI scopes to the direct command.
+### Routine and interactive verification
 
-| Scope          | Verification                                                                                                                                                               |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied, the [routine loading check](#routine-loading-check), and `ui` tests. |
-| `Independent`  | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                        |
-| `WindowsSmoke` | Locked release build, optimized real-window startup and shutdown tests in a disposable profile, and the required intermediate-state probes.                                |
+`just test`, `just verify`, `just verify-offline` and a plain
+`cargo test --locked --workspace` are routine. They open no windows, never take
+foreground focus or inject input, and can run while you use the machine. Run
+them for every native change and phase review.
+
+The tests that open real windows, require foreground ownership or inject OS
+input live in the `archeion` binary's `host::tests` module. They compile only
+with the `archeion` package's `native-tests` feature, so default Cargo test
+discovery cannot run them. Routine verification still lints them. Run them only
+through these recipes:
+
+- `just smoke` runs the minimal process lifecycle cases: single-instance
+  election, external EPUB activation and shutdown.
+- `just test-native` runs every other real-window case that is not marked
+  `#[ignore]`, including the required intermediate-state probes.
+
+Neither recipe nor CI runs these ignored cases, and `just test-native` reports
+them as ignored. Phase G.10 of the migration plan decides whether each one moves into
+`just test-native`, moves to a lower layer, or is retired:
+
+- `host::tests::menus::menus_and_pickers_move_real_keyboard_focus_and_open_with_shift_f10`,
+  `host::tests::overlays::overlays_move_real_keyboard_focus_and_popups_close_on_focus_loss_and_deactivation`
+  and `host::tests::tooltips::a_tooltip_closes_when_its_window_is_deactivated`
+  need sole ownership of the desktop's foreground and keyboard.
+- `host::tests::text::ime_composition_commits_and_cancels_in_the_text_field`
+  also needs the Microsoft Japanese IME.
+
+The other ignored items are child-process entry points that the suites launch
+themselves. They fail when run directly.
+
+Both build an optimized test harness that uses a disposable preference store
+and instance identity. They need Windows with an interactive desktop of at
+least 1920×1080 that nobody is using, such as a CI runner or a dedicated VM. The
+suites move focus and send keys, so a person using that desktop disturbs the
+results and is disturbed by them. Never run them on your working desktop. CI runs
+both in the `native-windows-smoke` job, and the CI Gate requires passing
+evidence from each.
+
+To run one native case in an isolated session, name it with the feature:
+
+```powershell
+cargo test --locked --release -p archeion --bin archeion --features native-tests -- --exact --test-threads 1 host::tests::loading::one_routine_indicator_keeps_its_owner_and_anchor_through_each_episode
+```
+
+To run one of the ignored cases above in an isolated session, add `--ignored`
+and name the case. A bare `--ignored` would also start the child entry points.
+
+```powershell
+cargo test --locked --release -p archeion --bin archeion --features native-tests -- --ignored --exact --test-threads 1 host::tests::tooltips::a_tooltip_closes_when_its_window_is_deactivated
+```
+
+For focused routine runs, use a package command such as
+`cargo test --locked -p domain --test archive_scan` or append a scope to the
+direct command.
+
+| Scope         | Verification                                                                                                                                                                                                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Routine`     | The default. `Workspace` and `Independent`.                                                                                                                                                                                                                                                  |
+| `Workspace`   | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied (also with `native-tests`), the [routine loading check](#routine-loading-check), non-interactive tests for every package except `domain` and `epub`, and a hashed locked release build. |
+| `Independent` | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                                                                                                                                          |
+| `Smoke`       | The real-window process lifecycle cases behind `just smoke`.                                                                                                                                                                                                                                 |
+| `Native`      | The real-window integration suite behind `just test-native`. It fails unless the suite and each required probe report a pass.                                                                                                                                                                |
 
 To exercise the native launch arguments from a development shell, run
 `cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
-The native host also accepts a single EPUB path or a local `file:` URL. Use
-`-Scope WindowsSmoke` for the disposable test workflow. Run interactive keyboard, IME,
-accessibility, performance, packaging, and signing checks separately when they apply.
+The native host also accepts a single EPUB path or a local `file:` URL. Run
+interactive keyboard, IME, accessibility, performance, packaging, and signing
+checks separately when they apply.
 
 ### Component gallery
 
@@ -129,7 +184,7 @@ with a matching fixture case, and add feature-specific checks with the
 destinations that introduce them.
 
 The `ui` tests verify the shared readiness, loading and outcome mechanics on a
-controlled clock. `WindowsSmoke` requires the real-window `host::tests::loading`,
+controlled clock. `just test-native` requires the real-window `host::tests::loading`,
 `host::tests::readiness` and `host::tests::outcomes` probes to pass (STATE-053).
 
 ### Prepare and verify offline

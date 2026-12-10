@@ -162,7 +162,7 @@ async fn pick_input(
     folder: Option<PathBuf>,
     cx: &mut AsyncApp,
 ) -> FileInputResult {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "native-tests"))]
     if let Some(scripted) = super::tests::scripted_pick() {
         return match scripted {
             Ok(Some(path)) if matches!(kind, Picker::Epub) => {

@@ -29,22 +29,32 @@ fmt:
 fmt-check:
     cargo fmt --all --check; exit $LASTEXITCODE
 
-# Check compilation of all native targets.
+# Check compilation of all native targets, including the interactive host suite.
 check:
     cargo check --locked --workspace --all-targets; exit $LASTEXITCODE
+    cargo check --locked -p archeion --all-targets --features native-tests; exit $LASTEXITCODE
 
-# Lint all native targets and fail on warnings.
+# Lint all native targets, including the interactive host suite, and fail on warnings.
 lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings; exit $LASTEXITCODE
+    cargo clippy --locked -p archeion --all-targets --features native-tests -- -D warnings; exit $LASTEXITCODE
 
-# Run the native workspace tests.
+# Run the native workspace tests. Opens no windows.
 test:
     cargo test --locked --workspace; exit $LASTEXITCODE
 
-# Run the native verification script used by CI.
+# Run the routine native gate used by CI. Opens no windows.
 verify:
     pwsh -NoProfile -File scripts/verify-native.ps1; exit $LASTEXITCODE
 
-# Run the same native gate with prepared inputs and Cargo offline.
+# Run the same routine gate with prepared inputs and Cargo offline.
 verify-offline:
     pwsh -NoProfile -File scripts/verify-native.ps1 -Offline; exit $LASTEXITCODE
+
+# Real-window process, activation and shutdown smoke. Needs an isolated interactive Windows session.
+smoke:
+    pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Smoke; exit $LASTEXITCODE
+
+# Real-window integration suite that takes focus and injects input. Needs an isolated interactive Windows session.
+test-native:
+    pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Native; exit $LASTEXITCODE

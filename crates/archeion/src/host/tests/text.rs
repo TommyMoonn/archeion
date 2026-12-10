@@ -823,8 +823,8 @@ fn keyboard_editing_moves_by_word_undoes_and_round_trips_the_clipboard() {
     assert!(process.exit().success());
 }
 
-/// Run where the Japanese input language is installed:
-/// `cargo test -p archeion -- --ignored --exact host::tests::text::ime_composition_commits_and_cancels_in_the_text_field`
+/// Run in an isolated session where the Japanese input language is installed:
+/// `cargo test --locked --release -p archeion --bin archeion --features native-tests -- --ignored --exact --test-threads 1 host::tests::text::ime_composition_commits_and_cancels_in_the_text_field`
 #[test]
 #[ignore = "requires the Microsoft Japanese IME (Japanese input language installed)"]
 fn ime_composition_commits_and_cancels_in_the_text_field() {
