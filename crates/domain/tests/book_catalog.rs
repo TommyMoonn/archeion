@@ -395,6 +395,54 @@ fn stale_and_other_archive_results_are_not_published() {
 }
 
 #[test]
+fn cached_scans_keep_identity_evidence_and_a_damaged_cache_loses_no_records() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    write(&root.join("Shelf/One.epub"), &epub("urn:one", "One"));
+    write(&root.join("Two.epub"), &epub("urn:two", "Two"));
+    let catalog = BookCatalog::open(root).unwrap();
+    let ids = present(&reconcile(&catalog));
+    let records = ReadingRecords::open(root).unwrap();
+    for id in ids.values() {
+        records.set_favorite(id.as_str(), true).unwrap();
+    }
+    let authored = || {
+        stored(root)
+            .into_iter()
+            .filter(|(path, _)| !path.starts_with("cache"))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = authored();
+
+    // Cached facts carry the file IDs that link a moved book.
+    let warm = reconcile(&catalog);
+    assert_eq!(warm.scan.work.reused, 2);
+    assert!(warm.scan.books.iter().all(|book| book.file.is_some()));
+    assert_eq!(present(&warm), ids);
+    fs::rename(root.join("Two.epub"), root.join("Shelf/Moved.epub")).unwrap();
+    let moved = reconcile(&catalog);
+    assert_eq!(moved.scan.work.reused, 1);
+    assert_eq!(present(&moved)["Shelf/Moved.epub"], ids["Two.epub"]);
+
+    fs::write(root.join(".archeion-native/cache/sources.json"), b"damaged").unwrap();
+    let rebuilt = reconcile(&catalog);
+
+    assert_eq!(rebuilt.scan.work.inspected, 2);
+    assert_eq!(rebuilt.scan.cache_warnings.len(), 1);
+    assert_eq!(present(&rebuilt), present(&moved));
+    // Only the catalog's recorded path for the moved book changed.
+    let after = authored();
+    assert_eq!(after.len(), before.len());
+    for (path, bytes) in &before {
+        if !path.ends_with("books.json") {
+            assert_eq!(&after[path], bytes, "{}", path.display());
+        }
+    }
+    let record = records.read(ids["Two.epub"].as_str()).unwrap().unwrap();
+    assert!(record.is_favorite);
+}
+
+#[test]
 fn a_damaged_catalog_is_reported_and_kept() {
     let fixture = tempdir().unwrap();
     let root = fixture.path();

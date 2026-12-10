@@ -379,6 +379,8 @@ pub(crate) struct DirectoryEntry {
     pub(crate) reparse_tag: u32,
     pub(crate) bytes: u64,
     pub(crate) modified: i64,
+    /// Last change time, which also moves when attributes or names change.
+    pub(crate) changed: i64,
 }
 
 /// List an open directory once, without the `.` and `..` entries. `each`
@@ -449,6 +451,7 @@ pub(crate) fn read_directory(
                     },
                     bytes: u64::try_from(info.EndOfFile).unwrap_or_default(),
                     modified: info.LastWriteTime,
+                    changed: info.ChangeTime,
                 };
                 if !each(entry) {
                     return Ok(());

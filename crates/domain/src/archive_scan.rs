@@ -3,7 +3,8 @@
 //! Every folder and file is opened relative to its already open parent, and
 //! the kernel refuses to follow reparse points, so discovery stays inside the
 //! selected directory tree and cannot loop. A scan reports what it could not
-//! examine instead of treating it as empty.
+//! examine instead of treating it as empty. Facts from earlier scans are
+//! reused for EPUBs whose revision is unchanged.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -33,12 +34,18 @@ use windows_sys::{
 };
 
 use crate::{
+    archive_scan::source_cache::{Revision, SourceCache},
     archive_storage::{
         is_archive_storage_name, same_name,
         windows::{DirectoryEntry, open_at, read_directory},
     },
+    derived_cache,
     operation_targets::{ArchiveTargets, Identity, file_id, validate_name},
 };
+
+mod source_cache;
+
+pub use source_cache::CacheWarning;
 
 /// Hard limit on folder nesting below the archive root. Discovery holds one
 /// open directory handle per level.
@@ -48,6 +55,8 @@ pub const MAX_FOLDER_DEPTH: usize = 64;
 pub const MAX_INSPECTIONS: usize = 4;
 /// EPUBs waiting for an inspector. A queued EPUB keeps its folder open.
 const QUEUED_EPUBS: usize = 64;
+/// Diagnostics are kept short so that damaged EPUBs cannot grow results or the cache.
+const MAX_DIAGNOSTIC_BYTES: usize = 512;
 const NAME_SURROGATE: u32 = 0x2000_0000;
 // The volume keeps a file's ID for its lifetime, across renames and moves
 // (FILE_SUPPORTS_OPEN_BY_FILE_ID). FAT volumes derive IDs from the directory
@@ -63,6 +72,8 @@ pub struct ArchiveScan {
     /// Entries this scan found but did not examine or follow, sorted by path.
     pub issues: Vec<ScanIssue>,
     pub work: ScanWork,
+    /// Problems with the cache of source facts. The result is complete anyway.
+    pub cache_warnings: Vec<CacheWarning>,
     pub(crate) archive: Identity,
 }
 
@@ -84,9 +95,21 @@ pub struct ScannedBook {
     pub bytes: u64,
     /// Last write time as a Windows FILETIME.
     pub modified: i64,
+    /// Last change time as a Windows FILETIME.
+    pub(crate) changed: i64,
     /// Present when the volume keeps file IDs stable and the file could be opened.
     pub file: Option<FileKey>,
     pub inspection: Inspection,
+}
+
+impl ScannedBook {
+    fn revision(&self) -> Revision {
+        Revision {
+            bytes: self.bytes,
+            modified: self.modified,
+            changed: self.changed,
+        }
+    }
 }
 
 /// A file's identity on its volume. It survives renames and moves within the
@@ -99,10 +122,13 @@ pub struct FileKey {
     pub id: [u8; 16],
 }
 
+/// What inspecting an EPUB found. Every outcome except `Unreadable` is cached
+/// with the file's revision.
 #[derive(Debug)]
 pub enum Inspection {
     Metadata(Box<SourceMetadata>),
-    /// Not a usable EPUB package. The message is for diagnostics only.
+    /// Not a usable EPUB package. The message is for diagnostics only and is
+    /// at most 512 bytes.
     Invalid(String),
     /// The file could not be read, for example because another program holds it.
     Unreadable(io::ErrorKind),
@@ -130,7 +156,10 @@ pub enum IssueKind {
 /// Work counters for measurement and resource review.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScanWork {
+    /// EPUBs opened and inspected.
     pub inspected: usize,
+    /// EPUBs whose cached facts were reused without opening them.
+    pub reused: usize,
     /// The most EPUBs open and inspected at once.
     pub peak_inspections: usize,
 }
@@ -156,9 +185,17 @@ impl std::error::Error for ScanError {}
 
 /// Discover the archive's folders and EPUB files and inspect each EPUB's
 /// metadata. Setting `cancel` stops the scan with [`ScanError::Cancelled`]. A
-/// scan reads only; it never changes the archive.
+/// scan never changes the archive's folders or EPUBs. It refreshes the
+/// derived source cache after a complete scan.
 pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan, ScanError> {
-    let root = archive.open_root().map_err(ScanError::Unavailable)?;
+    let root = Arc::new(archive.open_root().map_err(ScanError::Unavailable)?);
+    let (cache, mut cache_warnings) = match derived_cache::open(&root, false) {
+        Ok(directory) => {
+            let (cache, warning) = SourceCache::load(directory.as_ref());
+            (cache, warning.into_iter().collect())
+        }
+        Err(error) => (SourceCache::empty(), vec![CacheWarning::Discarded(error)]),
+    };
     // A scan never leaves the root's volume: mount points are links.
     let stable_ids = stable_file_ids(&root);
     let workers = thread::available_parallelism()
@@ -179,39 +216,44 @@ pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan
         let mut discovery = Discovery {
             jobs,
             cancel,
+            cache,
             folders: Vec::new(),
             books: Vec::new(),
+            reused: Vec::new(),
             issues: Vec::new(),
         };
-        let outcome = discovery.run(root);
+        let outcome = discovery.run(Arc::clone(&root));
         let Discovery {
             jobs,
+            cache,
             folders,
             books,
+            reused,
             issues,
             ..
         } = discovery;
         // The scope joins the inspectors, which finish once the queue closes.
         drop(jobs);
-        outcome.map(|()| (folders, books, issues))
+        outcome.map(|()| (cache, folders, books, reused, issues))
     });
     if cancel.load(Ordering::Acquire) {
         return Err(ScanError::Cancelled);
     }
-    let (mut folders, found, mut issues) = discovery?;
+    let (cache, mut folders, found, reused, mut issues) = discovery?;
     let mut outcomes: Vec<Option<Outcome>> =
         std::iter::repeat_with(|| None).take(found.len()).collect();
-    for (index, outcome) in results {
+    for (index, outcome) in results.into_iter().chain(reused) {
         outcomes[index] = Some(outcome);
     }
     let mut books = Vec::with_capacity(found.len());
-    for ((path, bytes, modified), outcome) in found.into_iter().zip(outcomes) {
+    for ((path, revision), outcome) in found.into_iter().zip(outcomes) {
         // Every queued EPUB yields an outcome unless the scan was cancelled.
         match outcome {
             Some(Outcome::Inspected { file, inspection }) => books.push(ScannedBook {
                 path,
-                bytes,
-                modified,
+                bytes: revision.bytes,
+                modified: revision.modified,
+                changed: revision.changed,
                 file,
                 inspection,
             }),
@@ -226,14 +268,26 @@ pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan
     folders.sort();
     books.sort_by(|left, right| left.path.cmp(&right.path));
     issues.sort_by(|left, right| left.path.cmp(&right.path));
+    let reused = cache.reused();
+    if !cache.unchanged(&books) {
+        let saved = derived_cache::open(&root, true).and_then(|directory| {
+            let directory = directory.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+            source_cache::save(&directory, &books)
+        });
+        if let Err(error) = saved {
+            cache_warnings.push(CacheWarning::NotSaved(error));
+        }
+    }
     Ok(ArchiveScan {
         folders,
         books,
         issues,
         work: ScanWork {
             inspected: counters.inspected.load(Ordering::Acquire),
+            reused,
             peak_inspections: counters.peak_inspections.load(Ordering::Acquire),
         },
+        cache_warnings,
         archive: archive.identity(),
     })
 }
@@ -283,8 +337,11 @@ struct Counters {
 struct Discovery<'a> {
     jobs: mpsc::SyncSender<Job>,
     cancel: &'a AtomicBool,
+    cache: SourceCache,
     folders: Vec<PathBuf>,
-    books: Vec<(PathBuf, u64, i64)>,
+    books: Vec<(PathBuf, Revision)>,
+    /// Outcomes taken from the cache, by index into `books`.
+    reused: Vec<(usize, Outcome)>,
     issues: Vec<ScanIssue>,
 }
 
@@ -296,8 +353,7 @@ struct Pending {
 }
 
 impl Discovery<'_> {
-    fn run(&mut self, root: File) -> Result<(), ScanError> {
-        let root = Arc::new(root);
+    fn run(&mut self, root: Arc<File>) -> Result<(), ScanError> {
         let folders = self
             .list(&root, Path::new(""))
             .map_err(ScanError::Unavailable)?;
@@ -418,7 +474,23 @@ impl Discovery<'_> {
             return;
         }
         let index = self.books.len();
-        self.books.push((path, entry.bytes, entry.modified));
+        let revision = Revision {
+            bytes: entry.bytes,
+            modified: entry.modified,
+            changed: entry.changed,
+        };
+        if let Some(cached) = self.cache.take(&path, revision) {
+            self.books.push((path, revision));
+            self.reused.push((
+                index,
+                Outcome::Inspected {
+                    file: cached.file,
+                    inspection: cached.inspection,
+                },
+            ));
+            return;
+        }
+        self.books.push((path, revision));
         // Blocks while the queue is full. A send fails only if every inspector
         // has stopped, which leaves this book without an outcome.
         let _ = self.jobs.send(Job {
@@ -454,6 +526,16 @@ fn is_epub_name(name: &OsStr) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("epub"))
+}
+
+/// The operating system read failure behind an EPUB error, if any. Such a
+/// failure is not evidence that the EPUB is malformed. Decoders also report
+/// damaged content as `io::Error`, but without an OS error code.
+pub(crate) fn read_failure(error: &(dyn std::error::Error + 'static)) -> Option<io::Error> {
+    std::iter::successors(Some(error), |cause| cause.source())
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .find_map(io::Error::raw_os_error)
+        .map(io::Error::from_raw_os_error)
 }
 
 fn inspect_queued(
@@ -509,19 +591,18 @@ fn open_and_inspect(job: &Job, stable_ids: bool) -> Outcome {
     // The inspection consumes the file, so its handle closes before the outcome is reported.
     let inspection = match epub::inspect_open_metadata(file) {
         Ok(metadata) => Inspection::Metadata(Box::new(metadata)),
-        Err(error) => {
-            // An operating system read failure is not evidence that the EPUB is
-            // malformed. Decoders also report damaged content as io::Error, but
-            // without an OS error code.
-            let failed_read = error
-                .chain()
-                .filter_map(|cause| cause.downcast_ref::<io::Error>())
-                .find(|cause| cause.raw_os_error().is_some());
-            match failed_read {
-                Some(cause) => Inspection::Unreadable(cause.kind()),
-                None => Inspection::Invalid(format!("{error:#}")),
+        Err(error) => match read_failure(error.as_ref()) {
+            Some(failure) => Inspection::Unreadable(failure.kind()),
+            None => {
+                let mut message = format!("{error:#}");
+                let mut end = message.len().min(MAX_DIAGNOSTIC_BYTES);
+                while !message.is_char_boundary(end) {
+                    end -= 1;
+                }
+                message.truncate(end);
+                Inspection::Invalid(message)
             }
-        }
+        },
     };
     Outcome::Inspected {
         file: key,

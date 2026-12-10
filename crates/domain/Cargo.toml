@@ -11,6 +11,7 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies]
 epub = { path = "../epub" }
+image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["raw_value"] }
 sha2 = "=0.10.9"

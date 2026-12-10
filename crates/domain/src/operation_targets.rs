@@ -36,7 +36,7 @@ use crate::archive_storage::{
     windows::{final_path, local_drive, open_at, open_volume, valid_prefix, verify_leaf},
 };
 
-const CACHE: &str = "cache";
+pub(crate) const CACHE: &str = "cache";
 const SEPARATORS: [u16; 2] = [b'\\' as u16, b'/' as u16];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -617,6 +617,11 @@ pub(crate) fn reserved_device(units: &[u16]) -> bool {
         .iter()
         .rposition(|unit| *unit != u16::from(b' '))
         .map_or(0, |index| index + 1);
+    // Every device name below has one of these lengths, and names that differ
+    // in length are never the same name.
+    if !matches!(end, 3 | 4 | 6 | 7) {
+        return false;
+    }
     let stem = OsString::from_wide(&stem[..end]);
     [
         "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5",
@@ -695,6 +700,12 @@ pub(crate) fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
     let mut info = FILE_ID_INFO::default();
     query(file, FileIdInfo, &mut info)?;
     Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+/// The last change time of an open file, which moves on any write, rename or
+/// attribute change, including one that restores the last write time.
+pub(crate) fn change_time(file: &File) -> io::Result<i64> {
+    Ok(basic_info(file)?.ChangeTime)
 }
 
 fn basic_info(file: &File) -> io::Result<FILE_BASIC_INFO> {

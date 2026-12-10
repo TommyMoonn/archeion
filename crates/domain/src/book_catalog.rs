@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     archive_scan::{self, ArchiveScan, FileKey, Inspection, ScanError, within},
     archive_storage::compare_names,
+    book_covers::{self, CoverResult},
     durable_commit::Revision,
     operation_targets::{ArchiveTargets, Identity, validate_name},
     record_file::{Record, RecordData, RecordDirectory, StoreKind, decode_record},
@@ -237,6 +238,12 @@ impl BookCatalog {
             present,
             absent,
         })
+    }
+
+    /// The cover of a book at the path where the accepted reconciliation found
+    /// it. Run it away from the UI thread; a cache miss reads the EPUB.
+    pub fn cover(&self, book: &BookId, path: &Path) -> io::Result<CoverResult> {
+        book_covers::cover(&self.archive, book, path)
     }
 
     /// Record an application-initiated move before performing it. Each known
@@ -765,7 +772,7 @@ fn check_relative(path: &[u16]) -> io::Result<()> {
 
 /// A path is stored as a JSON string, or as its UTF-16 code units when a
 /// name is not valid Unicode.
-mod stored_path {
+pub(crate) mod stored_path {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Deserialize, Serialize)]
@@ -788,14 +795,14 @@ mod stored_path {
         }
     }
 
-    pub(super) fn serialize<S: Serializer>(
+    pub(crate) fn serialize<S: Serializer>(
         units: &[u16],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         Stored::new(units).serialize(serializer)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Vec<u16>, D::Error> {
         Stored::deserialize(deserializer).map(Stored::units)

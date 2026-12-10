@@ -339,8 +339,11 @@ fn retain_interrupted_record(directory: &File) -> io::Result<()> {
     })
 }
 
-pub(crate) fn open_abandoned_stage(directory: &File, name: &str) -> io::Result<Option<File>> {
-    let name = OsStr::new(name);
+pub(crate) fn open_abandoned_stage(
+    directory: &File,
+    name: impl AsRef<OsStr>,
+) -> io::Result<Option<File>> {
+    let name = name.as_ref();
     match open_relative(directory, name, OpenMode::OpenStageFile) {
         Ok(stage) => {
             verify_leaf(&stage, name)?;

@@ -12,7 +12,8 @@ use std::{
 
 use domain::{
     archive_scan::{
-        ArchiveScan, Inspection, IssueKind, MAX_FOLDER_DEPTH, MAX_INSPECTIONS, ScanError, scan,
+        ArchiveScan, CacheWarning, Inspection, IssueKind, MAX_FOLDER_DEPTH, MAX_INSPECTIONS,
+        ScanError, scan,
     },
     archive_storage::ArchiveStorage,
     operation_targets::ArchiveTargets,
@@ -54,8 +55,10 @@ fn issues(scan: &ArchiveScan) -> Vec<(String, IssueKind)> {
         .collect()
 }
 
-/// Every file's bytes under `root`, without following links.
+/// Every file's bytes under `root`, without following links, except the
+/// derived cache that a scan refreshes.
 fn contents(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let cache = root.join(".archeion-native").join("cache");
     let mut found = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -63,7 +66,9 @@ fn contents(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             let entry = entry.unwrap();
             let kind = entry.file_type().unwrap();
             if kind.is_dir() {
-                pending.push(entry.path());
+                if entry.path() != cache {
+                    pending.push(entry.path());
+                }
             } else if kind.is_file() {
                 found.insert(entry.path(), fs::read(entry.path()).unwrap());
             }
@@ -399,6 +404,7 @@ fn a_cancelled_scan_returns_no_result_and_changes_nothing() {
 
     assert!(matches!(cancelled, Err(ScanError::Cancelled)));
     assert_eq!(contents(root), before);
+    assert!(!root.join(".archeion-native").exists());
 }
 
 #[test]
@@ -425,7 +431,272 @@ fn inspection_runs_on_a_bounded_number_of_files() {
     assert!((1..=MAX_INSPECTIONS).contains(&scan.work.peak_inspections));
 }
 
-/// Development measurement of complete scans and cancellation. Run with
+fn cache_file(root: &Path) -> PathBuf {
+    root.join(".archeion-native/cache/sources.json")
+}
+
+/// Each book's path, facts and file key, for comparing two scans.
+fn facts(scan: &ArchiveScan) -> Vec<String> {
+    scan.books
+        .iter()
+        .map(|book| {
+            format!(
+                "{} {} {} {:?} {:?}",
+                book.path.display(),
+                book.bytes,
+                book.modified,
+                book.file,
+                book.inspection
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn unchanged_epubs_reuse_cached_facts_without_being_opened() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    ArchiveStorage::open_or_initialize(root).unwrap();
+    write(&root.join("Shelf/Book.epub"), EPUB);
+    write(&root.join("Shelf/Damaged.epub"), b"not a zip");
+    write(&root.join("Loose.epub"), EPUB);
+
+    let cold = scan_root(root).unwrap();
+    assert_eq!((cold.work.inspected, cold.work.reused), (3, 0));
+    assert!(cold.cache_warnings.is_empty(), "{:?}", cold.cache_warnings);
+    let saved = fs::metadata(cache_file(root)).unwrap().modified().unwrap();
+
+    // An EPUB that cannot be opened now proves the warm scan did not open it.
+    let _held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("Shelf/Book.epub"))
+        .unwrap();
+    let warm = scan_root(root).unwrap();
+
+    assert_eq!((warm.work.inspected, warm.work.reused), (0, 3));
+    assert!(warm.cache_warnings.is_empty(), "{:?}", warm.cache_warnings);
+    // Facts, diagnoses and file keys are those of the inspection.
+    assert_eq!(facts(&warm), facts(&cold));
+    assert!(matches!(warm.books[2].inspection, Inspection::Invalid(_)));
+    // An unchanged result is not written again.
+    assert_eq!(
+        fs::metadata(cache_file(root)).unwrap().modified().unwrap(),
+        saved
+    );
+}
+
+#[test]
+fn a_changed_or_replaced_epub_is_inspected_again() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    ArchiveStorage::open_or_initialize(root).unwrap();
+    for name in ["Edited", "Kept", "Touched", "Recopied", "Same"] {
+        write(&root.join(format!("{name}.epub")), EPUB);
+    }
+    write(&root.join("Repaired.epub"), b"not a zip");
+    let cold = scan_root(root).unwrap();
+    let key = |scan: &ArchiveScan, name: &str| {
+        scan.books
+            .iter()
+            .find(|book| book.path == Path::new(name))
+            .map(|book| (book.file, book.modified))
+            .unwrap()
+    };
+    let (recopied_key, recopied_time) = key(&cold, "Recopied.epub");
+
+    // Same size, other bytes: a damaged copy of the fixture.
+    let mut edited = EPUB.to_vec();
+    let last = edited.len() - 1;
+    edited[last] ^= 0xff;
+    fs::write(root.join("Edited.epub"), &edited).unwrap();
+    // Only the write time moves.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(root.join("Touched.epub"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
+    // A new file with the same name, size and write time.
+    fs::remove_file(root.join("Recopied.epub")).unwrap();
+    write(&root.join("Recopied.epub"), EPUB);
+    let recopied = fs::OpenOptions::new()
+        .write(true)
+        .open(root.join("Recopied.epub"))
+        .unwrap();
+    recopied
+        .set_modified(
+            std::time::UNIX_EPOCH
+                + std::time::Duration::from_nanos(
+                    u64::try_from(recopied_time - 116_444_736_000_000_000).unwrap() * 100,
+                ),
+        )
+        .unwrap();
+    drop(recopied);
+    write(&root.join("Repaired.epub"), EPUB);
+    write(&root.join("Added.epub"), EPUB);
+    fs::remove_file(root.join("Same.epub")).unwrap();
+    write(&root.join("Shelf/Same.epub"), EPUB);
+
+    let warm = scan_root(root).unwrap();
+
+    assert_eq!(
+        books(&warm),
+        [
+            "Added.epub",
+            "Edited.epub",
+            "Kept.epub",
+            "Recopied.epub",
+            "Repaired.epub",
+            "Shelf/Same.epub",
+            "Touched.epub"
+        ]
+    );
+    // Only Kept.epub is unchanged at its path.
+    assert_eq!((warm.work.inspected, warm.work.reused), (6, 1));
+    assert!(matches!(warm.books[1].inspection, Inspection::Invalid(_)));
+    assert!(matches!(warm.books[4].inspection, Inspection::Metadata(_)));
+    let (key_now, time_now) = key(&warm, "Recopied.epub");
+    assert_eq!(time_now, recopied_time);
+    if recopied_key.is_some() {
+        assert_ne!(key_now, recopied_key);
+    }
+    // The refreshed cache now serves every book.
+    let again = scan_root(root).unwrap();
+    assert_eq!((again.work.inspected, again.work.reused), (0, 7));
+    assert_eq!(facts(&again), facts(&warm));
+}
+
+#[test]
+fn unreadable_epubs_are_not_cached() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    ArchiveStorage::open_or_initialize(root).unwrap();
+    for name in ["Held", "Locked", "Open"] {
+        write(&root.join(format!("{name}.epub")), EPUB);
+    }
+    // One EPUB cannot be opened; another opens but its bytes cannot be read.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("Held.epub"))
+        .unwrap();
+    let locked = fs::File::open(root.join("Locked.epub")).unwrap();
+    locked.lock().unwrap();
+    let first = scan_root(root).unwrap();
+    drop((held, locked));
+    for book in &first.books[..2] {
+        assert!(
+            matches!(book.inspection, Inspection::Unreadable(_)),
+            "{:?}",
+            book.inspection
+        );
+    }
+
+    let second = scan_root(root).unwrap();
+
+    assert_eq!((second.work.inspected, second.work.reused), (2, 1));
+    assert!(
+        second
+            .books
+            .iter()
+            .all(|book| matches!(book.inspection, Inspection::Metadata(_)))
+    );
+}
+
+#[test]
+fn a_damaged_or_foreign_cache_is_discarded_and_rebuilt() {
+    let duplicated = |saved: Vec<u8>| {
+        let mut stored: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        let sources = stored["sources"].as_array_mut().unwrap();
+        sources.push(sources[0].clone());
+        serde_json::to_vec(&stored).unwrap()
+    };
+    let replaced = |bytes: &'static [u8]| move |_: Vec<u8>| bytes.to_vec();
+    let damages: [&dyn Fn(Vec<u8>) -> Vec<u8>; 5] = [
+        &replaced(b"{ not json"),
+        &replaced(br#"{"version":99,"inspection":1,"sources":[]}"#),
+        &replaced(br#"{"version":1,"inspection":0,"sources":[]}"#),
+        &replaced(br#"{"version":1,"inspection":1,"sources":[{"path":"Book.epub"}]}"#),
+        &duplicated,
+    ];
+    for damage in damages {
+        let fixture = tempdir().unwrap();
+        let root = fixture.path();
+        ArchiveStorage::open_or_initialize(root).unwrap();
+        write(&root.join("Book.epub"), EPUB);
+        let cold = scan_root(root).unwrap();
+        fs::write(
+            cache_file(root),
+            damage(fs::read(cache_file(root)).unwrap()),
+        )
+        .unwrap();
+
+        let rebuilt = scan_root(root).unwrap();
+
+        assert_eq!((rebuilt.work.inspected, rebuilt.work.reused), (1, 0));
+        assert!(
+            matches!(
+                rebuilt.cache_warnings.as_slice(),
+                [CacheWarning::Discarded(error)] if error.kind() == ErrorKind::InvalidData
+            ),
+            "{:?}",
+            rebuilt.cache_warnings
+        );
+        assert_eq!(facts(&rebuilt), facts(&cold));
+        let warm = scan_root(root).unwrap();
+        assert_eq!((warm.work.inspected, warm.work.reused), (0, 1));
+        assert!(warm.cache_warnings.is_empty());
+    }
+}
+
+#[test]
+fn a_cache_that_cannot_be_saved_leaves_a_complete_result() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    ArchiveStorage::open_or_initialize(root).unwrap();
+    write(&root.join("Book.epub"), EPUB);
+    fs::create_dir_all(root.join(".archeion-native/cache")).unwrap();
+    let cache = root.join(".archeion-native/cache");
+    icacls(&cache, &["/deny", "*S-1-1-0:(WD,AD)"]);
+    let scanned = scan_root(root);
+    let again = scan_root(root);
+    icacls(&cache, &["/remove:d", "*S-1-1-0"]);
+
+    for scan in [scanned.unwrap(), again.unwrap()] {
+        assert_eq!(books(&scan), ["Book.epub"]);
+        assert!(matches!(scan.books[0].inspection, Inspection::Metadata(_)));
+        assert_eq!(scan.work.inspected, 1);
+        assert!(
+            matches!(
+                scan.cache_warnings.as_slice(),
+                [CacheWarning::NotSaved(error)] if error.kind() == ErrorKind::PermissionDenied
+            ),
+            "{:?}",
+            scan.cache_warnings
+        );
+    }
+    assert!(!cache_file(root).exists());
+}
+
+#[test]
+fn an_abandoned_cache_stage_does_not_block_saving() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    ArchiveStorage::open_or_initialize(root).unwrap();
+    write(&root.join("Book.epub"), EPUB);
+    let stage = root.join(".archeion-native/cache/sources.json.pending");
+    write(&stage, b"left by a writer that stopped");
+
+    let scan = scan_root(root).unwrap();
+
+    assert!(scan.cache_warnings.is_empty(), "{:?}", scan.cache_warnings);
+    assert!(!stage.exists());
+    assert_eq!(scan_root(root).unwrap().work.reused, 1);
+}
+
+/// Development measurement of complete scans with and without cached facts,
+/// and of cancellation. Run with
 /// `cargo test --locked --release -p domain --test archive_scan measures_scan_workloads -- --ignored --nocapture`.
 #[test]
 #[ignore = "development-only scan measurement"]
@@ -462,27 +733,39 @@ fn measures_scan_workloads() {
                 EPUB,
             );
         }
+        ArchiveStorage::open_or_initialize(root).unwrap();
         let archive = ArchiveTargets::open(root).unwrap();
-        // No derived cache exists yet, so every scan inspects every EPUB. The
-        // fixture was just written, so the system file cache is warm.
-        {
+        // The source cache is removed before each run, so every scan inspects
+        // every EPUB and saves a new cache. The fixture was just written, so
+        // the system file cache is warm.
+        for cached in [false, true] {
             let mut runs = Vec::new();
             for _ in 0..5 {
+                if !cached {
+                    match fs::remove_file(cache_file(root)) {
+                        Err(error) if error.kind() != ErrorKind::NotFound => panic!("{error}"),
+                        _ => {}
+                    }
+                }
                 let started = Instant::now();
                 let scan = scan(&archive, &AtomicBool::new(false)).unwrap();
                 let elapsed = started.elapsed();
                 assert_eq!(scan.books.len(), count);
+                assert!(scan.cache_warnings.is_empty());
+                assert_eq!(scan.work.reused, if cached { count } else { 0 });
                 runs.push((
                     elapsed,
                     format!(
-                        "inspected={} peak_inspections={} folders={}",
+                        "inspected={} reused={} peak_inspections={} folders={} cache_bytes={}",
                         scan.work.inspected,
+                        scan.work.reused,
                         scan.work.peak_inspections,
-                        scan.folders.len()
+                        scan.folders.len(),
+                        fs::metadata(cache_file(root)).unwrap().len()
                     ),
                 ));
             }
-            report(count, "uncached", runs);
+            report(count, if cached { "cached" } else { "uncached" }, runs);
         }
         let mut runs = Vec::new();
         for _ in 0..5 {

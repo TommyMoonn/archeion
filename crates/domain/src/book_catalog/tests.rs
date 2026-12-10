@@ -73,6 +73,7 @@ impl<'a> Book<'a> {
             path: self.path.replace('/', "\\").into(),
             bytes: self.bytes,
             modified: T,
+            changed: T,
             file: self.key(),
             inspection: Inspection::Metadata(Box::new(self.metadata())),
         }
@@ -121,6 +122,7 @@ impl Fixture {
             books,
             issues,
             work: ScanWork::default(),
+            cache_warnings: Vec::new(),
             archive: self.archive,
         }
     }

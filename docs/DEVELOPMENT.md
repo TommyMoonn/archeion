@@ -572,9 +572,10 @@ return, `pick-cancel` dismisses it and `pick-fail` fails it.
 
 `domain::archive_scan::scan` lists an `ArchiveTargets` root and returns its
 folders, its EPUB files with their size, last write time and `epub` metadata
-inspection, and the entries it did not examine. It only reads. Each folder and
-file is opened relative to its open parent and Windows refuses reparse
-traversal, so a scan cannot leave the archive or loop. Names ending in `.epub`
+inspection, and the entries it did not examine. It never changes the
+archive's folders or EPUBs; it refreshes the derived cache described below.
+Each folder and file is opened relative to its open parent and Windows refuses
+reparse traversal, so a scan cannot leave the archive or loop. Names ending in `.epub`
 in any case are books. The reserved storage names are skipped at every level,
 which excludes native and legacy app data, backups and operation stages.
 Folders at the root that are both hidden and system, such as a volume's
@@ -593,8 +594,8 @@ At most `MAX_INSPECTIONS` (4) EPUBs are open and inspected at once, behind a
 queue of 64. Discovery holds one directory handle per level plus those of
 queued EPUBs.
 
-Measure complete scans of 50, 500 and 2,000 EPUBs, and cancellation, in a
-release build:
+Measure complete scans of 50, 500 and 2,000 EPUBs without and with cached
+source facts, and cancellation, in a release build:
 
 ```powershell
 cargo test --locked --release -p domain --test archive_scan measures_scan_workloads -- --ignored --nocapture
@@ -656,6 +657,60 @@ Measure reconciliation of 50, 500 and 2,000 EPUBs in a release build:
 
 ```powershell
 cargo test --locked --release -p domain --test book_catalog measures_reconciliation -- --ignored --nocapture
+```
+
+#### Derived cache
+
+The `cache` directory under the native metadata directory holds data that can
+be rebuilt from the archive's EPUBs. Its files are replaced atomically but not
+flushed. A file that is unreadable, damaged, from another format version, or
+torn by a system failure fails validation and is rebuilt. Cache problems are
+warnings: they never fail a scan or report a completed file operation as
+failed. Cache cleanup removes only files in this directory, so book IDs,
+reading records and recovery data are unaffected.
+
+`sources.json` stores the facts from the last complete scan, bounded at 64 MiB.
+Each entry holds the EPUB's path, size, last write time and change time, its
+file key, and either its `epub` metadata or the diagnosis of an invalid
+package, which inspection shortens to 512 bytes. A scan reuses an entry only
+for an EPUB at the same path with the same size and both times, and does not
+open that EPUB. Windows moves the change time on every write, rename and
+attribute change, including a copy that keeps the original write time, so a
+cached file key cannot describe another file. EPUBs that could not be read are
+not cached, and a cache that lists a path twice is rebuilt. Saving stops at the
+size limit instead of building the whole file first.
+`ArchiveScan::cache_warnings` reports a discarded or unsaved cache, and
+`ScanWork` counts inspected and reused EPUBs. A cancelled scan does not write
+the cache. The `version` field identifies the format and `inspection` the
+`epub::INSPECTION_VERSION` of the facts; a cache with another value of either
+is rebuilt. Change `INSPECTION_VERSION` whenever metadata extraction or cover
+selection changes.
+
+`BookCatalog::cover(book, path)` returns a PNG thumbnail that fits within
+320 × 480 pixels, or reports that the EPUB declares no cover or that its cover
+cannot be used. The cover is the EPUB 3 `cover-image` item, or else the item
+named by an EPUB 2 `cover` meta element. It must be a JPEG, PNG, GIF or WebP
+image of at most 20 MiB, 12,000 pixels on a side and 16 Mi (16,777,216)
+pixels, with a 128 MiB decode allocation. The pixel limit leaves room for a
+decoder's working copy, such as lossless WebP's, beside the 4-byte-per-pixel
+output. A smaller image keeps its size. Each book has one cached file,
+`<book ID>.cover`. It starts with a line naming the thumbnail format version,
+the `epub::INSPECTION_VERSION` and the EPUB's size, last write time and change
+time, followed by the PNG or a marker for no cover or an unusable cover. A
+cached cover is used only for the same revision and only after it decodes as a
+thumbnail. A rename or move changes the revision, so the cover is generated
+once more. While a cover is generated the EPUB is open for reading, which
+keeps writers out, so the cached revision describes the bytes read. An EPUB
+that cannot be read returns an error and caches nothing; a cover that cannot be
+cached is returned with `cache_warning`. Covers are requested separately from
+scans, so a slow or failed cover never delays a book list. Run the call away
+from the UI thread. J regenerates covers after writeback, and S clears the
+cache.
+
+Measure cover generation and cache hits in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_covers measures_cover_workloads -- --ignored --nocapture
 ```
 
 ## Tauri reference and website requirements
