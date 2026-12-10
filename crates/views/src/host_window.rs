@@ -44,8 +44,13 @@ pub enum WindowContent {
     /// the interim D.4 file input.
     Workspace {
         archive: Option<(ActiveArchive, Library)>,
+        /// Live refresh of the archive stopped; changes made outside
+        /// Archeion appear only after a rescan (ARC-013).
+        live_refresh_paused: bool,
         /// Prepares a failed Library again.
         retry: fn(&mut Window, &mut App),
+        /// Reconciles the archive again and resumes live refresh.
+        rescan: fn(&mut Window, &mut App),
         input: fn(FileInput, &mut Window, &mut App),
         drop_bounds: EpubDropBounds,
         input_busy: bool,
@@ -136,7 +141,7 @@ pub struct HostWindow {
     website: Option<WebsiteControl>,
     archive_manager: Option<Entity<ArchiveManager>>,
     /// The Library region: its loading owner, its scroll and Try again.
-    library: [FocusHandle; 2],
+    library: [FocusHandle; 3],
     library_scroll: Scroll,
 }
 
@@ -214,7 +219,11 @@ impl HostWindow {
             scroll: Scroll::default(),
             utilities,
             archive_manager,
-            library: [cx.focus_handle(), cx.focus_handle().tab_stop(true)],
+            library: [
+                cx.focus_handle(),
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
             library_scroll: Scroll::default(),
         }
     }
@@ -230,10 +239,17 @@ impl HostWindow {
     pub fn set_archive(
         &mut self,
         presented: Option<(ActiveArchive, Library)>,
+        paused: bool,
         cx: &mut Context<Self>,
     ) {
-        if let WindowContent::Workspace { archive, .. } = &mut self.content {
+        if let WindowContent::Workspace {
+            archive,
+            live_refresh_paused,
+            ..
+        } = &mut self.content
+        {
             *archive = presented;
+            *live_refresh_paused = paused;
             cx.notify();
         }
     }
@@ -417,9 +433,18 @@ impl Render for HostWindow {
         let library = match &self.content {
             WindowContent::Workspace {
                 archive: Some((archive, library)),
+                live_refresh_paused,
                 retry,
+                rescan,
                 ..
-            } => Some(self.render_library(archive, library, *retry, &theme, window)),
+            } => Some(self.render_library(
+                archive,
+                library,
+                [*retry, *rescan],
+                *live_refresh_paused,
+                &theme,
+                window,
+            )),
             _ => None,
         };
         let open = self.open;
@@ -741,11 +766,12 @@ impl HostWindow {
         &self,
         archive: &ActiveArchive,
         library: &Library,
-        retry: fn(&mut Window, &mut App),
+        [retry, rescan]: [fn(&mut Window, &mut App); 2],
+        paused: bool,
         theme: &ui::Theme,
         window: &Window,
     ) -> gpui::Stateful<gpui::Div> {
-        let [owner, retry_focus] = &self.library;
+        let [owner, retry_focus, rescan_focus] = &self.library;
         let modality = &self.modality;
         let region = div()
             .id("library")
@@ -839,14 +865,51 @@ impl HostWindow {
                     .children(issues.map(|text| gpui::text!(id = "library-issues", text)))
             }
         };
-        ui::loading(
+        let region = ui::loading(
             region,
             owner,
             matches!(library, Library::Pending),
             archive.name.clone(),
             theme,
             modality,
-        )
+        );
+        if !paused || !matches!(library, Library::Ready(_)) {
+            return region;
+        }
+        // The snapshot stays; the notice says it may fall behind the folder.
+        let rescan = ui::button(
+            Control {
+                id: "rescan-library",
+                label: "Rescan archive".into(),
+                description: None,
+                focus: rescan_focus,
+                availability: Availability::Available,
+            },
+            ButtonVariant::Secondary,
+            theme,
+            modality,
+            window,
+            rescan,
+        );
+        div()
+            .id("library-refresh")
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(ui::notice(
+                "library-paused",
+                ui::Tone::Warning,
+                "Live refresh paused",
+                Some(
+                    "Changes made outside Archeion may not appear until you rescan the archive."
+                        .into(),
+                ),
+                vec![rescan.into_any_element()],
+                None,
+                theme,
+            ))
+            .child(region)
     }
 }
 

@@ -28,7 +28,7 @@ use archeion::{native_window::hwnd, shell};
 
 use super::{
     Host,
-    library::{self, Scans, Unready},
+    library::{self, Scans, Unready, Watching},
     open, quit_if_settled, retire_window,
 };
 
@@ -42,6 +42,8 @@ pub(super) struct Archives {
     /// with it.
     pub(super) library: Library,
     pub(super) scans: Scans,
+    /// Live refresh of the presented archive.
+    pub(super) watching: Option<Watching>,
     local_app_data: PathBuf,
     installation: Installation,
 }
@@ -63,6 +65,7 @@ impl Archives {
             active,
             library: Library::Pending,
             scans: Scans::default(),
+            watching: None,
             local_app_data,
             installation,
         }
@@ -582,8 +585,9 @@ pub(super) fn publish_active(cx: &mut App) {
         return;
     };
     let presented = presented(&services.archives);
+    let paused = library::paused(&services.archives);
     if let Some(main) = host.windows.get(&WindowKind::Main).copied() {
-        let _ = main.update(cx, |view, _, cx| view.set_archive(presented, cx));
+        let _ = main.update(cx, |view, _, cx| view.set_archive(presented, paused, cx));
     }
 }
 

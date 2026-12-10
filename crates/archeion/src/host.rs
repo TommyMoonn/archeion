@@ -249,14 +249,17 @@ fn retire_window(cx: &mut App, closed: WindowId) {
         host.exiting = true;
         // Nothing is left to present a Library; its catalog stays as the
         // last accepted reconciliation left it.
-        if let Ok(services) = &host.services {
+        if let Ok(services) = &mut host.services {
             services.archives.scans.cancel_all();
+            services.archives.watching = None;
         }
     }
 }
 
 fn window_closed(cx: &mut App, closed: WindowId) {
     retire_window(cx, closed);
+    // Watching ends with the Library window that needed it.
+    library::sync(cx);
     quit_if_settled(cx);
 }
 
@@ -702,7 +705,9 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
     let content = match (kind, services) {
         (WindowKind::Main, Ok(services)) => WindowContent::Workspace {
             archive: archives::presented(&services.archives),
+            live_refresh_paused: library::paused(&services.archives),
             retry: library::retry,
+            rescan: library::rescan,
             input: file_input::request_file_input,
             drop_bounds: Default::default(),
             input_busy: host.file_input_owner.is_some(),

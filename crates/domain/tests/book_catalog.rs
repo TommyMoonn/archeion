@@ -596,6 +596,79 @@ fn measures_time_to_usable_data() {
     }
 }
 
+/// Live refresh (ARC-013): from an external change to the reconciliation
+/// that includes it. `notice` is the change until the watch wakes; `reconcile`
+/// is the whole-archive reconciliation the host then runs, after gathering
+/// changes for 250 ms.
+#[test]
+#[ignore = "measurement; run in release with --ignored --nocapture"]
+fn measures_watched_change_to_reconciliation() {
+    use domain::{archive_watch::ArchiveWatch, operation_targets::ArchiveTargets};
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    fn report(books: usize, case: &str, mut samples: Vec<Duration>) {
+        let raw: Vec<_> = samples.iter().map(Duration::as_micros).collect();
+        samples.sort();
+        println!(
+            "watched change measurement: books={books} case={case} median_ms={:.1} min_ms={:.1} max_ms={:.1} samples_us={raw:?}",
+            samples[2].as_secs_f64() * 1e3,
+            samples[0].as_secs_f64() * 1e3,
+            samples[4].as_secs_f64() * 1e3,
+        );
+    }
+
+    for count in [50_usize, 500, 2_000] {
+        let fixture = tempdir().unwrap();
+        let root = fixture.path();
+        for index in 0..count {
+            write(
+                &root.join(format!(
+                    "Shelf-{:02}/Series-{:02}/Book-{index:04}.epub",
+                    index % 20,
+                    index % 7
+                )),
+                &epub(&format!("urn:book:{index}"), &format!("Book {index}")),
+            );
+        }
+        let catalog = BookCatalog::open(root).unwrap();
+        reconcile(&catalog);
+        let (wakes, woken) = mpsc::channel();
+        let watch = ArchiveWatch::start(&ArchiveTargets::open(root).unwrap(), move || {
+            let _ = wakes.send(());
+        })
+        .unwrap();
+        let (mut notice, mut whole, mut moved) = (Vec::new(), Vec::new(), Vec::new());
+        for sample in 0..5 {
+            let added = root.join(format!("Shelf-00/Added-{sample}.epub"));
+            let started = Instant::now();
+            write(&added, &epub(&format!("urn:added:{sample}"), "Added"));
+            woken.recv_timeout(Duration::from_secs(10)).unwrap();
+            notice.push(started.elapsed());
+            while woken.recv_timeout(Duration::from_millis(250)).is_ok() {}
+            assert!(watch.take().changed);
+            let started = Instant::now();
+            let result = reconcile(&catalog);
+            whole.push(started.elapsed());
+            assert_eq!(result.present.len(), count + sample + 1);
+
+            fs::rename(&added, root.join(format!("Shelf-01/Added-{sample}.epub"))).unwrap();
+            woken.recv_timeout(Duration::from_secs(10)).unwrap();
+            while woken.recv_timeout(Duration::from_millis(250)).is_ok() {}
+            assert!(watch.take().changed);
+            let started = Instant::now();
+            let result = reconcile(&catalog);
+            moved.push(started.elapsed());
+            assert!(result.absent.is_empty());
+        }
+        report(count, "notice", notice);
+        report(count, "reconcile-added", whole);
+        report(count, "reconcile-moved", moved);
+    }
+}
+
 /// Two openers of a new archive race to create its metadata directory: both
 /// must open the one that wins (the Library can prepare an archive while
 /// retired work for it is still starting).

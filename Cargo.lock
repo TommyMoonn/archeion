@@ -143,6 +143,7 @@ dependencies = [
  "gpui_platform",
  "raw-window-handle",
  "renderer",
+ "serde_json",
  "tempfile",
  "ui",
  "url",
@@ -150,6 +151,7 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-sys",
+ "zip",
 ]
 
 [[package]]

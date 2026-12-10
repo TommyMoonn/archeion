@@ -271,6 +271,36 @@ pub(crate) fn open_at(
     disposition: u32,
     kind: u32,
 ) -> io::Result<File> {
+    create_at(
+        parent,
+        name,
+        access,
+        share,
+        disposition,
+        kind | FILE_SYNCHRONOUS_IO_NONALERT,
+    )
+}
+
+/// Opens `directory` again for overlapped I/O, such as change notification.
+pub(crate) fn reopen_overlapped(directory: &File, access: u32, share: u32) -> io::Result<File> {
+    create_at(
+        directory,
+        OsStr::new(""),
+        access,
+        share,
+        FILE_OPEN,
+        FILE_DIRECTORY_FILE,
+    )
+}
+
+fn create_at(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    options: u32,
+) -> io::Result<File> {
     let mut name: Vec<u16> = name.encode_wide().collect();
     let length = u16::try_from(name.len() * size_of::<u16>()).map_err(|_| invalid_root())?;
     let name = UNICODE_STRING {
@@ -299,7 +329,7 @@ pub(crate) fn open_at(
             FILE_ATTRIBUTE_NORMAL,
             share,
             disposition,
-            kind | FILE_SYNCHRONOUS_IO_NONALERT,
+            options,
             ptr::null(),
             0,
         )

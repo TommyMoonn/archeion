@@ -37,7 +37,7 @@ fn registry(root: &Path) -> ArchiveRegistry {
 }
 
 /// Registers a new folder `name` in `root`, active when `active`.
-fn seed(root: &Path, name: &str, active: bool) -> PathBuf {
+pub(super) fn seed(root: &Path, name: &str, active: bool) -> PathBuf {
     let folder = root.join(name);
     fs::create_dir(&folder).unwrap();
     let registry = registry(root);
@@ -48,7 +48,7 @@ fn seed(root: &Path, name: &str, active: bool) -> PathBuf {
     folder
 }
 
-fn identity(case: &str) -> String {
+pub(super) fn identity(case: &str) -> String {
     format!(
         "com.archeion.native.test.archives.{case}.{}",
         std::process::id()
@@ -57,7 +57,7 @@ fn identity(case: &str) -> String {
 
 /// Waits for the one window of `kind`, and checks that the other of Main
 /// and Archive Manager is not open beside it.
-fn only(process: &Process, kind: WindowKind) -> HWND {
+pub(super) fn only(process: &Process, kind: WindowKind) -> HWND {
     let other = match kind {
         WindowKind::Main => WindowKind::ArchiveManager,
         _ => WindowKind::Main,
@@ -80,7 +80,7 @@ fn row(window: HWND, archive: &str) -> String {
 }
 
 /// Whether the window exposes an element with this accessible name now.
-fn named(window: HWND, label: &str) -> bool {
+pub(super) fn named(window: HWND, label: &str) -> bool {
     use windows::Win32::{
         System::Variant::VARIANT,
         UI::Accessibility::{TreeScope_Descendants, UIA_NamePropertyId},
@@ -96,7 +96,7 @@ fn named(window: HWND, label: &str) -> bool {
     })
 }
 
-fn wait_named(window: HWND, label: &str) {
+pub(super) fn wait_named(window: HWND, label: &str) {
     wait_for(label, || named(window, label).then_some(()));
 }
 
@@ -108,7 +108,7 @@ fn set_text(window: HWND, label: &str, text: &str) {
     });
 }
 
-fn invoke(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
+pub(super) fn invoke(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
     // SAFETY: Invokes a control of the host's window.
     find(window, label, control_type, |element| unsafe {
         element
@@ -606,7 +606,7 @@ fn managing_other_archives_keeps_a_presented_archive_whose_drive_is_away() {
 }
 
 /// Copies the representative EPUB to each path below `folder`.
-fn add_books(folder: &Path, books: &[&str]) {
+pub(super) fn add_books(folder: &Path, books: &[&str]) {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub");
     for book in books {
@@ -617,7 +617,7 @@ fn add_books(folder: &Path, books: &[&str]) {
 }
 
 /// Holds the Library work for the archive folder `name` before it starts.
-fn hold_scan(root: &Path, name: &str) {
+pub(super) fn hold_scan(root: &Path, name: &str) {
     fs::write(root.join(format!("hold-library-scan-{name}")), []).unwrap();
 }
 
@@ -628,7 +628,7 @@ fn rehold_scan(root: &Path, name: &str) {
     hold_scan(root, name);
 }
 
-fn resume_scan(root: &Path, name: &str) {
+pub(super) fn resume_scan(root: &Path, name: &str) {
     fs::write(root.join(format!("resume-library-scan-{name}")), []).unwrap();
 }
 
@@ -641,7 +641,7 @@ fn scan_started(root: &Path, name: &str) {
 
 /// The archive's saved book catalog, written only by an accepted
 /// reconciliation.
-fn catalog(folder: &Path) -> PathBuf {
+pub(super) fn catalog(folder: &Path) -> PathBuf {
     folder
         .join(".archeion-native")
         .join("books")
@@ -657,11 +657,11 @@ fn active_name(root: &Path) -> Option<String> {
 }
 
 /// Whether the window shows this exact text.
-fn shows(window: HWND, text: &str) -> bool {
+pub(super) fn shows(window: HWND, text: &str) -> bool {
     present(window, Some(text), UIA_TextControlTypeId) > 0
 }
 
-fn wait_shows(window: HWND, text: &str) {
+pub(super) fn wait_shows(window: HWND, text: &str) {
     wait_for(text, || shows(window, text).then_some(()));
 }
 

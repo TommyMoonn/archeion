@@ -53,6 +53,7 @@ mod scrolling;
 mod selection;
 mod text;
 mod tooltips;
+mod watching;
 
 pub(super) use appearance::{start_appearance_commands, system_appearance};
 pub(super) use icons::open_icon_specimen;

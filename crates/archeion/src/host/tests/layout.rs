@@ -103,7 +103,9 @@ fn probe() {
                 apply_text_scale(window, scale);
                 let content = WindowContent::Workspace {
                     archive: None,
+                    live_refresh_paused: false,
                     retry: |_, _| {},
+                    rescan: |_, _| {},
                     input,
                     drop_bounds: Default::default(),
                     input_busy: false,

@@ -593,7 +593,9 @@ return, `pick-cancel` dismisses it and `pick-fail` fails it.
 `hold-archive-<stage>` and `resume-archive-<stage>` hold the `open`, `create`,
 `commit`, `change`, `reveal` and `store` stages, and
 `hold-library-scan-<folder name>` and `resume-library-scan-<folder name>` hold
-the Library work for one archive folder.
+the Library work for one archive folder. `hold-library-watch-<folder name>`
+and `resume-library-watch-<folder name>` hold that folder's watch at its first
+notification, so later changes overflow.
 
 #### Archive scanning
 
@@ -738,6 +740,36 @@ Measure cover generation and cache hits in a release build:
 
 ```powershell
 cargo test --locked --release -p domain --test book_covers measures_cover_workloads -- --ignored --nocapture
+```
+
+#### Live refresh
+
+While the Live watcher preference is on, the host watches the archive that
+Main presents with `domain::archive_watch::ArchiveWatch`. A watch starts inside
+a reconciliation, before discovery, so a change that the scan misses is still
+reported. It reads `ReadDirectoryChangesW` notifications for names, sizes and
+writes below the archive root on one thread, using an overlapped read with a
+64 KiB buffer. The watch reports only that books or folders may have changed.
+Changes to the reserved storage names, to top-level hidden system folders and
+to existing files that are not EPUBs are ignored, as discovery ignores them.
+A notification that the kernel could not keep (an overflow) and a malformed
+batch count as changes.
+
+The Library owner collects changes for 250 ms and then reconciles the whole
+archive, or repeats running work once it finishes. Book identity therefore
+always sees every file, and the cached source facts keep the cost close to
+that of a targeted scan. A watch that stops, for example because the folder was
+removed, is reported beside the Library with **Rescan archive**, and is not
+restarted until the user rescans. A refresh that fails keeps the snapshot and
+reports the same way. The watch shares the root with delete access, so it never
+prevents renaming or removing the folder. It ends when Main closes, when the
+presented archive changes, when the preference is off, and on exit.
+
+Measure the time from a watched change to its reconciliation for 50, 500 and
+2,000 EPUBs in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_catalog measures_watched_change_to_reconciliation -- --ignored --nocapture
 ```
 
 ## Tauri reference and website requirements
