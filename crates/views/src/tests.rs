@@ -15,6 +15,8 @@ pub(crate) fn prepare(cx: &mut TestAppContext) {
             dark: false,
             colors: Palette {
                 canvas: paper,
+                sidebar: paper,
+                panel: paper,
                 text: ink,
                 text_strong: ink,
                 muted: ink,

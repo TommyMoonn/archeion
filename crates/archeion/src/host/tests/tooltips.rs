@@ -226,6 +226,7 @@ impl Render for Probe {
         let behind = ui::list_row(
             control(BEHIND, &self.focus[10], Availability::Available),
             false,
+            Vec::new(),
             &theme,
             &modality,
             window,

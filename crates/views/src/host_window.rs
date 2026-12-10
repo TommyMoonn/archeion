@@ -475,24 +475,50 @@ impl Render for HostWindow {
             .debug_selector(|| id.into())
         };
         let body = ui::TypeRole::Body.style();
+        // The native caption frames the window; the content below it is the
+        // window's single scroll owner (LAY-001, LAY-012).
+        let root = modality.track(div().id("host-window"), &self.navigation);
+        let root = match self.command_context() {
+            Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
+            None => root,
+        };
+        let root = root
+            .tab_group()
+            .size_full()
+            .bg(theme.colors.canvas)
+            .text_color(theme.colors.text)
+            .typography(body, &theme)
+            .on_key_down(|event, window, cx| {
+                if event.keystroke.key == "tab" {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            });
+        // Archive Manager composes the whole window: its catalog plane
+        // reaches the frame's edges and it owns its scrolling (LAY-004).
+        if let Some(manager) = self.archive_manager.clone() {
+            return root.child(manager);
+        }
         let content = div()
             .flex()
             .flex_col()
             .gap_4()
             // Long copy keeps a readable line length in a wide window
-            // (TYP-016). Archive Manager lays out its own columns.
-            .when_some(
-                body.measure(&theme, window)
-                    .filter(|_| self.archive_manager.is_none()),
-                |content, measure| content.max_w(measure),
-            )
+            // (TYP-016).
+            .when_some(body.measure(&theme, window), |content, measure| {
+                content.max_w(measure)
+            })
             .children(logo.map(|logo| {
                 div()
                     .flex()
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    .child(ui::logo(logo, &theme))
+                    .child(ui::logo(logo, &theme, window))
                     .child(
                         div()
                             .id("product-name")
@@ -512,12 +538,10 @@ impl Render for HostWindow {
                     .typography(ui::TypeRole::PageTitle.style(), &theme)
                     .child(name)
             }))
-            .when(
-                self.archive_manager.is_none() && !text.is_empty(),
-                |content| content.child(gpui::text!(id = "window-message", text)),
-            )
+            .when(!text.is_empty(), |content| {
+                content.child(gpui::text!(id = "window-message", text))
+            })
             .children(library)
-            .children(self.archive_manager.clone())
             .children(self.utilities.iter().map(|(kind, focus)| {
                 let kind = *kind;
                 let label = kind.title();
@@ -736,30 +760,7 @@ impl Render for HostWindow {
                         ),
                 )
             }));
-        // The native caption frames the window; the content below it is the
-        // window's single scroll owner (LAY-001, LAY-012).
-        let root = modality.track(div().id("host-window"), &self.navigation);
-        let root = match self.command_context() {
-            Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
-            None => root,
-        };
-        let root = root
-            .tab_group()
-            .size_full()
-            .bg(theme.colors.canvas)
-            .text_color(theme.colors.text)
-            .typography(body, &theme)
-            .p(theme.density.content_inset())
-            .on_key_down(|event, window, cx| {
-                if event.keystroke.key == "tab" {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    cx.stop_propagation();
-                }
-            });
+        let root = root.p(theme.density.content_inset());
         ui::scroll_area(root, &self.scroll, &theme, modality, content)
     }
 }

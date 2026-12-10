@@ -355,28 +355,23 @@ fn create_reports_field_feedback_then_previews_and_opens_the_archive() {
     let mut process = Process::spawn(root.path(), &identity("create"));
     let manager = only(&process, WindowKind::ArchiveManager);
     invoke(manager, CREATE, UIA_ButtonControlTypeId);
-    let submit = "Create archive";
-    wait_for("the create form", || {
-        (!enabled(manager, submit, UIA_ButtonControlTypeId)).then_some(())
-    });
+    let submit = "Create";
+    // Create stays available and reports what is missing when pressed.
+    wait_named(manager, "Folder name");
+    invoke(manager, submit, UIA_ButtonControlTypeId);
+    wait_named(manager, "Enter a folder name.");
 
     set_text(manager, "Folder name", "a<b");
-    wait_named(manager, "A folder name cannot contain < > : \" | ? or *.");
+    wait_named(manager, "Cannot contain < > : \" | ? or *.");
     pick(root.path(), &parent);
-    invoke(manager, "Browse…", UIA_ButtonControlTypeId);
+    invoke(manager, "Browse", UIA_ButtonControlTypeId);
     set_text(manager, "Folder name", "Existing");
-    wait_named(
-        manager,
-        "A file or folder with this name already exists in this location. Choose another name.",
-    );
+    wait_named(manager, "This name is already taken here.");
 
-    // The actual destination shows before creation is offered (DAM-007).
+    // The actual destination shows before it is created (DAM-007).
     set_text(manager, "Folder name", "Novels");
     let destination = parent.join("Novels");
     wait_named(manager, &destination.display().to_string());
-    wait_for("creation offered", || {
-        enabled(manager, submit, UIA_ButtonControlTypeId).then_some(())
-    });
     invoke(manager, submit, UIA_ButtonControlTypeId);
     let main = wait_for("the Library with the new archive", || {
         process.windows(WindowKind::Main.title()).first().copied()
@@ -433,9 +428,9 @@ fn rename_reveal_and_forget_change_only_the_registry() {
         .collect();
     assert_eq!(names, ["Other"]);
 
-    // A narrow window keeps both page actions inside it.
+    // A window at its minimum width keeps both page actions inside it.
     let mut narrow = outer_bounds(manager);
-    narrow.right = narrow.left + 360;
+    narrow.right = narrow.left + 480;
     move_for_test(manager, narrow);
     wait_for("both actions inside the narrow window", || {
         let mut client = RECT::default();
@@ -465,7 +460,7 @@ fn an_unreadable_archive_list_is_set_aside_only_on_request() {
     fs::write(data.join("registry/archives.json"), damaged).unwrap();
     let mut process = Process::spawn(root.path(), &identity("unreadable"));
     let manager = only(&process, WindowKind::ArchiveManager);
-    wait_named(manager, "The archive list could not be read");
+    wait_named(manager, "Could not read the archive list");
     assert!(!enabled(manager, OPEN_FOLDER, UIA_ButtonControlTypeId));
     assert!(!enabled(manager, CREATE, UIA_ButtonControlTypeId));
     assert_eq!(

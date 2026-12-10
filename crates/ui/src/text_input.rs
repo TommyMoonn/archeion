@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     Availability, Control, ControlSize, FocusModality, IconRole, Theme, TypeRole, Typography,
-    controls::{Ring, faded, focus_ring, transparent},
+    controls::{faded, transparent},
     icon, icon_button,
     layout::{BORDER, radius},
     scroll,
@@ -163,6 +163,8 @@ pub struct TextInput {
     kind: Kind,
     /// Whether the field heads the surface it sits in, without a boundary.
     header: bool,
+    /// The row the field sits in shows its label.
+    labelled: bool,
     label: SharedString,
     placeholder: Option<SharedString>,
     required: bool,
@@ -206,6 +208,7 @@ impl TextInput {
             id,
             kind: Kind::Text,
             header: false,
+            labelled: false,
             label: label.into(),
             placeholder: None,
             required: false,
@@ -252,6 +255,14 @@ impl TextInput {
     /// which is always painted while it has focus, shows where typing goes.
     pub fn header(mut self) -> Self {
         self.header = true;
+        self
+    }
+
+    /// Leaves the visible label to the row the field sits in, such as a form
+    /// row with the label and its description beside the field. The label
+    /// stays the field's accessible name.
+    pub fn labelled_by_row(mut self) -> Self {
+        self.labelled = true;
         self
     }
 
@@ -759,7 +770,10 @@ impl TextInput {
         let line = if self.error.is_some() {
             c.error
         } else if focused {
-            c.accent
+            // The field's own edge shows focus, as in a code editor, and the
+            // caret shows where typing goes; a separate ring over a bordered
+            // field reads as a doubled frame (A11Y-003).
+            c.focus
         } else {
             // The boundary alone identifies the field, so it needs the
             // stronger box edge rather than the outline of a labelled button.
@@ -1023,16 +1037,20 @@ impl Render for TextInput {
         let invalid = self.error.is_some();
         let required = self.required;
         let blocked = matches!(self.availability, Availability::Blocked(_));
-        let indicator = if self.header {
-            None
-        } else if self.modality.indicates(&self.focus, window) {
-            Some(focus_ring(Ring::Outside, c.focus))
-        } else if invalid {
-            // A dashed outline marks the field without relying on color alone.
-            Some(focus_ring(Ring::Outside, c.error).border_dashed())
-        } else {
-            None
-        };
+        // Keyboard focus doubles the field's own edge inward to two pixels,
+        // in the error color while the text is invalid, so focus shows
+        // clearly without a second frame around the field (A11Y-003).
+        let indicator = (!self.header && self.modality.indicates(&self.focus, window)).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .rounded(radius::CONTROL)
+                .border(BORDER)
+                .border_color(line)
+        });
         let body = TypeRole::Body.style();
         let input = div()
             .id(self.id)
@@ -1242,7 +1260,7 @@ impl Render for TextInput {
             .flex()
             .flex_col()
             .gap_1()
-            .when(self.kind == Kind::Text, |column| {
+            .when(self.kind == Kind::Text && !self.labelled, |column| {
                 // The visible label names the field; it is not a second node.
                 column.child(
                     div()

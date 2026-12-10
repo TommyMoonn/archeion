@@ -25,7 +25,7 @@ impl Gallery {
             .flex()
             .flex_col()
             .gap(px(28.))
-            .child(brand(theme))
+            .child(brand(theme, window))
             .child(palette(theme))
             .child(typography(theme, window))
             .child(fonts(theme))
@@ -143,7 +143,7 @@ fn reference(length: Rems) -> f32 {
     length.0 * 16.
 }
 
-fn brand(theme: &Theme) -> impl IntoElement {
+fn brand(theme: &Theme, window: &Window) -> impl IntoElement {
     let c = &theme.colors;
     let variant = |palette: PaletteChoice, label: &'static str| {
         let shown = Look {
@@ -161,7 +161,7 @@ fn brand(theme: &Theme) -> impl IntoElement {
             .border_1()
             .border_color(c.divider)
             .bg(shown.colors.canvas)
-            .child(ui::logo(layout::ABOUT_LOGO, &shown))
+            .child(ui::logo(layout::ABOUT_LOGO, &shown, window))
             .child(
                 div()
                     .typography(TypeRole::Caption.style(), &shown)
@@ -185,7 +185,7 @@ fn brand(theme: &Theme) -> impl IntoElement {
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    .child(ui::logo(layout::ABOUT_LOGO, theme))
+                    .child(ui::logo(layout::ABOUT_LOGO, theme, window))
                     .child(
                         div()
                             .typography(TypeRole::PageTitle.style(), theme)
@@ -199,7 +199,7 @@ fn brand(theme: &Theme) -> impl IntoElement {
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    .child(ui::logo(layout::ARCHIVE_MANAGER_LOGO, theme))
+                    .child(ui::logo(layout::ARCHIVE_MANAGER_LOGO, theme, window))
                     .child(
                         div()
                             .typography(TypeRole::PageTitle.style(), theme)

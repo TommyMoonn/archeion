@@ -667,6 +667,7 @@ impl Gallery {
             ui::list_row(
                 control(id, book.title, &focus, Availability::Available),
                 selected,
+                Vec::new(),
                 theme,
                 &m,
                 window,
@@ -1352,6 +1353,7 @@ impl Gallery {
             let target = ui::list_row(
                 control(id, name, &focus, Availability::Available),
                 selected,
+                Vec::new(),
                 theme,
                 &m,
                 window,

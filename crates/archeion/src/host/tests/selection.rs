@@ -136,6 +136,7 @@ impl Render for Probe {
             ui::list_row(
                 control(label, H_ROWS[index], Availability::Available),
                 self.selected == index,
+                Vec::new(),
                 &theme,
                 modality,
                 window,

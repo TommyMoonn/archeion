@@ -5353,6 +5353,7 @@ name = "ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "image",
  "resvg 0.46.0",
  "serde_json",
  "sha2 0.10.9",

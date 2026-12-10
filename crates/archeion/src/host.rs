@@ -13,8 +13,8 @@ use domain::preferences::{
     Installation, PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
 };
 use gpui::{
-    AnyWindowHandle, App, AppContext, AsyncApp, DisplayId, Global, QuitMode, Task, Window,
-    WindowHandle, WindowId, WindowOptions,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, DisplayId, Global, Pixels, QuitMode, Size,
+    Task, Window, WindowBounds, WindowHandle, WindowId, WindowOptions, px, size,
 };
 use views::{HostWindow, StandaloneSource, WindowContent, WindowKind, WindowSetting};
 
@@ -746,8 +746,20 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
         return Some(Task::ready(true));
     }
 
+    let text_scale = cx.global::<Host>().text_scale;
+    let (window_bounds, window_min_size) = match utility_size(kind, text_scale) {
+        Some((initial, minimum)) => (
+            Some(WindowBounds::Windowed(Bounds::centered(
+                display_id, initial, cx,
+            ))),
+            Some(minimum),
+        ),
+        None => (None, None),
+    };
     let options = WindowOptions {
         display_id,
+        window_bounds,
+        window_min_size,
         ..Default::default()
     };
     let drop_bounds = views::EpubDropBounds::default();
@@ -791,6 +803,22 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
     })
     .detach();
     Some(cx.spawn(async move |_| opened_rx.recv().await.unwrap_or(false)))
+}
+
+/// The initial and smallest client size of a compact utility window, in
+/// logical pixels; `None` keeps the platform's default. Archive Manager
+/// starts at the reference 860 × 620, enlarged with Windows text size so its
+/// catalog and task still sit side by side; the frame then fits it to the
+/// monitor's work area. Below its minimum the catalog and task would no
+/// longer fit even stacked with a usable list (DAM-002, LAY-004, LAY-015).
+fn utility_size(kind: WindowKind, text_scale: f32) -> Option<(Size<Pixels>, Size<Pixels>)> {
+    match kind {
+        WindowKind::ArchiveManager => Some((
+            size(px(860. * text_scale), px(620. * text_scale)),
+            size(px(480.), px(420.)),
+        )),
+        _ => None,
+    }
 }
 
 /// The content for a new `kind` window. Services never change after startup

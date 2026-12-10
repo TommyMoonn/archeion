@@ -530,7 +530,7 @@ impl Gallery {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(ui::logo(gpui::rems(2.5), theme))
+                    .child(ui::logo(gpui::rems(2.5), theme, window))
                     .child(
                         div()
                             .flex()

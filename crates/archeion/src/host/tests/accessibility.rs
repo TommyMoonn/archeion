@@ -213,9 +213,9 @@ fn about_and_archive_manager_name_the_product_in_text_beside_a_decorative_logo()
             fixture.command(preview);
         }
         for window in [manager, about] {
-            let top = product_name_top(window);
+            let (top, columns) = product_name_span(window);
             wait_for("the logo for the base above the product name", || {
-                logo_brightness(window, top, canvas)
+                logo_brightness(window, top, columns.clone(), canvas)
                     .filter(|&brightness| (brightness < 128) == dark)
             });
         }
@@ -230,7 +230,8 @@ fn about_and_archive_manager_name_the_product_in_text_beside_a_decorative_logo()
 /// the logo beside it adds no image to the accessibility tree. AccessKit's
 /// UI Automation adapter reports headings as text of the "heading" type but
 /// does not report their level.
-fn product_name_top(window: HWND) -> i32 {
+/// The product name's top and its columns, in client pixels.
+fn product_name_span(window: HWND) -> (i32, std::ops::Range<i32>) {
     // SAFETY: Both UI Automation and the conversion below use physical pixels.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mut point = with_named_element(window, "Archeion", |heading| unsafe {
@@ -255,27 +256,44 @@ fn product_name_top(window: HWND) -> i32 {
             .ok()?;
         assert_eq!(images.Length().ok()?, 0, "the logo is exposed");
         let bounds = heading.CurrentBoundingRectangle().ok()?;
-        Some(POINT {
-            x: bounds.left,
-            y: bounds.top,
-        })
+        Some([
+            POINT {
+                x: bounds.left,
+                y: bounds.top,
+            },
+            POINT {
+                x: bounds.right,
+                y: bounds.top,
+            },
+        ])
     });
-    // SAFETY: Converts physical screen coordinates into this window's client
-    // area.
-    assert_ne!(unsafe { ScreenToClient(window, &mut point) }, 0);
-    point.y
+    for point in &mut point {
+        // SAFETY: Converts physical screen coordinates into this window's
+        // client area.
+        assert_ne!(unsafe { ScreenToClient(window, point) }, 0);
+    }
+    (point[0].y, point[0].x..point[1].x)
 }
 
-/// The mean brightness (0–255) of the artwork in the rows above the product
-/// name, where nothing else is drawn, once the window shows `canvas` and
-/// enough artwork. A missing image paints only canvas.
-fn logo_brightness(window: HWND, top: i32, canvas: u32) -> Option<u64> {
+/// The mean brightness (0–255) of the artwork above the product name, within
+/// its columns, where nothing else is drawn (a catalog beside it is not), once
+/// the window shows `canvas` and enough artwork. A missing image paints only
+/// canvas.
+fn logo_brightness(
+    window: HWND,
+    top: i32,
+    columns: std::ops::Range<i32>,
+    canvas: u32,
+) -> Option<u64> {
     let capture = appearance::capture(window)?;
     if capture.pixel(capture.width - 8, capture.height - 8) != canvas {
         return None;
     }
     let painted: Vec<u32> = (0..top.min(capture.height))
-        .flat_map(|y| (0..capture.width).map(move |x| (x, y)))
+        .flat_map(|y| {
+            let columns = columns.start.max(0)..columns.end.min(capture.width);
+            columns.map(move |x| (x, y))
+        })
         .map(|(x, y)| capture.pixel(x, y))
         .filter(|&pixel| pixel != canvas)
         .collect();

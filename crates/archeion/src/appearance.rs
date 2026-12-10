@@ -528,6 +528,14 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
     };
     let colors = ui::Palette {
         canvas: hsla(role(Role::Canvas)),
+        sidebar: hsla(role(Role::Sidebar)),
+        // A clean plain plane: white in light, a shade below the canvas in
+        // dark, set apart by its divider rather than a grey fill.
+        panel: hsla(if theme.base() == BuiltinTheme::Dark {
+            role(Role::CanvasDeep)
+        } else {
+            role(Role::Surface)
+        }),
         text: hsla(role(Role::Text)),
         text_strong: hsla(role(Role::TextStrong)),
         muted: hsla(role(Role::Muted)),
@@ -614,6 +622,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         raised_text: hsla(system.highlight_text),
         on_accent: hsla(system.highlight_text),
         box_fill: window,
+        panel: window,
         info: tone,
         success: tone,
         warning: tone,

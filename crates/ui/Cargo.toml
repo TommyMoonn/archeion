@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 gpui.workspace = true
+# Already in the graph through gpui; resamples the logo (brand.rs).
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
 unicode-segmentation = "=1.13.3"
 
 [dev-dependencies]

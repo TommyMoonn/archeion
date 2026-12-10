@@ -203,6 +203,7 @@ impl Render for Probe {
                     availability: Availability::Available,
                 },
                 false,
+                Vec::new(),
                 &theme,
                 &modality,
                 window,

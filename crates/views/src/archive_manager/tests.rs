@@ -1,4 +1,4 @@
-use std::{cell::RefCell, fs};
+use std::{cell::RefCell, fs, rc::Rc};
 
 use domain::preferences::Installation;
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
@@ -147,4 +147,54 @@ fn create_submits_only_a_confirmed_available_destination(cx: &mut TestAppContext
         [ArchiveRequest::ChooseParent(None), ArchiveRequest::Create { parent: chosen, name }]
             if *chosen == parent && name == "Novels"
     ));
+}
+
+#[gpui::test]
+fn a_narrow_window_stacks_the_catalog_above_the_task_in_the_same_keyboard_order(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = root.path().join("Library");
+    fs::create_dir(&archive).unwrap();
+    let registry = Arc::new(ArchiveRegistry::open(root.path(), Installation::Development).unwrap());
+    let id = registry.register(&archive).unwrap().id;
+    let window = host(cx, registry);
+    let row = window
+        .update(cx, |host, _, cx| {
+            host.archive_manager().unwrap().read(cx).focus.rows[&id][0].clone()
+        })
+        .unwrap();
+    let mut input = VisualTestContext::from_window(window.into(), cx);
+    let layout = |input: &mut VisualTestContext, width: f32, scale: f32| {
+        input.simulate_scale_factor_change(scale);
+        input.simulate_resize(gpui::size(px(width), px(620.)));
+        input.run_until_parked();
+        let catalog = input.debug_bounds("archive-catalog").unwrap();
+        let task = input.debug_bounds("archive-task").unwrap();
+        input.update(|window, cx| window.focus(&row, cx));
+        let order: Vec<_> = (0..4)
+            .map(|_| {
+                press(input, "tab");
+                input.update(|window, cx| window.focused(cx))
+            })
+            .collect();
+        (catalog, task, order)
+    };
+
+    let (catalog, task, wide) = layout(&mut input, 860., 1.);
+    assert_eq!(catalog.size.width, px(286.));
+    assert!(catalog.right() <= task.left(), "{catalog:?} {task:?}");
+    // Logical geometry holds at another display scale.
+    let (scaled, _, _) = layout(&mut input, 860., 1.5);
+    assert_eq!(scaled.size, catalog.size);
+
+    let (catalog, task, narrow) = layout(&mut input, 560., 1.);
+    // Full width, beside only the region's reserved scrollbar gutter.
+    assert!(
+        catalog.left() == px(0.) && catalog.size.width > px(540.),
+        "{catalog:?}"
+    );
+    assert!(catalog.bottom() <= task.top(), "{catalog:?} {task:?}");
+    assert!(wide.iter().all(Option::is_some), "{wide:?}");
+    assert_eq!(narrow, wide);
 }

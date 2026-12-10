@@ -36,6 +36,12 @@ impl Global for Theme {}
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub canvas: Hsla,
+    /// The navigation plane beside a workspace, such as a sidebar or a
+    /// catalog, set apart from the canvas by its fill and one divider.
+    pub sidebar: Hsla,
+    /// A panel of grouped rows on the canvas, such as a task's entry actions
+    /// or a short form, raised just off the canvas behind one divider.
+    pub panel: Hsla,
     pub text: Hsla,
     /// Text and glyphs under the pointer.
     pub text_strong: Hsla,

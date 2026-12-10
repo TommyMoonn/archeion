@@ -417,10 +417,13 @@ fn shown(timing: &Timing<FocusHandle>) -> Option<(FocusHandle, Input)> {
 }
 
 /// What a control's tooltip says.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Hint {
     /// The reason an unavailable control cannot be used, if it has one.
     Reason,
+    /// The full text of content the control shows clipped, and the reason
+    /// it is unavailable, if it is (CMP-023).
+    Clipped(Vec<SharedString>),
     /// An icon action's name, and the reason it is unavailable, if it is.
     Name,
     /// [`Self::Name`], held back while the control's own popup is open, so
