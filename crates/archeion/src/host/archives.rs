@@ -509,20 +509,33 @@ fn apply(
                 .ok()
                 .flatten();
             // The Library presents the archive before Archive Manager closes,
-            // so the launch completes with a usable window (ARC-008).
-            if !open(WindowKind::Main, display, cx) {
+            // so the launch completes with a usable window (ARC-008). The
+            // request stays unfinished while GPUI creates Main.
+            let Some(opening) = open(WindowKind::Main, display, cx) else {
                 finish(owner, manager, Err(ArchiveFailure::Window), cx);
                 return;
-            }
-            publish_active(cx);
-            for manager in managers(manager, cx) {
-                manager.update(cx, |manager, cx| manager.refresh(cx));
-            }
-            finish(owner, manager, result, cx);
-            let _ = owner.update(cx, |_, window, cx| {
-                retire_window(cx, window.window_handle().window_id());
-                window.remove_window();
-            });
+            };
+            let manager = manager.clone();
+            cx.spawn(async move |cx| {
+                let opened = opening.await;
+                cx.update(|cx| {
+                    if !opened {
+                        finish(owner, &manager, Err(ArchiveFailure::Window), cx);
+                        return;
+                    }
+                    publish_active(cx);
+                    for manager in managers(&manager, cx) {
+                        manager.update(cx, |manager, cx| manager.refresh(cx));
+                    }
+                    finish(owner, &manager, result, cx);
+                    let _ = owner.update(cx, |_, window, cx| {
+                        retire_window(cx, window.window_handle().window_id());
+                        window.remove_window();
+                    });
+                    library::sync(cx);
+                });
+            })
+            .detach();
         }
     }
 }

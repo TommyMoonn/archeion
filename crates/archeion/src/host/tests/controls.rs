@@ -152,15 +152,19 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                window.set_rem_size(px(16. * scale));
-                cx.new(|cx| Probe {
-                    focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-                    modality: FocusModality::default(),
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                move |window, cx| {
+                    window.set_window_title(PROBE);
+                    window.set_rem_size(px(16. * scale));
+                    cx.new(|cx| Probe {
+                        focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                        modality: FocusModality::default(),
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

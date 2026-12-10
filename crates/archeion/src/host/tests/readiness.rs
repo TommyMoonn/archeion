@@ -243,25 +243,29 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                let root = cx.focus_handle().tab_stop(true);
-                window.focus(&root, cx);
-                cx.new(|cx| {
-                    let mut probe = Probe {
-                        root,
-                        focus: std::array::from_fn(|_| cx.focus_handle()),
-                        modality: FocusModality::default(),
-                        archive,
-                        requests: 0,
-                        details: Details::default(),
-                        echoes: 0,
-                    };
-                    probe.show(BOOKS[0], cx);
-                    probe
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                |window, cx| {
+                    window.set_window_title(PROBE);
+                    let root = cx.focus_handle().tab_stop(true);
+                    window.focus(&root, cx);
+                    cx.new(|cx| {
+                        let mut probe = Probe {
+                            root,
+                            focus: std::array::from_fn(|_| cx.focus_handle()),
+                            modality: FocusModality::default(),
+                            archive,
+                            requests: 0,
+                            details: Details::default(),
+                            echoes: 0,
+                        };
+                        probe.show(BOOKS[0], cx);
+                        probe
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

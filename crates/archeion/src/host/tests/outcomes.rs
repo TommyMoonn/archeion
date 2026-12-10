@@ -492,44 +492,48 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                let root = cx.focus_handle().tab_stop(true);
-                window.focus(&root, cx);
-                cx.new(|cx| {
-                    let weak: gpui::WeakEntity<Probe> = cx.entity().downgrade();
-                    let persistent = Expiry::new(
-                        TRANSIENT,
-                        move |_, cx| {
-                            weak.update(cx, |probe, cx| {
-                                probe.expired = true;
-                                cx.notify();
-                            })
-                            .ok();
-                        },
-                        cx,
-                    );
-                    let mut probe = Probe {
-                        root,
-                        library: cx.focus_handle(),
-                        buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-                        modality: FocusModality::default(),
-                        scroll: Scroll::default(),
-                        requests: 0,
-                        books: Books::default(),
-                        confirm: false,
-                        refreshed: None,
-                        persistent,
-                        expired: false,
-                        import: None,
-                        others: 0,
-                        echoes: 0,
-                    };
-                    probe.load(cx);
-                    probe
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                |window, cx| {
+                    window.set_window_title(PROBE);
+                    let root = cx.focus_handle().tab_stop(true);
+                    window.focus(&root, cx);
+                    cx.new(|cx| {
+                        let weak: gpui::WeakEntity<Probe> = cx.entity().downgrade();
+                        let persistent = Expiry::new(
+                            TRANSIENT,
+                            move |_, cx| {
+                                weak.update(cx, |probe, cx| {
+                                    probe.expired = true;
+                                    cx.notify();
+                                })
+                                .ok();
+                            },
+                            cx,
+                        );
+                        let mut probe = Probe {
+                            root,
+                            library: cx.focus_handle(),
+                            buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                            modality: FocusModality::default(),
+                            scroll: Scroll::default(),
+                            requests: 0,
+                            books: Books::default(),
+                            confirm: false,
+                            refreshed: None,
+                            persistent,
+                            expired: false,
+                            import: None,
+                            others: 0,
+                            echoes: 0,
+                        };
+                        probe.load(cx);
+                        probe
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

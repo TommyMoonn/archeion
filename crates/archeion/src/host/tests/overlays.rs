@@ -650,48 +650,52 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                let handle = |cx: &mut gpui::App| cx.focus_handle();
-                let focus = Focus {
-                    root: cx.focus_handle().tab_stop(true),
-                    toolbar: handle(cx),
-                    books: handle(cx),
-                    open: handle(cx),
-                    delete: handle(cx),
-                    sort: handle(cx),
-                    refresh: handle(cx),
-                    row: handle(cx),
-                    next: handle(cx),
-                    edit: handle(cx),
-                    archive_sort: handle(cx),
-                    discard: handle(cx),
-                    cancel: handle(cx),
-                    save: handle(cx),
-                    confirm: handle(cx),
-                    keep: handle(cx),
-                    discard_confirm: handle(cx),
-                    remove: handle(cx),
-                    remove_cancel: handle(cx),
-                    remove_confirm: handle(cx),
-                };
-                window.focus(&focus.root, cx);
-                let modality = FocusModality::default();
-                let note = cx.new(|cx| ui::TextInput::new("note", NOTE, &modality, cx));
-                note.update(cx, |note, cx| note.set_text(NOTE_TEXT, window, cx));
-                cx.new(|_| Probe {
-                    focus,
-                    note,
-                    modality,
-                    open: None,
-                    confirming: false,
-                    saving: false,
-                    deleted: false,
-                    sort: 0,
-                    archive_sort: 0,
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                |window, cx| {
+                    window.set_window_title(PROBE);
+                    let handle = |cx: &mut gpui::App| cx.focus_handle();
+                    let focus = Focus {
+                        root: cx.focus_handle().tab_stop(true),
+                        toolbar: handle(cx),
+                        books: handle(cx),
+                        open: handle(cx),
+                        delete: handle(cx),
+                        sort: handle(cx),
+                        refresh: handle(cx),
+                        row: handle(cx),
+                        next: handle(cx),
+                        edit: handle(cx),
+                        archive_sort: handle(cx),
+                        discard: handle(cx),
+                        cancel: handle(cx),
+                        save: handle(cx),
+                        confirm: handle(cx),
+                        keep: handle(cx),
+                        discard_confirm: handle(cx),
+                        remove: handle(cx),
+                        remove_cancel: handle(cx),
+                        remove_confirm: handle(cx),
+                    };
+                    window.focus(&focus.root, cx);
+                    let modality = FocusModality::default();
+                    let note = cx.new(|cx| ui::TextInput::new("note", NOTE, &modality, cx));
+                    note.update(cx, |note, cx| note.set_text(NOTE_TEXT, window, cx));
+                    cx.new(|_| Probe {
+                        focus,
+                        note,
+                        modality,
+                        open: None,
+                        confirming: false,
+                        saving: false,
+                        deleted: false,
+                        sort: 0,
+                        archive_sort: 0,
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

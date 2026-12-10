@@ -451,27 +451,31 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                let root = cx.focus_handle().tab_stop(true);
-                window.focus(&root, cx);
-                cx.new(|cx| Probe {
-                    root,
-                    focus: std::array::from_fn(|_| cx.focus_handle()),
-                    modality: FocusModality::default(),
-                    startup: 0,
-                    sort: 0,
-                    font: if missing {
-                        MISSING_FONT.to_owned()
-                    } else {
-                        "default".to_owned()
-                    },
-                    catalog: catalog(),
-                    edge,
-                    saving: false,
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                move |window, cx| {
+                    window.set_window_title(PROBE);
+                    let root = cx.focus_handle().tab_stop(true);
+                    window.focus(&root, cx);
+                    cx.new(|cx| Probe {
+                        root,
+                        focus: std::array::from_fn(|_| cx.focus_handle()),
+                        modality: FocusModality::default(),
+                        startup: 0,
+                        sort: 0,
+                        font: if missing {
+                            MISSING_FONT.to_owned()
+                        } else {
+                            "default".to_owned()
+                        },
+                        catalog: catalog(),
+                        edge,
+                        saving: false,
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

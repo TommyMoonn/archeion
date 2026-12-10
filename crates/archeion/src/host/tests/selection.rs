@@ -295,20 +295,24 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                let root = cx.focus_handle().tab_stop(true);
-                window.focus(&root, cx);
-                cx.new(|cx| Probe {
-                    root,
-                    focus: std::array::from_fn(|_| cx.focus_handle()),
-                    modality: FocusModality::default(),
-                    select_all: CheckState::Mixed,
-                    favorite: false,
-                    selected: 0,
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                |window, cx| {
+                    window.set_window_title(PROBE);
+                    let root = cx.focus_handle().tab_stop(true);
+                    window.focus(&root, cx);
+                    cx.new(|cx| Probe {
+                        root,
+                        focus: std::array::from_fn(|_| cx.focus_handle()),
+                        modality: FocusModality::default(),
+                        select_all: CheckState::Mixed,
+                        favorite: false,
+                        selected: 0,
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

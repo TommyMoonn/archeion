@@ -1,4 +1,7 @@
-use std::{collections::HashMap, fs};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+};
 
 use archeion::{appearance::Appearance, system_appearance::SystemAppearance};
 use domain::{
@@ -11,6 +14,7 @@ use views::{HostWindow, WindowContent, WindowKind};
 use super::super::{
     Services,
     archives::{Archives, presented},
+    open as open_window,
 };
 use super::*;
 
@@ -31,6 +35,7 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             archives,
         }),
         windows: HashMap::new(),
+        opening: HashSet::new(),
         readers: HashMap::new(),
         placement_busy: false,
         placement_prompt: false,
@@ -234,4 +239,45 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
         "closing the Library must release the native watch"
     );
     assert!(cx.windows().contains(&about.into()));
+}
+
+#[gpui::test]
+fn a_pending_library_window_is_reused_and_keeps_archeion_open(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    archive(cx, root.path());
+    let (first, second) = cx.update(|cx| {
+        let preferences = cx
+            .global::<Host>()
+            .services
+            .as_ref()
+            .unwrap()
+            .preferences
+            .clone();
+        Appearance::install(
+            &preferences,
+            None,
+            SystemAppearance {
+                dark: false,
+                contrast: None,
+                reduced_motion: false,
+            },
+            cx,
+        );
+        // GPUI creates windows asynchronously. Until it has, a second request
+        // reuses the pending window and nothing open does not mean exit.
+        let first = open_window(WindowKind::Main, None, cx).unwrap();
+        let second = open_window(WindowKind::Main, None, cx).unwrap();
+        super::super::settle(cx);
+        assert!(!cx.global::<Host>().exiting);
+        (first, second)
+    });
+    cx.run_until_parked();
+    assert!(cx.foreground_executor().block_test(first));
+    assert!(cx.foreground_executor().block_test(second));
+    assert_eq!(cx.windows().len(), 1);
+    cx.read_global(|host: &Host, _| {
+        assert!(host.opening.is_empty());
+        assert!(host.windows.contains_key(&WindowKind::Main));
+        assert!(!host.exiting);
+    });
 }

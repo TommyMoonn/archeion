@@ -98,21 +98,25 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                apply_text_scale(window, scale);
-                let content = WindowContent::Workspace {
-                    archive: None,
-                    live_refresh_paused: false,
-                    retry: |_, _| {},
-                    rescan: |_, _| {},
-                    input,
-                    drop_bounds: Default::default(),
-                    input_busy: false,
-                };
-                cx.new(|cx| HostWindow::new(content, |_, _, _| false, window, cx))
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                move |window, cx| {
+                    window.set_window_title(PROBE);
+                    apply_text_scale(window, scale);
+                    let content = WindowContent::Workspace {
+                        archive: None,
+                        live_refresh_paused: false,
+                        retry: |_, _| {},
+                        rescan: |_, _| {},
+                        input,
+                        drop_bounds: Default::default(),
+                        input_busy: false,
+                    };
+                    cx.new(|cx| HostWindow::new(content, |_, _, _| false, window, cx))
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

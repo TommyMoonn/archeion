@@ -57,14 +57,18 @@ pub(in crate::host) fn open_icon_specimen(cx: &mut App) {
         ))),
         ..Default::default()
     };
-    cx.open_window(options, |_, cx| {
-        cx.new(|cx| Specimen {
-            root: cx.focus_handle(),
-            focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            modality: FocusModality::default(),
-        })
-    })
-    .unwrap();
+    super::open_probe(
+        options,
+        |_, cx| {
+            cx.new(|cx| Specimen {
+                root: cx.focus_handle(),
+                focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                modality: FocusModality::default(),
+            })
+        },
+        cx,
+    )
+    .detach();
 }
 
 struct Specimen {

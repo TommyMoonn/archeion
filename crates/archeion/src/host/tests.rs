@@ -160,6 +160,17 @@ fn child() {
     }
 }
 
+/// Opens a probe window. GPUI opens windows asynchronously, so a failure
+/// ends the probe process rather than leaving its parent waiting.
+fn open_probe<V: gpui::Render>(
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V> + 'static,
+    cx: &mut App,
+) -> Task<WindowHandle<V>> {
+    let opened = cx.open_window(options, build);
+    cx.spawn(async move |_| opened.await.expect("open the probe window"))
+}
+
 struct Process(Child);
 
 fn child_command(entry: &str) -> Command {

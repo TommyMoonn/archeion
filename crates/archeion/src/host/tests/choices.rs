@@ -338,23 +338,27 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                window.set_rem_size(px(16. * scale));
-                let root = cx.focus_handle().tab_stop(true);
-                window.focus(&root, cx);
-                cx.new(|cx| Probe {
-                    root,
-                    focus: std::array::from_fn(|_| cx.focus_handle()),
-                    modality: FocusModality::default(),
-                    section: 0,
-                    width: 0,
-                    view: 0,
-                    font_size: 16.,
-                    line_height: 1.6,
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                move |window, cx| {
+                    window.set_window_title(PROBE);
+                    window.set_rem_size(px(16. * scale));
+                    let root = cx.focus_handle().tab_stop(true);
+                    window.focus(&root, cx);
+                    cx.new(|cx| Probe {
+                        root,
+                        focus: std::array::from_fn(|_| cx.focus_handle()),
+                        modality: FocusModality::default(),
+                        section: 0,
+                        width: 0,
+                        view: 0,
+                        font_size: 16.,
+                        line_height: 1.6,
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

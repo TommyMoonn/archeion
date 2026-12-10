@@ -46,10 +46,13 @@ pub fn run() {
                 window.set_window_title("Archeion component gallery");
                 cx.new(|cx| Gallery::new(window, cx))
             });
-            if let Err(error) = opened {
-                eprintln!("Could not open the gallery: {error:#}");
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = opened.await {
+                    eprintln!("Could not open the gallery: {error:#}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
 }
 

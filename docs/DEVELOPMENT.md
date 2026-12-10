@@ -10,12 +10,12 @@ for the Tauri reference. The root [README](../README.md) describes the product. 
 ## Native GPUI workspace
 
 Build the native workspace on Windows x64 with the `x86_64-pc-windows-msvc`
-Rust host and target. The root `rust-toolchain.toml` selects Rust 1.98.1
+Rust host and target. The root `rust-toolchain.toml` selects Rust 1.100.0
 with Cargo, rustfmt, and Clippy. Install Rust through rustup and prepare the
 selected toolchain from the repository root.
 
 ```powershell
-rustup toolchain install 1.98.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
 ```
 
 Install the **Desktop development with C++** workload with the MSVC x64

@@ -541,21 +541,25 @@ fn nested_probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(NESTED);
-                cx.new(|cx| {
-                    let root = cx.focus_handle();
-                    window.focus(&root, cx);
-                    Nested {
-                        root,
-                        select: cx.focus_handle(),
-                        modality: FocusModality::default(),
-                        outer: Scroll::default(),
-                        inner: Scroll::default(),
-                    }
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                |window, cx| {
+                    window.set_window_title(NESTED);
+                    cx.new(|cx| {
+                        let root = cx.focus_handle();
+                        window.focus(&root, cx);
+                        Nested {
+                            root,
+                            select: cx.focus_handle(),
+                            modality: FocusModality::default(),
+                            outer: Scroll::default(),
+                            inner: Scroll::default(),
+                        }
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

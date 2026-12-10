@@ -294,12 +294,19 @@ fn probe() {
             ))),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
-            window.set_window_title(PROBE);
-            cx.new(|cx| Probe::new(window, cx))
+        let opened = super::open_probe(
+            options,
+            |window, cx| {
+                window.set_window_title(PROBE);
+                cx.new(|cx| Probe::new(window, cx))
+            },
+            cx,
+        );
+        cx.spawn(async move |cx| {
+            opened.await;
+            cx.update(|cx| cx.activate(true));
         })
-        .unwrap();
-        cx.activate(true);
+        .detach();
     });
 }
 

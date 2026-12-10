@@ -23,3 +23,8 @@ and unavailable input.
 
 This probe exercises same-document prose ranges. Cross-document and non-text
 geometry, session reconciliation, and recovery have later migration checkpoints.
+
+The probe builds the preserved renderer against the workspace lockfile. That
+source and this probe's window setup target the GPUI revision the Reader
+spike pinned. Since the workspace moved to GPUI 0.3.0, the runner builds
+again only after K adapts the retained renderer source and the probe to it.

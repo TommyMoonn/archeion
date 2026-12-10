@@ -314,35 +314,39 @@ fn probe() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
-                window.set_window_title(PROBE);
-                let root = cx.focus_handle().tab_stop(true);
-                window.focus(&root, cx);
-                cx.new(|cx| {
-                    let mut probe = Probe {
-                        root,
-                        library: cx.focus_handle(),
-                        panel: cx.focus_handle(),
-                        details: cx.focus_handle(),
-                        body: cx.focus_handle(),
-                        buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-                        modality: FocusModality::default(),
-                        requests: 0,
-                        catalog: Data::default(),
-                        shelf: Data::default(),
-                        panel_data: Data::default(),
-                        details_data: Data::default(),
-                        panel_open: false,
-                        details_open: false,
-                        echoes: 0,
-                    };
-                    // Cold launch: the window's Library waits for both.
-                    probe.load(Dependency::Catalog, cx);
-                    probe.load(Dependency::Shelf, cx);
-                    probe
-                })
-            })
-            .unwrap();
+            super::open_probe(
+                options,
+                |window, cx| {
+                    window.set_window_title(PROBE);
+                    let root = cx.focus_handle().tab_stop(true);
+                    window.focus(&root, cx);
+                    cx.new(|cx| {
+                        let mut probe = Probe {
+                            root,
+                            library: cx.focus_handle(),
+                            panel: cx.focus_handle(),
+                            details: cx.focus_handle(),
+                            body: cx.focus_handle(),
+                            buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                            modality: FocusModality::default(),
+                            requests: 0,
+                            catalog: Data::default(),
+                            shelf: Data::default(),
+                            panel_data: Data::default(),
+                            details_data: Data::default(),
+                            panel_open: false,
+                            details_open: false,
+                            echoes: 0,
+                        };
+                        // Cold launch: the window's Library waits for both.
+                        probe.load(Dependency::Catalog, cx);
+                        probe.load(Dependency::Shelf, cx);
+                        probe
+                    })
+                },
+                cx,
+            )
+            .detach();
         });
 }
 

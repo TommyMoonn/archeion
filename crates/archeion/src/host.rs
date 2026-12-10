@@ -1,6 +1,6 @@
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::PathBuf,
     rc::Rc,
@@ -45,6 +45,11 @@ struct Services {
 struct Host {
     services: Result<Services, io::Error>,
     windows: HashMap<WindowKind, WindowHandle<HostWindow>>,
+    /// Windows GPUI has not created yet. It opens windows asynchronously, so
+    /// these count as open: another request reuses them, and closing the
+    /// last created window does not exit while one is pending.
+    opening: HashSet<WindowKind>,
+    /// A Reader is `None` until its window has been created.
     readers: HashMap<FileIdentity, Option<WindowHandle<HostWindow>>>,
     placement_busy: bool,
     placement_prompt: bool,
@@ -71,9 +76,25 @@ impl Global for Host {}
 
 impl Host {
     fn closing(&self) -> bool {
-        self.exiting
-            || (self.deferred_close.is_some()
-                && self.windows.len() + self.readers.values().flatten().count() == 1)
+        self.exiting || (self.deferred_close.is_some() && self.window_count() == 1)
+    }
+
+    /// Open and pending windows.
+    fn window_count(&self) -> usize {
+        self.windows.len() + self.opening.len() + self.readers.len()
+    }
+
+    /// Nothing is left to present a Library once no window is open or
+    /// pending; its catalog stays as the last accepted reconciliation left it.
+    fn release_if_unused(&mut self) {
+        if self.window_count() != 0 {
+            return;
+        }
+        self.exiting = true;
+        if let Ok(services) = &mut self.services {
+            services.archives.scans.cancel_all();
+            services.archives.watching = None;
+        }
     }
 }
 
@@ -142,6 +163,7 @@ pub(crate) fn run(
                 cx.set_global(Host {
                     services,
                     windows: HashMap::new(),
+                    opening: HashSet::new(),
                     readers: HashMap::new(),
                     placement_busy: false,
                     placement_prompt: false,
@@ -167,7 +189,10 @@ pub(crate) fn run(
             });
             match request {
                 Request::Normal => {
-                    let opened = cx.update(|cx| open(startup_destination(cx), None, cx));
+                    let opened = match cx.update(|cx| open(startup_destination(cx), None, cx)) {
+                        Some(opened) => opened.await,
+                        None => false,
+                    };
                     started_in_app.set(Some(if initialized && opened {
                         Ok(())
                     } else {
@@ -194,12 +219,16 @@ pub(crate) fn run(
             while let Ok(mut activation) = requests.recv().await {
                 let deadline = activation.deadline;
                 let result = match std::mem::replace(&mut activation.request, Request::Normal) {
-                    Request::Normal => cx.update(|cx| {
-                        check_warm_activation(cx, Some(deadline))?;
-                        focus_startup_window(cx)
-                            .then_some(())
-                            .ok_or(Failure::Unavailable)
-                    }),
+                    Request::Normal => {
+                        let opened = cx.update(|cx| {
+                            check_warm_activation(cx, Some(deadline))?;
+                            focus_startup_window(cx).ok_or(Failure::Unavailable)
+                        });
+                        match opened {
+                            Ok(opened) => opened.await.then_some(()).ok_or(Failure::Unavailable),
+                            Err(error) => Err(error),
+                        }
+                    }
                     Request::External(path) => {
                         open_external(path, OpenOrigin::Warm(deadline), cx).await
                     }
@@ -245,19 +274,18 @@ fn retire_window(cx: &mut App, closed: WindowId) {
     {
         host.deferred_close = None;
     }
-    if host.windows.is_empty() && host.readers.values().all(Option::is_none) {
-        host.exiting = true;
-        // Nothing is left to present a Library; its catalog stays as the
-        // last accepted reconciliation left it.
-        if let Ok(services) = &mut host.services {
-            services.archives.scans.cancel_all();
-            services.archives.watching = None;
-        }
-    }
+    host.release_if_unused();
 }
 
 fn window_closed(cx: &mut App, closed: WindowId) {
     retire_window(cx, closed);
+    settle(cx);
+}
+
+/// Releases what closed or failed windows no longer need and exits once
+/// nothing remains.
+fn settle(cx: &mut App) {
+    cx.global_mut::<Host>().release_if_unused();
     // Watching ends with the Library window that needed it.
     library::sync(cx);
     quit_if_settled(cx);
@@ -265,7 +293,12 @@ fn window_closed(cx: &mut App, closed: WindowId) {
 
 fn quit_if_settled(cx: &mut App) {
     let host = cx.global::<Host>();
-    if host.exiting && !host.placement_busy && host.archive_work == 0 && cx.windows().is_empty() {
+    if host.exiting
+        && !host.placement_busy
+        && host.archive_work == 0
+        && host.window_count() == 0
+        && cx.windows().is_empty()
+    {
         cx.quit();
     }
 }
@@ -277,9 +310,7 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
         if host.picker_owner == Some(id) {
             return false;
         }
-        if host.placement_busy
-            && (main.is_some() || host.windows.len() + host.readers.values().flatten().count() == 1)
-        {
+        if host.placement_busy && (main.is_some() || host.window_count() == 1) {
             defer_close_for_write(window.window_handle(), cx);
             return false;
         }
@@ -301,12 +332,12 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
         retire_window(cx, id);
         if resume {
             cx.global_mut::<Host>().exiting = false;
-            cx.defer(|cx| {
-                if !open(WindowKind::Main, None, cx) {
-                    cx.global_mut::<Host>().exiting = true;
-                    quit_if_settled(cx);
-                }
-            });
+            // The pending Main keeps the closing window's later
+            // notification from exiting. A failure settles in `open`.
+            match open(WindowKind::Main, None, cx) {
+                Some(opened) => opened.detach(),
+                None => settle(cx),
+            }
         }
         true
     });
@@ -577,22 +608,21 @@ impl OpenOrigin {
 }
 
 fn reuse_reader(identity: FileIdentity, origin: OpenOrigin, cx: &mut App) -> bool {
-    let reader = cx
-        .global::<Host>()
-        .readers
-        .get(&identity)
-        .copied()
-        .flatten();
+    let Some(&reader) = cx.global::<Host>().readers.get(&identity) else {
+        return false;
+    };
+    // A pending Reader for the same file presents it once created.
+    let Some(handle) = reader else {
+        return true;
+    };
     let focus = origin.should_focus(cx);
-    reader.is_some_and(|handle| {
-        handle
-            .update(cx, |_, window, _| {
-                if focus {
-                    window.activate_window();
-                }
-            })
-            .is_ok()
-    })
+    handle
+        .update(cx, |_, window, _| {
+            if focus {
+                window.activate_window();
+            }
+        })
+        .is_ok()
 }
 
 async fn open_external(
@@ -617,14 +647,13 @@ async fn open_external(
             Ok(StandaloneSource::new(path, file.into_publication()?))
         })
         .await?;
-    cx.update(|cx| {
+    let opening = cx.update(|cx| {
         origin.check(cx)?;
         // A selection and an instance request can inspect the same file concurrently.
         if reuse_reader(identity, origin, cx) {
-            return Ok(());
+            return Ok(None);
         }
         let title = source.title();
-        let text_scale = cx.global::<Host>().text_scale;
         let focus = origin.should_focus(cx);
         cx.global_mut::<Host>().readers.insert(identity, None);
         let opened = cx.open_window(
@@ -632,9 +661,9 @@ async fn open_external(
                 focus,
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 window.set_window_title(&title);
-                apply_text_scale(window, text_scale);
+                apply_text_scale(window, cx.global::<Host>().text_scale);
                 let changes = cx.global::<Host>().appearance_changes.clone();
                 if let Err(error) = Geometry::install(window, false, None, changes) {
                     eprintln!("Could not set up the Reader window frame: {error}");
@@ -652,103 +681,93 @@ async fn open_external(
                 })
             },
         );
-        let readers = &mut cx.global_mut::<Host>().readers;
-        match opened {
-            Ok(handle) => {
-                readers.insert(identity, Some(handle));
-                if focus {
-                    cx.activate(true);
-                }
-                Ok(())
+        Ok(Some((opened, focus)))
+    })?;
+    let Some((opened, focus)) = opening else {
+        return Ok(());
+    };
+    let opened = opened.await;
+    cx.update(|cx| match opened {
+        Ok(handle) if !refresh_new_window(handle, cx) => {
+            cx.global_mut::<Host>().readers.remove(&identity);
+            settle(cx);
+            Ok(())
+        }
+        Ok(handle) => {
+            cx.global_mut::<Host>()
+                .readers
+                .insert(identity, Some(handle));
+            if focus {
+                cx.activate(true);
             }
-            Err(error) => {
-                readers.remove(&identity);
-                eprintln!("Could not open the standalone Reader window: {error:#}");
-                Err(Failure::Window)
-            }
+            Ok(())
+        }
+        Err(error) => {
+            cx.global_mut::<Host>().readers.remove(&identity);
+            eprintln!("Could not open the standalone Reader window: {error:#}");
+            settle(cx);
+            Err(Failure::Window)
         }
     })
 }
 
-fn focus_startup_window(cx: &mut App) -> bool {
+fn focus_startup_window(cx: &mut App) -> Option<Task<bool>> {
     let host = cx.global::<Host>();
     if host.services.is_err() {
-        open(WindowKind::Main, None, cx);
-        return false;
+        if let Some(opened) = open(WindowKind::Main, None, cx) {
+            opened.detach();
+        }
+        return None;
     }
     let destination = [WindowKind::Main, WindowKind::ArchiveManager]
         .into_iter()
-        .find(|kind| host.windows.contains_key(kind))
+        .find(|kind| host.windows.contains_key(kind) || host.opening.contains(kind))
         .unwrap_or_else(|| startup_destination(cx));
     open(destination, None, cx)
 }
 
-fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
-    if cx.global::<Host>().closing() {
-        return false;
+/// Opens or activates the window for `kind`. Returns `None` when the host
+/// refuses; otherwise the task resolves to whether the window is open or
+/// pending. A failure settles the host, so dropping the task does not
+/// abandon it.
+fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option<Task<bool>> {
+    let host = cx.global::<Host>();
+    if host.closing() || (kind != WindowKind::Main && host.services.is_err()) {
+        return None;
     }
-    if let Some(handle) = cx.global::<Host>().windows.get(&kind).copied()
+    if host.opening.contains(&kind) {
+        return Some(Task::ready(true));
+    }
+    if let Some(handle) = host.windows.get(&kind).copied()
         && handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
     {
-        return true;
+        return Some(Task::ready(true));
     }
 
-    let host = cx.global::<Host>();
-    let text_scale = host.text_scale;
-    let services = &host.services;
-    let saved = services
-        .as_ref()
-        .ok()
-        .and_then(|services| services.preferences.window_placement);
-    let content = match (kind, services) {
-        (WindowKind::Main, Ok(services)) => WindowContent::Workspace {
-            archive: archives::presented(&services.archives),
-            live_refresh_paused: library::paused(&services.archives),
-            retry: library::retry,
-            rescan: library::rescan,
-            input: file_input::request_file_input,
-            drop_bounds: Default::default(),
-            input_busy: host.file_input_owner.is_some(),
-        },
-        (WindowKind::Main, Err(_)) => WindowContent::StartupFailed,
-        (WindowKind::Settings, Ok(services)) => WindowContent::Settings {
-            startup: match services.preferences.startup_behavior {
-                StartupBehavior::OpenLastArchive => "Open last archive",
-                StartupBehavior::ShowArchiveManager => "Show Archive Manager",
-            },
-            scan_on_startup: services.preferences.scan_on_startup,
-            remember_placement: services.preferences.remember_window_placement,
-            placement_busy: host.placement_busy || host.placement_prompt,
-            placement_error: host.placement_error,
-            change_window_setting,
-        },
-        (WindowKind::ArchiveManager, Ok(services)) => {
-            WindowContent::ArchiveManager(services.archives.store.clone())
-        }
-        (WindowKind::ThemeManager, Ok(_)) => WindowContent::ThemeManager,
-        (WindowKind::About, Ok(_)) => WindowContent::About {
-            version: env!("CARGO_PKG_VERSION"),
-            open_website,
-            website_busy: host.website_owner.is_some(),
-        },
-        (_, Err(_)) => return false,
-    };
     let options = WindowOptions {
         display_id,
         ..Default::default()
     };
-    let drop_bounds = match &content {
-        WindowContent::Workspace { drop_bounds, .. } => Some(Rc::clone(drop_bounds)),
-        _ => None,
-    };
-    match cx.open_window(options, |window, cx| {
+    let drop_bounds = views::EpubDropBounds::default();
+    let content_bounds = Rc::clone(&drop_bounds);
+    // GPUI builds the window on a later turn. The content reads the host
+    // then, so nothing published in between is lost.
+    let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(kind.title());
-        apply_text_scale(window, text_scale);
+        let host = cx.global::<Host>();
+        apply_text_scale(window, host.text_scale);
         let main = kind == WindowKind::Main;
-        let changes = cx.global::<Host>().appearance_changes.clone();
-        let geometry = match Geometry::install(window, main, saved.filter(|_| main), changes) {
+        let saved = host
+            .services
+            .as_ref()
+            .ok()
+            .and_then(|services| services.preferences.window_placement)
+            .filter(|_| main);
+        let content = window_content(kind, content_bounds, host);
+        let changes = host.appearance_changes.clone();
+        let geometry = match Geometry::install(window, main, saved, changes) {
             Ok(geometry) => main.then_some(geometry),
             Err(error) => {
                 eprintln!(
@@ -762,21 +781,101 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         Appearance::attach(window, cx);
         track_native_close(window, cx, geometry);
         cx.new(|cx| HostWindow::new(content, request_window, window, cx))
-    }) {
+    });
+    cx.global_mut::<Host>().opening.insert(kind);
+    let (opened_tx, opened_rx) = async_channel::bounded(1);
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        let open = cx.update(|cx| finish_open(kind, opened, drop_bounds, cx));
+        opened_tx.try_send(open).ok();
+    })
+    .detach();
+    Some(cx.spawn(async move |_| opened_rx.recv().await.unwrap_or(false)))
+}
+
+/// The content for a new `kind` window. Services never change after startup
+/// and `open` refuses every other window without them, so only Main
+/// presents the startup failure.
+fn window_content(
+    kind: WindowKind,
+    drop_bounds: views::EpubDropBounds,
+    host: &Host,
+) -> WindowContent {
+    let Ok(services) = &host.services else {
+        return WindowContent::StartupFailed;
+    };
+    match kind {
+        WindowKind::Main => WindowContent::Workspace {
+            archive: archives::presented(&services.archives),
+            live_refresh_paused: library::paused(&services.archives),
+            retry: library::retry,
+            rescan: library::rescan,
+            input: file_input::request_file_input,
+            drop_bounds,
+            input_busy: host.file_input_owner.is_some(),
+        },
+        WindowKind::Settings => WindowContent::Settings {
+            startup: match services.preferences.startup_behavior {
+                StartupBehavior::OpenLastArchive => "Open last archive",
+                StartupBehavior::ShowArchiveManager => "Show Archive Manager",
+            },
+            scan_on_startup: services.preferences.scan_on_startup,
+            remember_placement: services.preferences.remember_window_placement,
+            placement_busy: host.placement_busy || host.placement_prompt,
+            placement_error: host.placement_error,
+            change_window_setting,
+        },
+        WindowKind::ArchiveManager => {
+            WindowContent::ArchiveManager(services.archives.store.clone())
+        }
+        WindowKind::ThemeManager => WindowContent::ThemeManager,
+        WindowKind::About => WindowContent::About {
+            version: env!("CARGO_PKG_VERSION"),
+            open_website,
+            website_busy: host.website_owner.is_some(),
+        },
+    }
+}
+
+/// Applies what changed after GPUI built `handle` and before the host
+/// registered it, which no publication could reach. Returns false when the
+/// window already closed; its close found nothing to retire.
+fn refresh_new_window(handle: WindowHandle<HostWindow>, cx: &mut App) -> bool {
+    let scale = cx.global::<Host>().text_scale;
+    handle
+        .update(cx, |_, window, _| apply_text_scale(window, scale))
+        .is_ok()
+}
+
+fn finish_open(
+    kind: WindowKind,
+    opened: gpui::Result<WindowHandle<HostWindow>>,
+    drop_bounds: views::EpubDropBounds,
+    cx: &mut App,
+) -> bool {
+    cx.global_mut::<Host>().opening.remove(&kind);
+    match opened {
+        Ok(handle) if !refresh_new_window(handle, cx) => {
+            settle(cx);
+            false
+        }
         Ok(handle) => {
             let host = cx.global_mut::<Host>();
             host.windows.insert(kind, handle);
             host.launched |= kind == WindowKind::Main;
-            if let Some(bounds) = drop_bounds {
-                file_input::track_epub_drop(handle, bounds, cx);
+            // A startup failure presents no Library to drop into.
+            let usable = host.services.is_ok();
+            if kind == WindowKind::Main {
+                if usable {
+                    file_input::track_epub_drop(handle, drop_bounds, cx);
+                }
+                archives::publish_active(cx);
+                library::sync(cx);
             }
             if kind == WindowKind::ArchiveManager {
                 archives::attach(handle, cx);
             }
-            if kind == WindowKind::Main {
-                library::sync(cx);
-            }
-            if kind == WindowKind::Settings && cx.global::<Host>().placement_prompt {
+            if kind == WindowKind::Settings {
                 project_settings(cx);
             }
             cx.activate(true);
@@ -784,6 +883,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         }
         Err(error) => {
             eprintln!("Could not open {}: {error:#}", kind.title());
+            settle(cx);
             false
         }
     }
@@ -791,14 +891,17 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
 
 /// Opens a window that a control or command in `window` asked for. A window
 /// that is closing refuses, so its controls and shortcuts cannot outlive it
-/// (CMD-002). Returns whether the window is open.
+/// (CMD-002). Returns whether the window is open or pending.
 fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) -> bool {
     let retiring = cx
         .global::<Host>()
         .deferred_close
         .as_ref()
         .is_some_and(|close| close.window == window.window_handle());
-    let opened = !retiring && open(kind, window.display(cx).map(|display| display.id()), cx);
+    let opened = !retiring
+        && open(kind, window.display(cx).map(|display| display.id()), cx)
+            .map(Task::detach)
+            .is_some();
     #[cfg(all(test, feature = "native-tests"))]
     tests::record_activation(&format!("open-{}", kind.title()));
     opened
