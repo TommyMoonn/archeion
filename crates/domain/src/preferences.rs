@@ -1,6 +1,6 @@
 //! Application-wide durable preferences scoped to a native installation.
 
-use std::{ffi::OsStr, io, path::Path};
+use std::{ffi::OsStr, fs::File, io, path::Path};
 
 use serde::Deserialize;
 
@@ -127,20 +127,7 @@ impl PreferencesStore {
     /// Open relative to the platform's trusted LocalAppData anchor. Never
     /// supply a resource path, a user-selected archive, or a legacy store.
     pub fn open(local_app_data: &Path, installation: Installation) -> io::Result<Self> {
-        let local = open_archive(local_app_data)?;
-        resolved_path(&local)?;
-        let identity = OsStr::new(installation.identity());
-        let app = match open_relative(&local, identity, OpenMode::Directory) {
-            Ok(app) => {
-                verify_leaf(&app, identity)?;
-                app
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                open_relative(&local, identity, OpenMode::CreateDirectory)?
-            }
-            Err(error) => return Err(error),
-        };
-        let data = open_owned_directory(&app, "data", LAYOUT)?;
+        let data = open_app_data(local_app_data, installation)?;
         Ok(Self {
             directory: RecordDirectory::open(&data, StoreKind::Preferences, |directory| {
                 read_record::<Preferences>(directory, PREFERENCES, MAX_PREFERENCES_BYTES)
@@ -180,6 +167,25 @@ impl PreferencesStore {
                 Ok((preferences, revisions, revision))
             })
     }
+}
+
+/// Open the installation's durable data directory from the trusted
+/// LocalAppData anchor, creating it on first use.
+pub(crate) fn open_app_data(local_app_data: &Path, installation: Installation) -> io::Result<File> {
+    let local = open_archive(local_app_data)?;
+    resolved_path(&local)?;
+    let identity = OsStr::new(installation.identity());
+    let app = match open_relative(&local, identity, OpenMode::Directory) {
+        Ok(app) => {
+            verify_leaf(&app, identity)?;
+            app
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            open_relative(&local, identity, OpenMode::CreateDirectory)?
+        }
+        Err(error) => return Err(error),
+    };
+    open_owned_directory(&app, "data", LAYOUT)
 }
 
 fn preferences_and_revisions(

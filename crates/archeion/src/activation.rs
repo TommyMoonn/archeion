@@ -4,8 +4,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     io,
-    mem::size_of,
-    os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    os::windows::ffi::OsStrExt,
     path::{Component, Path, PathBuf, Prefix},
     ptr::null_mut,
 };
@@ -13,11 +12,6 @@ use std::{
 use epub::{MAX_LOCAL_EPUB_BYTES, Publication, open_local_file};
 use url::Url;
 use windows_sys::Win32::{
-    Foundation::{ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED},
-    Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
-        GetFileInformationByHandleEx,
-    },
     System::Console::GetConsoleProcessList,
     UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
 };
@@ -142,7 +136,8 @@ pub(crate) enum Failure {
     PermissionDenied,
     Oversized,
     InvalidPublication,
-    Window,
+    /// The EPUB is usable, but this build has no Reader to show it.
+    ReaderUnavailable,
 }
 
 impl Failure {
@@ -155,7 +150,7 @@ impl Failure {
             Self::PermissionDenied,
             Self::Oversized,
             Self::InvalidPublication,
-            Self::Window,
+            Self::ReaderUnavailable,
         ]
         .into_iter()
         .find(|failure| *failure as u8 == code)
@@ -193,63 +188,18 @@ impl From<Failure> for io::Error {
                 io::ErrorKind::InvalidData,
                 "Archeion could not read the EPUB format. Try opening a valid copy of the book.",
             ),
-            Failure::Window => (
-                io::ErrorKind::Other,
-                "Archeion could not open the Reader window. Try opening the file again.",
+            Failure::ReaderUnavailable => (
+                io::ErrorKind::Unsupported,
+                "This version of Archeion cannot show EPUB files on their own yet. Add the book to an archive folder to list it in the Library.",
             ),
         };
         Self::new(kind, message)
     }
 }
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
-pub(crate) enum FileIdentity {
-    Extended(u64, [u8; 16]),
-    Legacy(u32, u32, u32),
-}
-
-impl FileIdentity {
-    fn read(file: &File) -> io::Result<Self> {
-        let mut info = FILE_ID_INFO::default();
-        // SAFETY: The pinned file is live and the output is writable for its stated size.
-        if unsafe {
-            GetFileInformationByHandleEx(
-                file.as_raw_handle(),
-                FileIdInfo,
-                (&mut info as *mut FILE_ID_INFO).cast(),
-                size_of::<FILE_ID_INFO>() as u32,
-            )
-        } != 0
-        {
-            return Ok(Self::Extended(
-                info.VolumeSerialNumber,
-                info.FileId.Identifier,
-            ));
-        }
-        let error = io::Error::last_os_error();
-        if !matches!(
-            error.raw_os_error().map(|code| code as u32),
-            Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED | ERROR_INVALID_PARAMETER)
-        ) {
-            return Err(error);
-        }
-        // Some local filesystems only provide the older file index.
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        // SAFETY: The same live file and an initialized output are passed to Windows.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self::Legacy(
-            info.dwVolumeSerialNumber,
-            info.nFileIndexHigh,
-            info.nFileIndexLow,
-        ))
-    }
-}
-
+/// An EPUB another program asked Archeion to open, pinned once its path
+/// and size passed the local-file checks.
 pub(crate) struct ExternalFile {
-    pub(crate) identity: FileIdentity,
-    pub(crate) path: PathBuf,
     file: File,
 }
 
@@ -267,12 +217,7 @@ impl ExternalFile {
         if file.metadata().map_err(|_| Failure::Inaccessible)?.len() > MAX_LOCAL_EPUB_BYTES {
             return Err(Failure::Oversized);
         }
-        let identity = FileIdentity::read(&file).map_err(|_| Failure::Inaccessible)?;
-        Ok(Self {
-            identity,
-            path,
-            file,
-        })
+        Ok(Self { file })
     }
 
     pub(crate) fn into_publication(self) -> Result<Publication, Failure> {

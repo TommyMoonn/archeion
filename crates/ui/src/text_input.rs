@@ -13,7 +13,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     Availability, Control, ControlSize, FocusModality, IconRole, Theme, TypeRole, Typography,
-    controls::{Ring, faded, focus_ring, transparent},
+    controls::{faded, transparent},
     icon, icon_button,
     layout::{BORDER, radius},
     scroll,
@@ -54,6 +54,8 @@ const CONTEXT: &str = "TextInput";
 
 /// Undo steps kept per field; older steps are dropped.
 const HISTORY: usize = 100;
+/// The width of the painted caret.
+const CARET_WIDTH: Pixels = px(2.);
 
 /// Whether keyboard focus is in a [`TextInput`], where typed keys, including
 /// IME composition, belong to the text rather than to window commands.
@@ -163,6 +165,8 @@ pub struct TextInput {
     kind: Kind,
     /// Whether the field heads the surface it sits in, without a boundary.
     header: bool,
+    /// The row the field sits in shows its label.
+    labelled: bool,
     label: SharedString,
     placeholder: Option<SharedString>,
     required: bool,
@@ -206,6 +210,7 @@ impl TextInput {
             id,
             kind: Kind::Text,
             header: false,
+            labelled: false,
             label: label.into(),
             placeholder: None,
             required: false,
@@ -255,6 +260,14 @@ impl TextInput {
         self
     }
 
+    /// Leaves the visible label to the row the field sits in, such as a form
+    /// row with the label and its description beside the field. The label
+    /// stays the field's accessible name.
+    pub fn labelled_by_row(mut self) -> Self {
+        self.labelled = true;
+        self
+    }
+
     /// Example or format text shown while the field is empty. It never
     /// replaces the label (COPY-007).
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
@@ -299,6 +312,18 @@ impl TextInput {
         self.committed = self.content.clone();
         window.notify_text_input_changed(&self.focus);
         cx.notify();
+    }
+
+    /// Marks the text invalid on the owner's behalf, with the message its
+    /// owner shows beside the field, such as a name a filesystem check
+    /// rejected. The field reads as invalid and carries the message in its
+    /// description until the owner clears it; an edit clears it too, so the
+    /// owner sets it again from the new text.
+    pub fn set_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.error != error {
+            self.error = error;
+            cx.notify();
+        }
     }
 
     /// Whether the field can be edited now. An unavailable field leaves the
@@ -759,7 +784,10 @@ impl TextInput {
         let line = if self.error.is_some() {
             c.error
         } else if focused {
-            c.accent
+            // The field's own edge shows focus, as in a code editor, and the
+            // caret shows where typing goes; a separate ring over a bordered
+            // field reads as a doubled frame (A11Y-003).
+            c.focus
         } else {
             // The boundary alone identifies the field, so it needs the
             // stronger box edge rather than the outline of a labelled button.
@@ -1023,16 +1051,20 @@ impl Render for TextInput {
         let invalid = self.error.is_some();
         let required = self.required;
         let blocked = matches!(self.availability, Availability::Blocked(_));
-        let indicator = if self.header {
-            None
-        } else if self.modality.indicates(&self.focus, window) {
-            Some(focus_ring(Ring::Outside, c.focus))
-        } else if invalid {
-            // A dashed outline marks the field without relying on color alone.
-            Some(focus_ring(Ring::Outside, c.error).border_dashed())
-        } else {
-            None
-        };
+        // Keyboard focus doubles the field's own edge inward to two pixels,
+        // in the error color while the text is invalid, so focus shows
+        // clearly without a second frame around the field (A11Y-003).
+        let indicator = (!self.header && self.modality.indicates(&self.focus, window)).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .rounded(radius::CONTROL)
+                .border(BORDER)
+                .border_color(line)
+        });
         let body = TypeRole::Body.style();
         let input = div()
             .id(self.id)
@@ -1242,7 +1274,7 @@ impl Render for TextInput {
             .flex()
             .flex_col()
             .gap_1()
-            .when(self.kind == Kind::Text, |column| {
+            .when(self.kind == Kind::Text && !self.labelled, |column| {
                 // The visible label names the field; it is not a second node.
                 column.child(
                     div()
@@ -1399,7 +1431,7 @@ impl Element for LineElement {
         };
         // Scroll just enough to keep the caret, and the caret's width, in
         // view; text that fits again scrolls back.
-        let caret_width = px(2.);
+        let caret_width = CARET_WIDTH;
         let caret = line.x_for_index(input.caret());
         let room = bounds.size.width - caret_width;
         let mut scroll = input.scroll.min((line.width - room).max(px(0.)));
@@ -1470,9 +1502,11 @@ impl Element for LineElement {
         // Painting only fails when glyph rasterization fails; the field
         // remains usable and the next frame retries.
         if let Some(placeholder) = placeholder {
+            // The placeholder starts past the caret's width, so the caret of
+            // a focused empty field never covers its first letter.
             placeholder
                 .paint(
-                    origin,
+                    point(origin.x + CARET_WIDTH + px(1.), origin.y),
                     window.line_height(),
                     gpui::TextAlign::Left,
                     None,
@@ -1494,7 +1528,7 @@ impl Element for LineElement {
             window.paint_quad(fill(
                 Bounds::new(
                     point(origin.x + line.x_for_index(caret), bounds.top()),
-                    size(px(2.), bounds.size.height),
+                    size(CARET_WIDTH, bounds.size.height),
                 ),
                 window.text_style().color,
             ));

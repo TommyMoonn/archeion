@@ -1,26 +1,43 @@
 use std::collections::{HashMap, HashSet};
 
 use roxmltree::Node;
+use serde::{Deserialize, Serialize};
 
 use crate::package::{OPF, named};
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const MARC: &str = "http://id.loc.gov/vocabulary/";
 
+/// The version of what package inspection extracts: these facts and the
+/// choice of cover image. Change it whenever either changes, so that results
+/// cached from an earlier version are extracted again.
+pub const INSPECTION_VERSION: u32 = 1;
+
 /// Facts extracted from the package. Missing fields remain absent.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct SourceMetadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// The first designated author, or the first creator with no declared role.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
     /// The package's preferred identifier, or the first supplied identifier if no preference is declared.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub identifier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub publisher: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub series: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subjects: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 

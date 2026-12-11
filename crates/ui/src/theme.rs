@@ -36,6 +36,21 @@ impl Global for Theme {}
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub canvas: Hsla,
+    /// The navigation plane beside a workspace, such as a sidebar or a
+    /// catalog, set apart from the canvas by its fill and one divider.
+    pub sidebar: Hsla,
+    /// A panel of grouped rows on the canvas, such as a task's entry actions
+    /// or a short form, raised just off the canvas behind one divider.
+    pub panel: Hsla,
+    /// The title bar of the main and Reader windows, and its boundary is
+    /// [`Self::divider`].
+    pub chrome: Hsla,
+    /// The deeper title bar of a utility window, above the content plane.
+    pub utility_chrome: Hsla,
+    /// The quiet boundary under a utility title bar.
+    pub quiet_divider: Hsla,
+    /// A caption button under the pointer.
+    pub chrome_hover: Hsla,
     pub text: Hsla,
     /// Text and glyphs under the pointer.
     pub text_strong: Hsla,
@@ -43,7 +58,9 @@ pub struct Palette {
     pub muted: Hsla,
     /// Focus indicators and other essential highlights.
     pub focus: Hsla,
-    /// The boundary of outlined controls and switch tracks.
+    /// The boundary of outlined controls and switch tracks, and the
+    /// separators inside a menu or picker, whose raised surface can match
+    /// [`Self::divider`].
     pub line: Hsla,
     /// The boundary of ghost controls: invisible, except under a contrast
     /// theme, where every control shows its boundary.
@@ -79,8 +96,8 @@ pub struct Palette {
     /// and glyphs on it.
     pub raised: Hsla,
     pub raised_text: Hsla,
-    /// Subtle dividers between rows and groups, and a segmented control's
-    /// frame.
+    /// Subtle dividers between rows and groups on the canvas and panels, and
+    /// a segmented control's frame.
     pub divider: Hsla,
     /// The surface of a menu or picker, which stays a plain surface under a
     /// contrast theme where [`Self::raised`] becomes the highlight.

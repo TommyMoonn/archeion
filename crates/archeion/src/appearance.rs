@@ -528,6 +528,18 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
     };
     let colors = ui::Palette {
         canvas: hsla(role(Role::Canvas)),
+        sidebar: hsla(role(Role::Sidebar)),
+        // A clean plain plane: white in light, a shade below the canvas in
+        // dark, set apart by its divider rather than a grey fill.
+        panel: hsla(if theme.base() == BuiltinTheme::Dark {
+            role(Role::CanvasDeep)
+        } else {
+            role(Role::Surface)
+        }),
+        chrome: hsla(role(Role::Frame)),
+        utility_chrome: hsla(deep),
+        quiet_divider: hsla(derived(DerivedRole::LineSubtle)),
+        chrome_hover: hsla(derived(DerivedRole::ShellHover)),
         text: hsla(role(Role::Text)),
         text_strong: hsla(role(Role::TextStrong)),
         muted: hsla(role(Role::Muted)),
@@ -614,6 +626,13 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         raised_text: hsla(system.highlight_text),
         on_accent: hsla(system.highlight_text),
         box_fill: window,
+        panel: window,
+        // A plain plane told apart by its boundary; a caption button under
+        // the pointer takes the highlight pair, as the reference does.
+        chrome: window,
+        utility_chrome: window,
+        quiet_divider: hsla(system.window_text),
+        chrome_hover: hsla(system.highlight),
         info: tone,
         success: tone,
         warning: tone,

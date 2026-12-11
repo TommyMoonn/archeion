@@ -721,6 +721,7 @@ impl Gallery {
             ui::list_row(
                 control(row.id, row.title.clone(), &focus, Availability::Available),
                 selected == index,
+                Vec::new(),
                 theme,
                 &m,
                 window,

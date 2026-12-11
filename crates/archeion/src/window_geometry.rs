@@ -49,9 +49,15 @@ pub(crate) struct Geometry {
 }
 
 impl Geometry {
+    /// Takes over the native frame of `window`, which GPUI created without
+    /// its visible caption: the shared title bar draws the caption instead.
+    /// A window that is not `maximizable` loses the native capability, so
+    /// double-clicking its caption, Win+Up, snapping to the top edge and the
+    /// system menu cannot maximize it either.
     pub(crate) fn install(
         window: &Window,
         main: bool,
+        maximizable: bool,
         saved: Option<WindowPlacement>,
         appearance_changes: async_channel::Sender<()>,
     ) -> io::Result<Rc<Self>> {
@@ -72,12 +78,17 @@ impl Geometry {
             drop(unsafe { Rc::from_raw(reference) });
             return Err(io::Error::last_os_error());
         }
-        // Pinned GPUI's Normal window has a system menu and resize border but
-        // omits WS_CAPTION even with a non-transparent TitlebarOptions.
-        // SAFETY: The HWND is live, and these calls retain all existing styles.
+        // GPUI's Normal window has a system menu and resize border but omits
+        // WS_CAPTION. With it, Windows animates minimize and maximize as for
+        // any captioned window; GPUI still removes the caption's non-client
+        // area, so nothing native is drawn above the client area.
+        // SAFETY: The HWND is live, and these calls retain the other styles.
         unsafe {
-            let style = GetWindowLongW(hwnd, GWL_STYLE);
-            if SetWindowLongW(hwnd, GWL_STYLE, style | WS_CAPTION as i32) == 0 {
+            let mut style = GetWindowLongW(hwnd, GWL_STYLE) as u32 | WS_CAPTION;
+            if !maximizable {
+                style &= !WS_MAXIMIZEBOX;
+            }
+            if SetWindowLongW(hwnd, GWL_STYLE, style as i32) == 0 {
                 return Err(io::Error::last_os_error());
             }
         }
@@ -96,6 +107,16 @@ impl Geometry {
 
     pub(crate) fn request_close(window: &Window) -> io::Result<()> {
         post(hwnd(window)?, WM_CLOSE)
+    }
+
+    /// Runs a window-menu command, such as `SC_MINIMIZE`, as the system menu
+    /// would, with the frame's own capabilities and close handling.
+    pub(crate) fn system_command(window: &Window, command: u32) -> io::Result<()> {
+        // SAFETY: The message takes the command by value and targets this window.
+        if unsafe { PostMessageW(hwnd(window)?, WM_SYSCOMMAND, command as WPARAM, 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 }
 
@@ -166,12 +187,6 @@ unsafe extern "system" fn subclass(
                 drop(Rc::from_raw(reference));
             }
         }
-        WM_NCMOUSEMOVE | WM_NCMOUSELEAVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONUP
-        | WM_NCLBUTTONDBLCLK | WM_NCRBUTTONDOWN | WM_NCRBUTTONUP => {
-            // SAFETY: These are native non-client messages for this HWND. Use
-            // Windows caption behavior instead of GPUI's custom button handling.
-            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
-        }
         WM_GETMINMAXINFO if geometry.main => {
             if let Some(display) = window_monitor(hwnd, MONITOR_DEFAULTTONEAREST) {
                 let (width, height) = display.minimum();
@@ -222,8 +237,8 @@ unsafe extern "system" fn subclass(
 fn sync_maximized_client_size(hwnd: HWND) {
     let mut client = RECT::default();
     // Pinned GPUI publishes the outer work-area size after processing the
-    // native WM_SIZE in its maximized DPI handler. Restore the caption-free
-    // client size using the normal resize route before GPUI paints again.
+    // native WM_SIZE in its maximized DPI handler. Restore the actual client
+    // size using the normal resize route before GPUI paints again.
     // SAFETY: The handle is borrowed from the DPI callback. GetClientRect
     // writes to caller-owned memory and reports an origin of (0, 0).
     if unsafe { IsZoomed(hwnd) == 0 || GetClientRect(hwnd, &mut client) == 0 } {
@@ -286,16 +301,10 @@ fn rect_monitor(bounds: &RECT, fallback: u32) -> Option<Monitor> {
 const MAIN_STYLE: u32 = WS_OVERLAPPEDWINDOW;
 
 impl Monitor {
+    /// The outer size of a window whose client area is `width` by `height`
+    /// logical pixels.
     fn outer_size(self, width: i32, height: i32) -> (i32, i32) {
-        let scale = |value| (value * self.dpi as i32 + 48) / 96;
-        let mut rect = RECT {
-            right: scale(width),
-            bottom: scale(height),
-            ..Default::default()
-        };
-        // SAFETY: The rectangle is writable. The standard frame has no menu bar.
-        unsafe { AdjustWindowRectExForDpi(&mut rect, MAIN_STYLE, 0, WS_EX_APPWINDOW, self.dpi) };
-        (rect.right - rect.left, rect.bottom - rect.top)
+        outer_size(width, height, self.dpi)
     }
 
     fn minimum(self) -> (i32, i32) {
@@ -360,6 +369,22 @@ impl Monitor {
             && bounds.right - bounds.left <= self.work.right - self.work.left
             && bounds.bottom - bounds.top <= self.work.bottom - self.work.top
     }
+}
+
+/// The outer size of a window with a `width` by `height` logical client
+/// area at `dpi`. The client area reaches the frame's top edge, where the
+/// shared title bar replaces the native caption; the other edges keep the
+/// native resize border.
+pub(crate) fn outer_size(width: i32, height: i32, dpi: u32) -> (i32, i32) {
+    let scale = |value| (value * dpi as i32 + 48) / 96;
+    let mut rect = RECT {
+        right: scale(width),
+        bottom: scale(height),
+        ..Default::default()
+    };
+    // SAFETY: The rectangle is writable. The standard frame has no menu bar.
+    unsafe { AdjustWindowRectExForDpi(&mut rect, MAIN_STYLE, 0, WS_EX_APPWINDOW, dpi) };
+    (rect.right - rect.left, rect.bottom)
 }
 
 fn rect(bounds: WindowPlacement) -> RECT {

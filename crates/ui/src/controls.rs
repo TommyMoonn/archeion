@@ -79,6 +79,40 @@ pub fn button(
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    labelled(control, variant, None, theme, modality, window, activate)
+}
+
+/// A [`button`] whose label follows a leading glyph, such as Back or
+/// Browse. The label alone is its accessible name.
+pub fn icon_label_button(
+    control: Control,
+    variant: ButtonVariant,
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    labelled(
+        control,
+        variant,
+        Some(role),
+        theme,
+        modality,
+        window,
+        activate,
+    )
+}
+
+fn labelled(
+    control: Control,
+    variant: ButtonVariant,
+    role: Option<IconRole>,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let c = &theme.colors;
     let filled = |fill, strong, pressed, text| Look {
         rest: Paint::new(fill, fill, text),
@@ -90,6 +124,7 @@ pub fn button(
         hover: Paint::new(c.hover, c.line, c.text_strong),
         pressed: Paint::new(c.pressed, c.line, c.text_strong),
     };
+    let unavailable = control.availability.reason().is_some();
     let look = match variant {
         ButtonVariant::Primary => filled(c.accent, c.accent_strong, c.accent_pressed, c.on_accent),
         ButtonVariant::Destructive => {
@@ -111,7 +146,14 @@ pub fn button(
         activate,
     )
     .justify_center()
-    .px_3p5()
+    .gap_1p5()
+    // The fill hugs its content: a glyph's side takes a little less than
+    // the label's, so the two look evenly inset.
+    .px_3()
+    .when(role.is_some(), |button| button.pl_2p5())
+    .when_some(role, |button, role| {
+        button.child(glyph(role, look, unavailable, theme))
+    })
     // A label longer than the available width wraps and the button grows
     // taller instead of clipping it (TYP-015).
     .child(div().min_w_0().child(label))
@@ -197,8 +239,38 @@ pub fn switch(
     window: &Window,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let c = &theme.colors;
     let label = control.label.clone();
+    let (hit, track) = toggle_switch(control, on, theme, modality, window, toggle);
+    hit.justify_between()
+        .gap(theme.density.control_gap())
+        .child(div().min_w_0().child(label))
+        .child(track)
+}
+
+/// The switch of a [`preference_row`], whose visible label names it. The
+/// control keeps that name for assistive technology without repeating it
+/// beside the track (CMP-018).
+pub fn preference_switch(
+    control: Control,
+    on: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (hit, track) = toggle_switch(control, on, theme, modality, window, toggle);
+    hit.child(track)
+}
+
+fn toggle_switch(
+    control: Control,
+    on: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> (Stateful<Div>, Div) {
+    let c = &theme.colors;
     let unavailable = control.availability.reason().is_some();
     let text = Paint::new(transparent(), transparent(), c.text);
     let (line, well, thumb) = if on {
@@ -252,7 +324,7 @@ pub fn switch(
             track.border_color(c.disabled)
         })
         .child(travel);
-    interactive(
+    let hit = interactive(
         control,
         Role::Switch,
         Hint::Reason,
@@ -263,11 +335,8 @@ pub fn switch(
         window,
         toggle,
     )
-    .aria_toggled(Toggled::from(on))
-    .justify_between()
-    .gap(theme.density.control_gap())
-    .child(div().min_w_0().child(label))
-    .child(track)
+    .aria_toggled(Toggled::from(on));
+    (hit, track)
 }
 
 /// A labelled box for independent selection or acknowledgment (CMP-008).
@@ -312,27 +381,104 @@ pub fn checkbox(
 /// from hover and from the keyboard focus indicator. The caller
 /// composes the row's content; an interactive child keeps its own action and
 /// hit area, and activating it does not activate the row.
+///
+/// `clipped` is the full text of anything the row currently shows clipped,
+/// such as a truncated path; it becomes the row's tooltip (CMP-023). Pass
+/// none while everything fits.
+#[allow(clippy::too_many_arguments)]
 pub fn list_row(
     control: Control,
-    selected: bool,
+    mark: impl Into<RowMark>,
+    clipped: Vec<SharedString>,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let c = &theme.colors;
-    let look = if selected {
-        Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
-    } else {
+    let mark = mark.into();
+    let look = if mark == RowMark::Plain {
         Look {
             rest: Paint::new(transparent(), transparent(), c.text),
             hover: Paint::new(c.hover, transparent(), c.text_strong),
             pressed: Paint::new(c.pressed, transparent(), c.text_strong),
         }
+    } else {
+        Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
+    };
+    let hint = if clipped.is_empty() {
+        Hint::Reason
+    } else {
+        Hint::Clipped(clipped)
     };
     interactive(
         control,
         Role::ListBoxOption,
+        hint,
+        look,
+        Ring::Inside,
+        theme,
+        modality,
+        window,
+        activate,
+    )
+    .aria_selected(mark == RowMark::Selected)
+    .w_full()
+    .gap(theme.density.control_gap())
+    .px_3()
+}
+
+/// How a [`list_row`] stands out from its list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowMark {
+    Plain,
+    /// Chosen in the list, exposed as selected.
+    Selected,
+    /// The item in use, such as the open archive: the selected fill, but
+    /// not a selection. Its description names it.
+    Current,
+}
+
+impl From<bool> for RowMark {
+    fn from(selected: bool) -> Self {
+        if selected {
+            Self::Selected
+        } else {
+            Self::Plain
+        }
+    }
+}
+
+/// One of a task's entry actions, such as Archive Manager's Open and Create:
+/// a full-width row with a leading glyph, the label, and the control's
+/// description shown beneath it, which assistive technology reads as the
+/// description (CMP-004, CMP-006). The rows of a task share one action group
+/// the caller composes, rather than standing as separate wide buttons.
+pub fn action_row(
+    control: Control,
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    let label = control.label.clone();
+    let description = control.description;
+    let unavailable = control.availability.reason().is_some();
+    let look = Look {
+        rest: Paint::new(transparent(), c.quiet_line, c.text),
+        hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
+        pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
+    };
+    let muted = match (unavailable, c.contrast) {
+        (true, true) => c.disabled,
+        (true, false) => faded(c.muted),
+        (false, _) => c.muted,
+    };
+    interactive(
+        control,
+        Role::Button,
         Hint::Reason,
         look,
         Ring::Inside,
@@ -341,10 +487,32 @@ pub fn list_row(
         window,
         activate,
     )
-    .aria_selected(selected)
     .w_full()
-    .gap(theme.density.control_gap())
+    .gap_3()
     .px_3()
+    .py_2()
+    .child(
+        div()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .size(ControlSize::Standard.icon_slot())
+            .child(glyph(role, look, unavailable, theme)),
+    )
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(label)
+            .children(description.map(|description| {
+                div()
+                    .typography(TypeRole::Meta.style(), theme)
+                    .text_color(muted)
+                    .child(description)
+            })),
+    )
 }
 
 /// A navigation item that switches the content beside it, such as a Settings
@@ -686,8 +854,13 @@ pub(crate) fn base(
     let unavailable = availability.reason();
     // The tooltip repeats text that assistive technology already has: the
     // name, and the reason in the description (COPY-008).
+    let held = matches!(hint, Hint::Held);
     let lines: Vec<SharedString> = match hint {
         Hint::Reason => unavailable.into_iter().map(SharedString::from).collect(),
+        Hint::Clipped(full) => full
+            .into_iter()
+            .chain(unavailable.map(SharedString::from))
+            .collect(),
         Hint::Name | Hint::Held => std::iter::once(label.clone())
             .chain(unavailable.map(SharedString::from))
             .collect(),
@@ -722,7 +895,7 @@ pub(crate) fn base(
         });
     // A control without a hint still reports its focus, so one it gains while
     // focused does not count as freshly focused.
-    let held = lines.is_empty() || matches!(hint, Hint::Held);
+    let held = lines.is_empty() || held;
     let element = tooltip::attach(element, lines, held, focus, modality, theme, window);
     let element = scroll::revealable(element, focus, modality);
     let indicated = modality.indicates(focus, window);

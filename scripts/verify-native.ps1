@@ -1,6 +1,7 @@
 param(
-    [ValidateSet('All', 'Workspace', 'Independent', 'WindowsSmoke')]
-    [string] $Scope = 'All',
+    # Routine scopes open no windows. Smoke and Native require an isolated desktop.
+    [ValidateSet('Routine', 'Workspace', 'Independent', 'Smoke', 'Native')]
+    [string] $Scope = 'Routine',
     [switch] $Offline
 )
 
@@ -79,6 +80,29 @@ function Test-WorkspaceGraph {
     }
 }
 
+function Invoke-NativeHostTests {
+    param([string[]] $Selection, [switch] $List)
+
+    $mode = if ($List) { @('--list', '--format', 'terse') } else { @('--format', 'pretty', '--test-threads', '1') }
+    $arguments = @(
+        'test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion',
+        '--features', 'native-tests', '--target', $target, '--'
+    ) + $mode + $Selection
+    # Streamed, so a failing test's report reaches the log before Cargo's status throws.
+    Invoke-Cargo -Arguments $arguments | Tee-Object -Variable results | Write-Host
+    $results
+}
+
+function Assert-Passed {
+    param([string[]] $Results, [string[]] $Tests)
+
+    foreach ($test in $Tests) {
+        if ($Results -cnotcontains "test $test ... ok") {
+            throw "$test did not report a passing execution"
+        }
+    }
+}
+
 $lockMode = '--locked'
 $previousCargoOffline = $env:CARGO_NET_OFFLINE
 $previousRustupAutoInstall = $env:RUSTUP_AUTO_INSTALL
@@ -99,54 +123,74 @@ try {
         throw "Failed to identify the workspace Rust toolchain (exit $LASTEXITCODE)"
     }
 
-    if ($Scope -in @('All', 'Workspace')) {
+    # Process lifecycle: single-instance election, external EPUB activation and shutdown.
+    $smokeTests = @(
+        'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
+        'host::tests::external_epubs_report_their_problem_or_an_unavailable_reader_without_a_window'
+    )
+
+    if ($Scope -in @('Routine', 'Workspace')) {
         $metadata = Invoke-Cargo metadata --format-version 1 $lockMode --filter-platform $target | Out-String | ConvertFrom-Json
         Test-WorkspaceGraph $metadata
         Invoke-Cargo fmt --all --check
         Invoke-Cargo check $lockMode --workspace --all-targets --target $target
         Invoke-Cargo -Arguments @('clippy', $lockMode, '--workspace', '--all-targets', '--target', $target, '--', '-D', 'warnings')
+        # The interactive host suite compiles only on request; lint it without running it.
+        Invoke-Cargo -Arguments @('clippy', $lockMode, '--package', 'archeion', '--all-targets', '--features', 'native-tests', '--target', $target, '--', '-D', 'warnings')
         & (Join-Path $PSScriptRoot 'check-routine-loading.ps1')
-        # The shared controls' behavior, including held, pending and terminal states on a controlled clock.
-        Invoke-Cargo test $lockMode --package ui --target $target
-    }
-    if ($Scope -in @('All', 'Independent')) {
-        Invoke-Cargo check $lockMode --package domain --all-targets --target $target
-        Invoke-Cargo check $lockMode --package epub --all-targets --target $target
-    }
-    if ($Scope -in @('All', 'WindowsSmoke')) {
+        # Every package's non-interactive tests. Independent tests domain and epub against their own graphs.
+        Invoke-Cargo test $lockMode --workspace --exclude domain --exclude epub --target $target
         $release = Invoke-Cargo build $lockMode --release --package archeion --target $target --message-format=json-render-diagnostics |
             ForEach-Object { ConvertFrom-Json -InputObject $_ } |
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -ceq 'archeion' -and $_.executable }
         if (@($release).Count -ne 1) {
-            throw 'Cargo must report exactly one Archeion release executable for the Windows startup smoke'
+            throw 'Cargo must report exactly one Archeion release executable'
         }
         Write-Host "Built $($release.executable) (SHA-256 $((Get-FileHash -LiteralPath $release.executable).Hash))"
-
-        $startupTest = 'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
-        $activationTest = 'host::tests::external_epubs_launch_and_reuse_real_windows_without_opening_the_library'
-        # Real-window intermediate states: one routine indicator, scoped publication and terminal outcomes (STATE-053).
-        $intermediateTests = @(
-            'host::tests::loading::one_routine_indicator_keeps_its_owner_and_anchor_through_each_episode'
-            'host::tests::readiness::book_details_publish_only_the_current_books_resolved_reading_data'
-            'host::tests::outcomes::outcomes_are_truthful_owned_once_and_keep_their_region'
-        )
-        # Streamed, so a failing test's report reaches the log before Cargo's status throws.
-        Invoke-Cargo -Arguments @('test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion', '--target', $target, '--', '--format', 'pretty', '--test-threads', '1') |
-            Tee-Object -Variable startupResults | Write-Host
-        if ($startupResults -cnotcontains "test $startupTest ... ok") {
-            throw 'Windows startup smoke did not report a passing execution'
-        }
-        if ($startupResults -cnotcontains "test $activationTest ... ok") {
-            throw 'Windows external EPUB activation did not report a passing execution'
-        }
-        foreach ($test in $intermediateTests) {
-            if ($startupResults -cnotcontains "test $test ... ok") {
-                throw "Intermediate-state probe $test did not report a passing execution"
-            }
-        }
-        Write-Host 'PASS Windows startup smoke: isolated Archeion processes opened real windows and exited cleanly'
+    }
+    if ($Scope -in @('Routine', 'Independent')) {
+        Invoke-Cargo check $lockMode --package domain --all-targets --target $target
+        Invoke-Cargo check $lockMode --package epub --all-targets --target $target
+        # Each GPUI-free package's own tests, against its own dependency graph.
+        Invoke-Cargo test $lockMode --package domain --target $target
+        Invoke-Cargo test $lockMode --package epub --target $target
+    }
+    if ($Scope -eq 'Smoke') {
+        $results = Invoke-NativeHostTests (@('--exact') + $smokeTests)
+        Assert-Passed $results $smokeTests
+        Write-Host 'PASS Windows smoke: isolated Archeion processes opened real windows and exited cleanly'
         if ($env:GITHUB_OUTPUT) {
             Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'startup_smoke=passed' -Encoding utf8
+        }
+    }
+    if ($Scope -eq 'Native') {
+        # Every real-window test of the production host except the smoke cases
+        # and the child-process entry point. Each runs its own process over a
+        # disposable root and drives it through UI Automation and window
+        # messages, not foreground input.
+        $selection = @('host::tests::') + @(
+            @($smokeTests) + 'host::tests::child' | ForEach-Object { '--skip', $_ }
+        )
+        $nativeTests = @(
+            Invoke-NativeHostTests -List $selection |
+                Select-String -CaseSensitive '^(host::tests::\S+): test$' |
+                ForEach-Object { $_.Matches[0].Groups[1].Value }
+        )
+        if ($nativeTests.Count -eq 0) {
+            throw 'The native integration suite selected no tests'
+        }
+        # One at a time: a window another test opens can take activation away.
+        $results = Invoke-NativeHostTests $selection
+        # Each selected test must report its own pass. An ignored or
+        # unexecuted test fails the scope instead of shrinking it.
+        Assert-Passed $results $nativeTests
+        $summary = @($results | Select-String -CaseSensitive '^test result: ok\. (\d+) passed; 0 failed; 0 ignored;')
+        if ($summary.Count -ne 1 -or [int] $summary[0].Matches[0].Groups[1].Value -ne $nativeTests.Count) {
+            throw "The native integration suite must pass all $($nativeTests.Count) selected tests with none ignored"
+        }
+        Write-Host "PASS native integration: $($nativeTests.Count) real-window tests"
+        if ($env:GITHUB_OUTPUT) {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'native_integration=passed' -Encoding utf8
         }
     }
 } catch {

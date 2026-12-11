@@ -19,42 +19,42 @@ use windows_sys::Win32::{
     },
     UI::{
         HiDpi::{
-            AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
             SetThreadDpiAwarenessContext,
         },
         WindowsAndMessaging::{
-            EnumWindows, GUITHREADINFO, GetGUIThreadInfo, GetTitleBarInfo, GetWindowRect,
-            GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-            PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SPI_SETWORKAREA,
-            SW_MINIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos,
-            ShowWindowAsync, TITLEBARINFO, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_SETTINGCHANGE,
-            WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+            EnumWindows, GUITHREADINFO, GetGUIThreadInfo, GetWindowRect, GetWindowTextW,
+            GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
+            SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SPI_SETWORKAREA, SW_MINIMIZE,
+            SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos, ShowWindowAsync,
+            WM_CLOSE, WM_SETTINGCHANGE, WM_SYSCOMMAND,
         },
     },
 };
 
+use windows::{
+    Win32::{
+        Foundation::HWND as AutomationWindow,
+        System::{
+            Com::{
+                CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+                CoUninitialize,
+            },
+            Variant::VARIANT,
+        },
+        UI::Accessibility::{
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+            IUIAutomationTogglePattern, TreeScope_Descendants, UIA_CONTROLTYPE_ID,
+            UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId,
+            UIA_TogglePatternId,
+        },
+    },
+    core::BSTR,
+};
+
 use super::*;
 
-mod accessibility;
-mod appearance;
-mod choices;
-mod commands;
-mod controls;
-mod fonts;
-mod icons;
-mod layout;
-mod loading;
-mod menus;
-mod outcomes;
-mod overlays;
-mod readiness;
-mod scrolling;
-mod selection;
-mod text;
-mod tooltips;
-
-pub(super) use appearance::{start_appearance_commands, system_appearance};
-pub(super) use icons::open_icon_specimen;
+mod archives;
 
 const TEST_ROOT: &str = "ARCHEION_HOST_TEST_ROOT";
 const TEST_ID: &str = "ARCHEION_HOST_TEST_ID";
@@ -63,15 +63,6 @@ const STARTUP_FAILURE: i32 = 17;
 
 pub(super) fn wait_for_placement_write_permission() -> io::Result<()> {
     wait_for_job("placement-write").map(|_| ())
-}
-
-/// A test that must observe a deferred close outlast its own waits holds the
-/// close deadline with `hold-close-deadline`.
-pub(super) fn close_write_wait(wait: Duration) -> Duration {
-    match std::env::var_os(TEST_ROOT).map(PathBuf::from) {
-        Some(root) if root.join("hold-close-deadline").exists() => Duration::from_secs(3600),
-        _ => wait,
-    }
 }
 
 pub(super) fn wait_for_job(name: &str) -> io::Result<bool> {
@@ -93,26 +84,27 @@ pub(super) fn wait_for_job(name: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Counts every request a view delivers to its owner, including requests the
-/// owner then refuses, so tests observe the control's own activation.
-pub(super) fn record_activation(name: &str) {
-    if let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from) {
-        use std::io::Write;
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(root.join(format!("{name}-activations")))
-            .and_then(|mut log| log.write_all(b"."))
-            .unwrap();
+/// A scripted Windows picker: `pick-folder` holds the path it returns,
+/// `pick-cancel` dismisses it and `pick-fail` fails to show it. Each file is
+/// consumed by one pick.
+pub(super) fn scripted_pick() -> Option<io::Result<Option<PathBuf>>> {
+    let root = PathBuf::from(std::env::var_os(TEST_ROOT)?);
+    let script = |name: &str| {
+        let path = root.join(name);
+        let text = fs::read_to_string(&path).ok()?;
+        fs::remove_file(&path).ok()?;
+        Some(text)
+    };
+    if let Some(folder) = script("pick-folder") {
+        return Some(Ok(Some(PathBuf::from(folder))));
     }
-}
-
-pub(super) fn record_placement_write_completion() {
-    if let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from)
-        && root.join("hold-placement-write").exists()
-    {
-        fs::write(root.join("placement-write-finished"), []).unwrap();
+    if script("pick-cancel").is_some() {
+        return Some(Ok(None));
     }
+    if script("pick-fail").is_some() {
+        return Some(Err(io::Error::other("scripted picker failure")));
+    }
+    None
 }
 
 #[test]
@@ -124,8 +116,8 @@ fn child() {
     // selects this entry point and the remaining Windows argv are ours.
     let args = std::env::args_os().skip_while(|arg| arg != "--").skip(2);
     let result = Request::from_args(args).and_then(|request| {
-        run(&identity, request, move || {
-            PreferencesStore::open(&root, Installation::Development)
+        run(&identity, request, Installation::Development, move || {
+            Ok(root)
         })
     });
     if let Err(error) = result {
@@ -136,13 +128,31 @@ fn child() {
 
 struct Process(Child);
 
+fn child_command(entry: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("current test executable"));
+    command
+        .args(["--ignored", "--exact", "--nocapture", "--", entry])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    command
+}
+
 #[test]
 fn last_window_closes_after_an_accepted_preference_write() {
-    let (root, identity, mut process, settings) = close_last_settings_during_write("shutdown");
+    let (root, identity, mut process, settings, closed) =
+        close_last_settings_during_write("shutdown");
     assert_eq!(process.windows(WindowKind::Settings.title()), [settings]);
     Process::spawn(root.path(), &identity).expect_error("Archeion is starting or closing");
     let released = Instant::now();
     fs::write(root.path().join("resume-placement-write"), []).unwrap();
+    // Past the host's close deadline this becomes the timeout case below,
+    // and the exit wait would fail without saying why.
+    assert!(
+        released - closed < CLOSE_WRITE_WAIT,
+        "the write was released {:?} after close, past the close deadline",
+        released - closed
+    );
     assert!(process.exit().success());
     let close_millis = released.elapsed().as_millis();
     let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
@@ -152,7 +162,7 @@ fn last_window_closes_after_an_accepted_preference_write() {
 
 #[test]
 fn last_window_close_times_out_without_abandoning_the_write() {
-    let (root, _, mut process, settings) = close_last_settings_during_write("shutdown-timeout");
+    let (root, _, mut process, settings, _) = close_last_settings_during_write("shutdown-timeout");
     let notice = wait_for("close timeout notice", || {
         process.windows("Warning").first().copied()
     });
@@ -175,93 +185,16 @@ fn last_window_close_times_out_without_abandoning_the_write() {
     assert!(process.exit().success());
 }
 
-#[test]
-fn first_main_close_times_out_and_reports_a_late_placement_failure() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.main-timeout.{}",
-        std::process::id()
-    );
-    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    store
-        .update(PreferenceChange::RememberWindowPlacement(true))
-        .unwrap();
-    fs::write(root.path().join("hold-placement-write"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
-    close(manager);
-    wait_for("only Main remains", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
-    let bounds = outer_bounds(main);
-    let moved = RECT {
-        left: bounds.left + 8,
-        right: bounds.right + 8,
-        ..bounds
-    };
-    move_for_test(main, moved);
-    wait_for("new Main placement", || {
-        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
-    });
-    close(main);
-    wait_for("Main placement write started", || {
-        root.path()
-            .join("placement-write-started")
-            .exists()
-            .then_some(())
-    });
-    Process::spawn(root.path(), &identity).expect_error("Archeion is starting or closing");
-    let notice = wait_for("first Main close timeout warning", || {
-        process.windows("Warning").first().copied()
-    });
-    invoke_ready_button(notice, "OK");
-    wait_for("Main timeout warning dismissed", || {
-        process.windows("Warning").is_empty().then_some(())
-    });
-    let record = root
-        .path()
-        .join(Installation::Development.identity())
-        .join("data/records/preferences.json");
-    let good = fs::read(&record).unwrap();
-    fs::write(&record, b"{broken").unwrap();
-    fs::remove_file(root.path().join("hold-placement-write")).unwrap();
-    fs::write(root.path().join("resume-placement-write"), []).unwrap();
-    let failure = wait_for("late Main placement failure is reported", || {
-        process.windows("Warning").first().copied()
-    });
-    assert_eq!(fs::read(&record).unwrap(), b"{broken");
-    assert_eq!(process.windows(WindowKind::Main.title()), [main]);
-    fs::write(&record, good).unwrap();
-    invoke_ready_button(failure, "Keep open");
-    // Main refuses to close until the dismissed prompt's callback clears its guard, which
-    // follows the dialog window's destruction asynchronously.
-    let status = wait_for("Main closes after its failure prompt settles", || {
-        let status = process.0.try_wait().expect("child status");
-        if status.is_none() {
-            // SAFETY: The test owns this window; posting to a destroyed handle only fails.
-            unsafe { PostMessageW(main, WM_CLOSE, 0, 0) };
-        }
-        status
-    });
-    assert!(status.success());
-    assert!(
-        store
-            .read()
-            .unwrap()
-            .window_placement
-            .is_some_and(|bounds| bounds.x == moved.left)
-    );
-}
-
-fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, Process, HWND) {
+/// Closes Settings, the last window, while its preference write is held, and
+/// returns when the close request was answered.
+fn close_last_settings_during_write(
+    case: &str,
+) -> (tempfile::TempDir, String, Process, HWND, Instant) {
     let root = tempfile::tempdir().unwrap();
     let identity = format!("com.archeion.native.test.{case}.{}", std::process::id());
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
     let process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
+    let (manager, main) = open_main(&process, root.path());
     invoke_ready_button(main, "Settings");
     let settings = wait_for("Settings window", || {
         process
@@ -286,6 +219,7 @@ fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, P
             .then_some(())
     });
     let mut result = 0;
+    let closed = Instant::now();
     // SAFETY: The disposable child owns this window. A synchronous close
     // request proves the UI responds while its write is held.
     assert_ne!(
@@ -302,181 +236,7 @@ fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, P
         },
         0
     );
-    (root, identity, process, settings)
-}
-
-#[test]
-fn settings_write_survives_closing_and_reopening_its_origin() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.settings-lifetime.{}",
-        std::process::id()
-    );
-    fs::write(root.path().join("hold-placement-write"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
-    invoke_ready_button(main, "Settings");
-    let settings = wait_for("first Settings window", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    toggle_ready_switch(settings, "Remember window size and position");
-    wait_for("preference write entered its worker", || {
-        root.path()
-            .join("placement-write-started")
-            .exists()
-            .then_some(())
-    });
-    close(settings);
-    wait_for("first Settings window closed", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .is_empty()
-            .then_some(())
-    });
-    invoke_ready_button(main, "Settings");
-    let replacement = wait_for("replacement Settings window", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    fs::write(root.path().join("resume-placement-write"), []).unwrap();
-    let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    wait_for("accepted write settles after Settings reopens", || {
-        reopened
-            .read()
-            .unwrap()
-            .remember_window_placement
-            .then_some(())
-    });
-    assert_eq!(process.windows(WindowKind::Settings.title()), [replacement]);
-    close(replacement);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn reopened_settings_shows_a_failure_after_its_origin_closed() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.settings-failure.{}",
-        std::process::id()
-    );
-    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    store
-        .update(PreferenceChange::ScanOnStartup(false))
-        .unwrap();
-    let record = root
-        .path()
-        .join(Installation::Development.identity())
-        .join("data/records/preferences.json");
-    let good = fs::read(&record).unwrap();
-    fs::write(root.path().join("hold-placement-write"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
-    invoke_ready_button(main, "Settings");
-    let settings = wait_for("first Settings window", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    toggle_ready_switch(settings, "Remember window size and position");
-    wait_for("preference write started", || {
-        root.path()
-            .join("placement-write-started")
-            .exists()
-            .then_some(())
-    });
-    close(settings);
-    wait_for("first Settings closed", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .is_empty()
-            .then_some(())
-    });
-    fs::write(&record, b"{broken").unwrap();
-    fs::write(root.path().join("resume-placement-write"), []).unwrap();
-    wait_for("failed preference write settles before reopening", || {
-        root.path()
-            .join("placement-write-finished")
-            .exists()
-            .then_some(())
-    });
-    assert_eq!(fs::read(&record).unwrap(), b"{broken");
-    fs::write(&record, good).unwrap();
-    invoke_ready_button(main, "Settings");
-    let replacement = wait_for("replacement Settings", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    with_named_element(
-        replacement,
-        "Could not save window settings. Try again.",
-        |_| Some(()),
-    );
-    close(replacement);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn reopened_about_tracks_the_previous_window_operation_until_it_settles() {
-    use windows::Win32::UI::Accessibility::{IUIAutomationInvokePattern, UIA_InvokePatternId};
-
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.about-lifetime.{}",
-        std::process::id()
-    );
-    fs::write(root.path().join("hold-website"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process);
-    invoke_ready_button(main, "About Archeion");
-    let about = wait_for("first About window", || {
-        process.windows(WindowKind::About.title()).first().copied()
-    });
-    invoke_ready_button(about, "Open Archeion website");
-    wait_for("website worker started", || {
-        root.path().join("website-started").exists().then_some(())
-    });
-    close(about);
-    wait_for("first About closed", || {
-        process
-            .windows(WindowKind::About.title())
-            .is_empty()
-            .then_some(())
-    });
-    invoke_ready_button(main, "About Archeion");
-    let replacement = wait_for("replacement About", || {
-        process.windows(WindowKind::About.title()).first().copied()
-    });
-    with_named_element(replacement, "Open Archeion website", |element| {
-        assert!(
-            unsafe {
-                element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-            }
-            .is_err()
-        );
-        Some(())
-    });
-    fs::write(root.path().join("resume-website"), []).unwrap();
-    with_named_element(replacement, "Open Archeion website", |element| {
-        unsafe { element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }
-            .ok()
-            .map(|_| ())
-    });
-    close(replacement);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
+    (root, identity, process, settings, closed)
 }
 
 impl Process {
@@ -486,21 +246,11 @@ impl Process {
 
     fn launch(root: &Path, identity: &str, cwd: &Path, args: &[&str]) -> Self {
         Self(
-            Command::new(std::env::current_exe().expect("current test executable"))
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "--nocapture",
-                    "--",
-                    "host::tests::child",
-                ])
+            child_command("host::tests::child")
                 .args(args)
                 .env(TEST_ROOT, root)
                 .env(TEST_ID, identity)
                 .current_dir(cwd)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
                 .spawn()
                 .expect("launch native host test process"),
         )
@@ -543,8 +293,12 @@ impl Process {
     }
 }
 
+/// Until L delivers the Reader, an EPUB that Windows asks Archeion to open
+/// is checked as the Reader would check it, then reported as unavailable,
+/// cold or warm. No placeholder window opens and a running Archeion keeps
+/// what it shows (SYS-001).
 #[test]
-fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
+fn external_epubs_report_their_problem_or_an_unavailable_reader_without_a_window() {
     use url::Url;
 
     let root = tempfile::tempdir().expect("isolated activation fixture");
@@ -556,15 +310,10 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
         root.path().file_name().unwrap().to_string_lossy()
     );
     let book = "A book 日本語.epub";
-    let same_book = "a BOOK 日本語.EPUB";
-    let other_book = "Second book.epub";
-    let alias = "Hard link.epub";
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub");
     let original = fs::read(fixture).unwrap();
     fs::write(cwd.join(book), &original).unwrap();
-    fs::write(cwd.join(other_book), &original).unwrap();
-    fs::hard_link(cwd.join(book), cwd.join(alias)).unwrap();
     fs::write(cwd.join("Malformed.epub"), b"not an EPUB").unwrap();
     fs::write(cwd.join("Other.txt"), &original).unwrap();
     fs::create_dir(cwd.join("Directory.epub")).unwrap();
@@ -572,50 +321,19 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
         .unwrap()
         .set_len(epub::MAX_LOCAL_EPUB_BYTES + 1)
         .unwrap();
-
-    let first_title = format!("{book} - Archeion Reader");
-    let second_title = format!("{other_book} - Archeion Reader");
+    const UNAVAILABLE: &str = "cannot show EPUB files on their own yet";
     let launch = |args: &[&str]| Process::launch(root.path(), &identity, &cwd, args);
-    launch(&["Missing.epub"]).expect_error("could not find the EPUB");
-    let absolute = cwd.join(book);
-    let initial_args = ["--open-epub", absolute.to_str().unwrap()];
-    let mut children = [
-        Process::launch(root.path(), &identity, root.path(), &initial_args),
-        Process::launch(root.path(), &identity, root.path(), &initial_args),
-        Process::launch(root.path(), &identity, root.path(), &initial_args),
-    ];
-    let owner = wait_for("one cold standalone process", || {
-        children
-            .iter()
-            .position(|child| child.windows(&first_title).len() == 1)
-    });
-    for (index, child) in children.iter_mut().enumerate() {
-        if index != owner {
-            assert!(child.exit().success());
-        }
-    }
-    let owner = &mut children[owner];
-    let first = wait_for("the cold standalone Reader", || {
-        owner.windows(&first_title).first().copied()
-    });
-    assert!(owner.windows(WindowKind::Main.title()).is_empty());
-    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
 
-    // SAFETY: The fixture owns this native Reader window.
-    assert_ne!(unsafe { ShowWindowAsync(first, SW_MINIMIZE) }, 0);
-    wait_for("the Reader to minimize", || {
-        (unsafe { IsIconic(first) } != 0).then_some(())
-    });
-    assert!(launch(&[same_book]).exit().success());
-    wait_for("case-equivalent activation to restore the Reader", || {
-        (unsafe { IsIconic(first) } == 0).then_some(())
-    });
-    assert!(
-        owner
-            .windows(&format!("{same_book} - Archeion Reader"))
-            .is_empty()
-    );
-    // The owner has a different CWD. Both forms must resolve in the launcher.
+    // Cold: the file's own problem, or the unavailable Reader, and an exit.
+    let absolute = cwd.join(book);
+    Process::launch(
+        root.path(),
+        &identity,
+        root.path(),
+        &["--open-epub", absolute.to_str().unwrap()],
+    )
+    .expect_error(UNAVAILABLE);
+    // Relative forms resolve in the launcher's directory.
     let mut components = absolute.components();
     let Some(std::path::Component::Prefix(drive)) = components.next() else {
         panic!("fixture must be on a local drive");
@@ -626,30 +344,15 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
     };
     let drive_relative = format!("{}:{book}", char::from(letter));
     let rooted: PathBuf = components.collect();
-    assert!(launch(&[&drive_relative]).exit().success());
-    assert!(launch(&[rooted.to_str().unwrap()]).exit().success());
-    assert_eq!(owner.windows(&first_title), [first]);
-
     let url = Url::from_file_path(cwd.join(book)).unwrap();
-    let mut duplicates = [launch(&[url.as_str()]), launch(&[alias])];
-    let mut distinct = [launch(&[other_book]), launch(&[other_book])];
-    for client in duplicates.iter_mut().chain(distinct.iter_mut()) {
-        assert!(client.exit().success());
+    for input in [
+        book,
+        &drive_relative,
+        rooted.to_str().unwrap(),
+        url.as_str(),
+    ] {
+        launch(&[input]).expect_error(UNAVAILABLE);
     }
-    assert_eq!(owner.windows(&first_title), [first]);
-    assert!(
-        owner
-            .windows(&format!("{alias} - Archeion Reader"))
-            .is_empty()
-    );
-    let second = wait_for("the distinct standby Reader", || {
-        let windows = owner.windows(&second_title);
-        assert!(windows.len() <= 1);
-        windows.first().copied()
-    });
-    assert_ne!(first, second);
-    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
-
     for (input, message) in [
         ("Missing.epub", "could not find the EPUB"),
         ("Directory.epub", "could not read the EPUB"),
@@ -667,82 +370,29 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
         launch(&[input]).expect_error(message);
     }
     launch(&["--open-epub"]).expect_error("Choose one .epub file");
-    assert_eq!(owner.windows(&first_title), [first]);
-    assert_eq!(owner.windows(&second_title), [second]);
-    assert!(owner.windows(WindowKind::Main.title()).is_empty());
 
-    assert!(launch(&[]).exit().success());
-    let manager = wait_for("the later Archive Manager", || {
+    // Warm: the running Archeion answers and keeps its one window.
+    let mut owner = Process::spawn(root.path(), &identity);
+    let manager = wait_for("Archive Manager", || {
         owner
             .windows(WindowKind::ArchiveManager.title())
             .first()
             .copied()
     });
-    press(manager, 0x09);
-    press(manager, 0x0d);
-    let main = wait_for("the later main shell", || {
-        owner.windows(WindowKind::Main.title()).first().copied()
-    });
-    close(manager);
-    close(first);
-    wait_for("the first Reader to close", || {
-        owner.windows(&first_title).is_empty().then_some(())
-    });
-    wait_for(
-        "the closed Reader to release the original EPUB",
-        || match fs::rename(cwd.join(book), cwd.join("Moved.epub")) {
-            Ok(()) => Some(()),
-            Err(error)
-                if error.raw_os_error()
-                    == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32) =>
-            {
-                None
-            }
-            Err(error) => panic!("rename original EPUB: {error}"),
-        },
-    );
-    fs::write(cwd.join(book), &original).unwrap();
-    assert!(launch(&[book]).exit().success());
-    let reopened = wait_for("the reopened Reader", || {
-        owner.windows(&first_title).first().copied()
-    });
-    assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
-    close(main);
-    wait_for("the main shell to close", || {
+    launch(&[book]).expect_error(UNAVAILABLE);
+    launch(&["Malformed.epub"]).expect_error("could not read the EPUB format");
+    assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
+    assert!(owner.windows(WindowKind::Main.title()).is_empty());
+    assert!(
         owner
-            .windows(WindowKind::Main.title())
+            .windows(&format!("{book} - Archeion Reader"))
             .is_empty()
-            .then_some(())
-    });
-    assert!(launch(&[book]).exit().success());
-    assert_eq!(owner.windows(&first_title), [reopened]);
-    assert_eq!(owner.windows(&second_title), [second]);
-    close(reopened);
-    wait_for("the reopened Reader to close", || {
-        owner.windows(&first_title).is_empty().then_some(())
-    });
-    // SAFETY: The test owns the HWND. The bounded synchronous call establishes
-    // that the native last-window close was handled before relaunch.
-    let mut result = 0;
-    assert_ne!(
-        unsafe { SendMessageTimeoutW(second, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 5000, &mut result) },
-        0
     );
-    let mut relaunch = launch(&[other_book]);
+    close(manager);
     assert!(owner.exit().success());
-    // A secondary racing teardown may fail explicitly, or win a new primary.
-    let relaunched = wait_for("explicit shutdown rejection or a new primary", || {
-        if let Some(status) = relaunch.0.try_wait().unwrap() {
-            assert_eq!(status.code(), Some(STARTUP_FAILURE));
-            return Some(None);
-        }
-        relaunch.windows(&second_title).first().copied().map(Some)
-    });
-    if let Some(window) = relaunched {
-        close(window);
-        assert!(relaunch.exit().success());
-    }
-    assert_eq!(fs::read(cwd.join(book)).unwrap(), original);
+    // The check released the EPUB and left it unchanged.
+    fs::rename(cwd.join(book), cwd.join("Moved.epub")).unwrap();
+    assert_eq!(fs::read(cwd.join("Moved.epub")).unwrap(), original);
 }
 
 impl Drop for Process {
@@ -800,14 +450,6 @@ fn close(window: HWND) {
     assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0);
 }
 
-fn press(window: HWND, key: usize) {
-    // SAFETY: The test posts an ordinary key event to its own test window.
-    unsafe {
-        assert_ne!(PostMessageW(window, WM_KEYDOWN, key, 1), 0);
-        assert_ne!(PostMessageW(window, WM_KEYUP, key, 1), 0);
-    }
-}
-
 #[test]
 fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() {
     // SAFETY: This test owns its worker thread and reads physical pixels.
@@ -836,41 +478,10 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
         .unwrap();
 
     let mut owner = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&owner);
-    let default = wait_for("a visible native caption on a recovered Main", || {
-        let mut caption = TITLEBARINFO {
-            cbSize: std::mem::size_of::<TITLEBARINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: The test queries the live Main and provides writable title-bar info.
-        let visible = unsafe { GetTitleBarInfo(main, &mut caption) } != 0
-            && caption.rcTitleBar.bottom > caption.rcTitleBar.top;
-        let bounds = outer_bounds(main);
-        let work = work_area(main);
-        let dpi = unsafe { GetDpiForWindow(main) };
-        let mut frame = RECT {
-            right: (1280 * dpi as i32 + 48) / 96,
-            bottom: (800 * dpi as i32 + 48) / 96,
-            ..Default::default()
-        };
-        // SAFETY: Windows adjusts a writable rectangle for the standard native frame.
-        assert_ne!(
-            unsafe {
-                AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, WS_EX_APPWINDOW, dpi)
-            },
-            0
-        );
-        let width = (frame.right - frame.left).min(work.right - work.left);
-        let height = (frame.bottom - frame.top).min(work.bottom - work.top);
-        let left = work.left + (work.right - work.left - width) / 2;
-        let top = work.top + (work.bottom - work.top - height) / 2;
-        // A visible window can still have GPUI's provisional bounds until the
-        // host's queued placement runs. Wait for the intended native geometry.
-        (visible && coordinates(bounds) == [left, top, left + width, top + height])
-            .then_some(bounds)
+    let (manager, main) = open_main(&owner, root.path());
+    let default = wait_for("a recovered Main at its default bounds", || {
+        default_bounds(main)
     });
-    assert_eq!(unsafe { IsZoomed(main) }, 0);
-    assert_eq!(unsafe { IsIconic(main) }, 0);
     let initial_work = work_area(main);
     let oversized = RECT {
         left: initial_work.left + 12,
@@ -919,30 +530,36 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     assert!(owner.exit().success());
 
     let mut owner = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&owner);
-    let before = work_area(main);
+    let (manager, main) = open_main(&owner, root.path());
+    // The saved placement is still unusable, so Main recovers again.
+    wait_for("fitted Main before deliberate resize", || {
+        default_bounds(main)
+    });
+    let origin = monitor(main);
     let before_dpi = unsafe { GetDpiForWindow(main) };
-    let work = other_work_area(before).unwrap_or(before);
+    // A single-monitor session moves within its one monitor and exercises no
+    // monitor or DPI transition. The report at the end says which ran.
+    let other = other_monitor(origin);
+    let destination = other.unwrap_or(origin);
+    let work = monitor_work_area(destination);
     let moved = RECT {
         left: work.left + 12,
         top: work.top + 12,
         right: work.right - 12,
         bottom: work.bottom - 12,
     };
-    wait_for("fitted Main before deliberate resize", || {
-        (coordinates(outer_bounds(main)) == coordinates(default)).then_some(())
-    });
     move_for_test(main, moved);
     wait_for("Main on the destination monitor", || {
-        (coordinates(work_area(main)) == coordinates(work)).then_some(())
+        (monitor(main) == destination).then_some(())
     });
     // Windows suggests a new physical extent on a DPI transition. Resize from
     // the new monitor to the bounds we will verify across restarts.
     let dpi = unsafe { GetDpiForWindow(main) };
     assert_ne!(dpi, 0);
     move_for_test(main, moved);
-    wait_for("native resize", || {
-        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
+    let normal = wait_for("native resize", || {
+        let bounds = outer_bounds(main);
+        near(bounds, moved).then_some(bounds)
     });
     system_command(main, SC_MAXIMIZE);
     wait_for("native maximize", || {
@@ -960,28 +577,29 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
             .then_some(())
     });
     assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
-    assert_eq!(
-        store.read().unwrap().window_placement,
-        Some(WindowPlacement {
-            x: moved.left,
-            y: moved.top,
-            width: (moved.right - moved.left) as u32,
-            height: (moved.bottom - moved.top) as u32,
-            maximized: true,
-        })
-    );
+    // The record keeps the normal bounds the window had, and its last
+    // restorable state rather than the minimized one.
+    let saved = WindowPlacement {
+        x: normal.left,
+        y: normal.top,
+        width: (normal.right - normal.left) as u32,
+        height: (normal.bottom - normal.top) as u32,
+        maximized: true,
+    };
+    assert_eq!(store.read().unwrap().window_placement, Some(saved));
     close(manager);
     assert!(owner.exit().success());
 
     let mut owner = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&owner);
+    let (manager, main) = open_main(&owner, root.path());
     wait_for("saved maximized state across restarts", || {
         (unsafe { IsZoomed(main) } != 0).then_some(())
     });
     assert_eq!(unsafe { IsIconic(main) }, 0);
     system_command(main, SC_RESTORE);
+    assert_eq!(monitor(main), destination);
     wait_for("saved normal size and position on restore", || {
-        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
+        near(outer_bounds(main), normal).then_some(())
     });
     let record = root
         .path()
@@ -991,13 +609,13 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     let unreadable = b"{broken";
     fs::write(&record, unreadable).unwrap();
     let new_bounds = RECT {
-        left: moved.left + 6,
-        right: moved.right + 6,
-        ..moved
+        left: normal.left + 6,
+        right: normal.right + 6,
+        ..normal
     };
     move_for_test(main, new_bounds);
     wait_for("changed Main bounds before failure", || {
-        (coordinates(outer_bounds(main)) == coordinates(new_bounds)).then_some(())
+        near(outer_bounds(main), new_bounds).then_some(())
     });
     close(main);
     let warning = wait_for("native preference failure prompt", || {
@@ -1015,26 +633,21 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     wait_for("maximized Main before opening Settings", || {
         (unsafe { IsZoomed(main) } != 0).then_some(())
     });
-    press(main, 0x09);
-    press(main, 0x09);
-    press(main, 0x0d);
+    invoke_ready_button(main, "Settings");
     let settings = wait_for("Settings", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
-    assert_eq!(coordinates(work_area(settings)), coordinates(work));
+    assert_eq!(monitor(settings), destination);
     wait_for("Settings owns activation before resetting Main", || {
         (active_on_thread(settings) == settings).then_some(())
     });
     invoke_ready_button(settings, "Reset window");
     wait_for("live Main returns to default from Settings", || {
         let preferences = store.read().unwrap();
-        let bounds = outer_bounds(main);
         (!preferences.remember_window_placement
             && preferences.window_placement.is_none()
-            && contains(work, bounds)
-            && coordinates(bounds) != coordinates(new_bounds)
-            && unsafe { IsZoomed(main) } == 0)
-            .then_some(())
+            && default_bounds(main).is_some())
+        .then_some(())
     });
     assert_eq!(active_on_thread(settings), settings);
     assert!(!store.read().unwrap().scan_on_startup);
@@ -1042,17 +655,60 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     close(manager);
     close(main);
     assert!(owner.exit().success());
-    eprintln!(
-        "Main placement, system menu commands, and reset: {:?} at {before_dpi} DPI to {:?} at {dpi} DPI",
-        coordinates(before),
-        coordinates(work),
-    );
+    match other {
+        None => eprintln!(
+            "Main placement ran on one monitor at {dpi} DPI. Cross-monitor and DPI-change placement were not exercised."
+        ),
+        Some(_) if before_dpi == dpi => eprintln!(
+            "Main placement crossed monitors at {dpi} DPI. A DPI change was not exercised."
+        ),
+        Some(_) => eprintln!("Main placement crossed monitors from {before_dpi} DPI to {dpi} DPI."),
+    }
+}
+
+/// Main's bounds once the host has applied its default placement: restored,
+/// centered in its work area, and at the reference size or as much of it as
+/// fits. `window_geometry` tests the arithmetic. One pixel of tolerance
+/// absorbs rounding between physical and logical units.
+fn default_bounds(main: HWND) -> Option<RECT> {
+    // SAFETY: Reads the show state of the live disposable Main.
+    if unsafe { IsZoomed(main) != 0 || IsIconic(main) != 0 } {
+        return None;
+    }
+    let bounds = outer_bounds(main);
+    let work = work_area(main);
+    let mut client = RECT::default();
+    // SAFETY: Query the live Main into writable storage.
+    let dpi = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(main, &mut client);
+        GetDpiForWindow(main)
+    };
+    let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+    let (reference_width, reference_height) = crate::window_geometry::outer_size(1280, 800, dpi);
+    let (frame_x, frame_y) = (width - client.right, height - client.bottom);
+    // The application title bar replaces the native caption: the client
+    // area starts at the frame's top edge, so the only vertical frame is
+    // the bottom border, half the two side borders.
+    let uncaptioned = (frame_x - 2 * frame_y).abs() <= 1;
+    let sized = (width - reference_width.min(work.right - work.left)).abs() <= 1
+        && (height - reference_height.min(work.bottom - work.top)).abs() <= 1;
+    let centered = ((bounds.left - work.left) - (work.right - bounds.right)).abs() <= 1
+        && ((bounds.top - work.top) - (work.bottom - bounds.bottom)).abs() <= 1;
+    // A visible window can still have GPUI's provisional bounds until the
+    // host's queued placement runs, so callers wait for this geometry.
+    (uncaptioned && sized && centered && contains(work, bounds)).then_some(bounds)
+}
+
+/// Whether each edge of `bounds` is within a pixel of `expected`.
+fn near(bounds: RECT, expected: RECT) -> bool {
+    coordinates(bounds)
+        .into_iter()
+        .zip(coordinates(expected))
+        .all(|(actual, expected)| (actual - expected).abs() <= 1)
 }
 
 fn invoke_ready_button(window: HWND, label: &str) {
-    use windows::Win32::UI::Accessibility::{IUIAutomationInvokePattern, UIA_InvokePatternId};
-
-    with_named_element(window, label, |button| unsafe {
+    find(window, label, None, |button| unsafe {
         let invoke: IUIAutomationInvokePattern =
             button.GetCurrentPatternAs(UIA_InvokePatternId).ok()?;
         invoke.Invoke().unwrap();
@@ -1061,77 +717,128 @@ fn invoke_ready_button(window: HWND, label: &str) {
 }
 
 fn toggle_ready_switch(window: HWND, label: &str) {
-    use windows::Win32::UI::Accessibility::{IUIAutomationTogglePattern, UIA_TogglePatternId};
-
-    with_named_element(window, label, |switch| unsafe {
+    find(window, label, None, |switch| unsafe {
         let toggle: IUIAutomationTogglePattern =
             switch.GetCurrentPatternAs(UIA_TogglePatternId).ok()?;
         toggle.Toggle().ok()
     });
 }
 
-fn with_named_element<T>(
-    window: HWND,
-    label: &str,
-    mut inspect: impl FnMut(windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<T>,
-) -> T {
-    use windows::{
-        Win32::{
-            Foundation::HWND as AutomationWindow,
-            System::{
-                Com::{
-                    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-                    CoUninitialize,
-                },
-                Variant::VARIANT,
-            },
-            UI::Accessibility::{
-                CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_NamePropertyId,
-            },
-        },
-        core::BSTR,
-    };
-
+/// Runs `query` with UI Automation in a COM apartment on this test thread.
+fn with_automation<T>(query: impl FnOnce(&IUIAutomation) -> T) -> T {
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
-            // SAFETY: This test-owned worker thread initialized one COM apartment.
+            // SAFETY: This test-owned thread initialized one COM apartment.
             unsafe { CoUninitialize() };
         }
     }
 
-    // SAFETY: The test initializes COM on its own worker, retaining the apartment
-    // until the UI Automation interfaces are released.
+    // SAFETY: The test initializes COM on its own thread, retaining the
+    // apartment until the UI Automation interfaces are released.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
     let _apartment = Apartment;
-    // SAFETY: These interfaces are created and used on the same test worker.
+    // SAFETY: These interfaces are created and used on the same test thread.
     let automation: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap() };
-    let name = VARIANT::from(BSTR::from(label));
-    let condition =
-        unsafe { automation.CreatePropertyCondition(UIA_NamePropertyId, &name) }.unwrap();
-    // A visible HWND can precede the GPUI frame and any pending modal settlement.
-    wait_for(label, || unsafe {
-        let root = automation
-            .ElementFromHandle(AutomationWindow(window))
-            .ok()?;
-        inspect(root.FindFirst(TreeScope_Descendants, &condition).ok()?)
+    query(&automation)
+}
+
+/// Waits for an element named `label`, of `control_type` when given, that
+/// `inspect` accepts.
+fn find<T>(
+    window: HWND,
+    label: &str,
+    control_type: Option<UIA_CONTROLTYPE_ID>,
+    mut inspect: impl FnMut(IUIAutomationElement) -> Option<T>,
+) -> T {
+    with_automation(|automation| {
+        // SAFETY: Builds conditions on the thread that owns `automation`.
+        let condition = unsafe {
+            let name = automation
+                .CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(label)))
+                .unwrap();
+            match control_type {
+                Some(control_type) => automation
+                    .CreateAndCondition(
+                        &name,
+                        &automation
+                            .CreatePropertyCondition(
+                                UIA_ControlTypePropertyId,
+                                &VARIANT::from(control_type.0),
+                            )
+                            .unwrap(),
+                    )
+                    .unwrap(),
+                None => name,
+            }
+        };
+        // A visible HWND can precede the GPUI frame and any pending modal
+        // settlement. A preference row shares its control's name, so the
+        // first element of that name that `inspect` accepts is the one.
+        wait_for(label, || unsafe {
+            let root = automation
+                .ElementFromHandle(AutomationWindow(window))
+                .ok()?;
+            let all = root.FindAll(TreeScope_Descendants, &condition).ok()?;
+            (0..all.Length().ok()?)
+                .filter_map(|index| all.GetElement(index).ok())
+                .find_map(&mut inspect)
+        })
     })
 }
 
-fn open_main(owner: &Process) -> (HWND, HWND) {
-    let manager = wait_for("Archive Manager", || {
+/// The Library with the disposable `Library` archive: opened through the
+/// first-run Archive Manager, or directly once it is the usable last archive.
+/// No control in Main has been used.
+fn open_library(owner: &Process, root: &Path) -> HWND {
+    let first = wait_for("Archive Manager or Main", || {
+        let manager = owner.windows(WindowKind::ArchiveManager.title());
+        let main = owner.windows(WindowKind::Main.title());
+        match (manager.first(), main.first()) {
+            (Some(&manager), _) => Some(Ok(manager)),
+            (None, Some(&main)) => Some(Err(main)),
+            (None, None) => None,
+        }
+    });
+    match first {
+        Ok(manager) => select_archive(owner, manager, root),
+        Err(main) => main,
+    }
+}
+
+/// The Library and then Archive Manager opened from it, so a test has both
+/// windows. Opening Archive Manager leaves Main's focus on its button.
+fn open_main(owner: &Process, root: &Path) -> (HWND, HWND) {
+    let main = open_library(owner, root);
+    invoke_ready_button(main, WindowKind::ArchiveManager.title());
+    let manager = wait_for("Archive Manager from the Library", || {
         owner
             .windows(WindowKind::ArchiveManager.title())
             .first()
             .copied()
     });
-    press(manager, 0x09);
-    press(manager, 0x0d);
-    let main = wait_for("Main", || {
+    (manager, main)
+}
+
+/// Opens the disposable `Library` folder in `root` through Archive Manager's
+/// Open existing folder action and the scripted picker. Archive Manager
+/// closes once the Library presents the archive.
+fn select_archive(owner: &Process, manager: HWND, root: &Path) -> HWND {
+    let library = root.join("Library");
+    fs::create_dir_all(&library).unwrap();
+    fs::write(root.join("pick-folder"), library.to_str().unwrap()).unwrap();
+    invoke_ready_button(manager, "Open existing folder…");
+    let main = wait_for("Main presenting the archive", || {
         owner.windows(WindowKind::Main.title()).first().copied()
     });
-    (manager, main)
+    wait_for("Archive Manager closes after opening", || {
+        (!owner
+            .windows(WindowKind::ArchiveManager.title())
+            .contains(&manager))
+        .then_some(())
+    });
+    main
 }
 
 fn system_command(hwnd: HWND, command: u32) {
@@ -1163,9 +870,13 @@ fn outer_bounds(hwnd: HWND) -> RECT {
     bounds
 }
 
-fn work_area(hwnd: HWND) -> RECT {
+fn monitor(hwnd: HWND) -> HMONITOR {
     // SAFETY: Query the live monitor of our test window.
-    monitor_work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
+    unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
+}
+
+fn work_area(hwnd: HWND) -> RECT {
+    monitor_work_area(monitor(hwnd))
 }
 
 fn monitor_work_area(handle: HMONITOR) -> RECT {
@@ -1189,7 +900,7 @@ fn coordinates(bounds: RECT) -> [i32; 4] {
     [bounds.left, bounds.top, bounds.right, bounds.bottom]
 }
 
-fn other_work_area(current: RECT) -> Option<RECT> {
+fn other_monitor(current: HMONITOR) -> Option<HMONITOR> {
     unsafe extern "system" fn collect(
         monitor: HMONITOR,
         _: HDC,
@@ -1197,11 +908,11 @@ fn other_work_area(current: RECT) -> Option<RECT> {
         context: LPARAM,
     ) -> i32 {
         // SAFETY: EnumDisplayMonitors invokes this on the caller's stack.
-        let areas = unsafe { &mut *(context as *mut Vec<RECT>) };
-        areas.push(monitor_work_area(monitor));
+        let monitors = unsafe { &mut *(context as *mut Vec<HMONITOR>) };
+        monitors.push(monitor);
         1
     }
-    let mut areas = Vec::new();
+    let mut monitors = Vec::new();
     // SAFETY: The callback receives a live vector throughout enumeration.
     assert_ne!(
         unsafe {
@@ -1209,14 +920,12 @@ fn other_work_area(current: RECT) -> Option<RECT> {
                 null_mut(),
                 std::ptr::null(),
                 Some(collect),
-                (&mut areas as *mut Vec<RECT>) as LPARAM,
+                (&mut monitors as *mut Vec<HMONITOR>) as LPARAM,
             )
         },
         0
     );
-    areas
-        .into_iter()
-        .find(|area| coordinates(*area) != coordinates(current))
+    monitors.into_iter().find(|monitor| *monitor != current)
 }
 
 fn move_for_test(main: HWND, moved: RECT) {
@@ -1278,26 +987,15 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
         (unsafe { IsIconic(manager) } == 0).then_some(())
     });
     assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
-    press(manager, 0x09);
-    press(manager, 0x0d);
-    let main = wait_for("the main shell requested by Archive Manager", || {
-        owner.windows(WindowKind::Main.title()).first().copied()
-    });
-    close(manager);
-    wait_for("Archive Manager close", || {
-        owner
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
+    let main = select_archive(owner, manager, root.path());
+    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
     assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
-    press(main, 0x09); // Tab to the Archive Manager action.
-    press(main, 0x09); // Tab to Settings and open it through the view.
-    press(main, 0x0d);
+    invoke_ready_button(main, "Settings");
     let settings_window = wait_for("Settings through the workspace action", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
-    press(main, 0x0d);
+    // A second request focuses the open Settings instead of adding one.
+    invoke_ready_button(main, "Settings");
     close(main);
     wait_for("close Main while Settings remains open", || {
         owner
@@ -1348,14 +1046,16 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
     assert_eq!(fs::read(&settings).unwrap(), b"{broken");
     fs::remove_file(settings).expect("remove only disposable corrupt input");
 
+    // Recovered preferences open the usable last archive (ARC-006).
     let mut restarted = Process::spawn(root.path(), &identity);
-    let manager = wait_for("the recovered Archive Manager", || {
+    let main = wait_for("the recovered Library", || {
+        restarted.windows(WindowKind::Main.title()).first().copied()
+    });
+    assert!(
         restarted
             .windows(WindowKind::ArchiveManager.title())
-            .first()
-            .copied()
-    });
-    assert!(restarted.windows(WindowKind::Main.title()).is_empty());
-    close(manager);
+            .is_empty()
+    );
+    close(main);
     assert!(restarted.exit().success());
 }

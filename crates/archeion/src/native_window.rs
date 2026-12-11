@@ -18,7 +18,7 @@ pub fn hwnd(window: &Window) -> io::Result<HWND> {
     }
 }
 
-/// Draw the system caption and frame in their dark or light variant.
+/// Draw the native frame in its dark or light variant.
 pub fn set_dark_frame(window: &Window, dark: bool) -> io::Result<()> {
     let hwnd = hwnd(window)?;
     let value = i32::from(dark);

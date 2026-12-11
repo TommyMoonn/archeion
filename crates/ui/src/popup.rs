@@ -13,9 +13,10 @@
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui::{
-    Anchor, Anchored, App, Bounds, BoxShadow, Context, Deferred, Div, ElementId, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point, ScrollEvent,
-    Stateful, Styled, Subscription, Window, anchored, canvas, deferred, div, point, px,
+    Anchor, Anchored, App, Bounds, BoxShadow, Context, Deferred, Div, Edges, ElementId,
+    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Point,
+    ScrollEvent, Stateful, Styled, Subscription, Window, anchored, canvas, deferred, div, point,
+    px,
 };
 
 use crate::{
@@ -334,7 +335,7 @@ pub(crate) fn frame(
         .flex_col()
         .min_w(reference(188.))
         .max_w(reference(360.))
-        .max_h(window.viewport_size().height - MARGIN * 2.)
+        .max_h(modality.content_size(window).height - MARGIN * 2.)
         .border(BORDER)
         .border_color(c.divider)
         .rounded(radius::MENU)
@@ -388,6 +389,7 @@ pub(crate) const PADDING: gpui::Rems = reference(4.);
 pub(crate) fn place(
     frame: impl IntoElement,
     popup: &gpui::Entity<Popup>,
+    modality: &FocusModality,
     cx: &App,
 ) -> impl IntoElement {
     let state = popup.read(cx);
@@ -417,6 +419,7 @@ pub(crate) fn place(
     in_front(
         placed,
         POPUP_LAYER,
+        modality,
         div().relative().child(frame).child(wheel),
     )
 }
@@ -436,9 +439,19 @@ pub(crate) fn below(anchor: Bounds<Pixels>, centered: bool) -> Anchored {
 }
 
 /// Draws `child` at `placed` after the rest of the window, so no scroll area
-/// clips it, always inside the window.
-pub(crate) fn in_front(placed: Anchored, layer: usize, child: impl IntoElement) -> Deferred {
-    deferred(placed.snap_to_window_with_margin(MARGIN).child(child)).with_priority(layer)
+/// clips it, always inside the window and clear of its title bar, whose
+/// caption controls stay usable (CMP-021).
+pub(crate) fn in_front(
+    placed: Anchored,
+    layer: usize,
+    modality: &FocusModality,
+    child: impl IntoElement,
+) -> Deferred {
+    let margin = Edges {
+        top: modality.chrome() + MARGIN,
+        ..Edges::all(MARGIN)
+    };
+    deferred(placed.snap_to_window_with_margin(margin).child(child)).with_priority(layer)
 }
 
 #[cfg(test)]

@@ -120,6 +120,7 @@ pub fn empty_state(
         guidance,
         mark,
         actions,
+        Scale::Region,
         scroll,
         theme,
         modality,
@@ -139,7 +140,85 @@ pub fn failure_state(
     theme: &Theme,
     modality: &FocusModality,
 ) -> Stateful<Div> {
-    let heading = heading.into();
+    failure(
+        id,
+        heading.into(),
+        guidance,
+        actions,
+        Scale::Region,
+        scroll,
+        theme,
+        modality,
+    )
+}
+
+/// [`empty_state`] sized for a narrow panel nested in a window region, such
+/// as a catalog beside a task: the same composition in smaller text, under
+/// a heading one level below the region's.
+pub fn panel_empty_state(
+    id: &'static str,
+    heading: impl Into<SharedString>,
+    guidance: Option<SharedString>,
+    scroll: &Scroll,
+    theme: &Theme,
+    modality: &FocusModality,
+) -> Stateful<Div> {
+    centered(
+        div().id(id).role(Role::Group),
+        heading.into(),
+        guidance,
+        None,
+        Vec::new(),
+        Scale::Panel,
+        scroll,
+        theme,
+        modality,
+    )
+}
+
+/// [`failure_state`] sized for a narrow panel nested in a window region,
+/// such as a catalog beside a task: the same announcement and recovery
+/// actions in a smaller glyph and text, under a heading one level below the
+/// region's.
+pub fn panel_failure_state(
+    id: &'static str,
+    heading: impl Into<SharedString>,
+    guidance: Option<SharedString>,
+    actions: Vec<AnyElement>,
+    scroll: &Scroll,
+    theme: &Theme,
+    modality: &FocusModality,
+) -> Stateful<Div> {
+    failure(
+        id,
+        heading.into(),
+        guidance,
+        actions,
+        Scale::Panel,
+        scroll,
+        theme,
+        modality,
+    )
+}
+
+/// How much room a centered state takes.
+#[derive(Clone, Copy, PartialEq)]
+enum Scale {
+    Region,
+    Panel,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn failure(
+    id: &'static str,
+    heading: SharedString,
+    guidance: Option<SharedString>,
+    actions: Vec<AnyElement>,
+    scale: Scale,
+    scroll: &Scroll,
+    theme: &Theme,
+    modality: &FocusModality,
+) -> Stateful<Div> {
     let mark = icon(Tone::Error.glyph(), theme).text_color(theme.colors.failure.text);
     let element = div()
         .id(id)
@@ -151,6 +230,7 @@ pub fn failure_state(
         guidance,
         Some(mark),
         actions,
+        scale,
         scroll,
         theme,
         modality,
@@ -164,6 +244,7 @@ fn centered(
     guidance: Option<SharedString>,
     glyph: Option<gpui::Svg>,
     actions: Vec<AnyElement>,
+    scale: Scale,
     scroll: &Scroll,
     theme: &Theme,
     modality: &FocusModality,
@@ -176,63 +257,73 @@ fn centered(
         .when_some(guidance.clone(), |element, guidance| {
             element.aria_description(guidance)
         });
-    let heading_role = if glyph.is_some() {
+    let panel = scale == Scale::Panel;
+    let heading_role = if glyph.is_some() && !panel {
         TypeRole::SectionTitle
     } else {
         TypeRole::SmallTitle
     };
+    let guidance_role = if panel {
+        TypeRole::Body
+    } else {
+        TypeRole::BodyLarge
+    };
     // The region reserves its scrollbar gutter at the right; the same space
     // at the left keeps the state centered in the whole region.
-    let content = div().min_h_full().flex().pl(GUTTER).child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .p(reference(STATE_INSET))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(reference(STATE_WIDTH))
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(reference(if glyph.is_some() { 16. } else { 12. }))
-                    .text_center()
-                    .children(glyph.map(|glyph| glyph.size(reference(STATE_GLYPH))))
-                    .child(
-                        div()
-                            .id("heading")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(heading.clone())
-                            .w_full()
-                            .typography(heading_role.style(), theme)
-                            .text_color(c.text_strong)
-                            .child(heading.clone()),
-                    )
-                    .children(guidance.map(|guidance| {
-                        div()
-                            .w_full()
-                            .typography(TypeRole::BodyLarge.style(), theme)
-                            .text_color(c.muted)
-                            .child(guidance)
-                    }))
-                    .when(!actions.is_empty(), |state| {
-                        state.child(
+    let content =
+        div().min_h_full().flex().pl(GUTTER).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .p(reference(if panel { 16. } else { STATE_INSET }))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(reference(STATE_WIDTH))
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(reference(if glyph.is_some() && !panel { 16. } else { 12. }))
+                        .text_center()
+                        .children(glyph.map(|glyph| {
+                            glyph.size(reference(if panel { 20. } else { STATE_GLYPH }))
+                        }))
+                        .child(
                             div()
-                                .flex()
-                                .flex_wrap()
-                                .justify_center()
-                                .gap(theme.density.control_gap())
-                                .children(actions),
+                                .id("heading")
+                                .role(Role::Heading)
+                                .aria_level(if panel { 3 } else { 2 })
+                                .aria_label(heading.clone())
+                                .w_full()
+                                .typography(heading_role.style(), theme)
+                                .text_color(c.text_strong)
+                                .child(heading.clone()),
                         )
-                    }),
-            ),
-    );
+                        .children(guidance.map(|guidance| {
+                            div()
+                                .w_full()
+                                .typography(guidance_role.style(), theme)
+                                .text_color(c.muted)
+                                .child(guidance)
+                        }))
+                        .when(!actions.is_empty(), |state| {
+                            // A narrow panel stacks its actions at one width.
+                            state.child(
+                                div()
+                                    .flex()
+                                    .when(panel, |row| row.flex_col().w_full())
+                                    .when(!panel, |row| row.flex_wrap().justify_center())
+                                    .gap(theme.density.control_gap())
+                                    .children(actions),
+                            )
+                        }),
+                ),
+        );
     scroll_area(element.size_full(), scroll, theme, modality, content)
 }
 
@@ -329,6 +420,51 @@ pub fn notice(
         Some(expiry) if tone != Tone::Error => expiry.apply(notice),
         _ => notice,
     }
+}
+
+/// A compact line for an ordinary operation outcome beside its task
+/// (CMP-031, COPY-014, COPY-015): the tone's glyph and one message in the
+/// tone's text color, without the fill and boundary of a [`notice`], which
+/// stays for what needs sustained attention. It reserves one line of
+/// supporting text whether or not a message shows, so an outcome never
+/// moves the controls above it. An error is announced assertively, any
+/// other tone politely.
+pub fn status_line(
+    id: &'static str,
+    status: Option<(Tone, SharedString)>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let style = TypeRole::SupportingBody.style();
+    let line = gpui::rems(style.size.0 * style.line_height);
+    let live = status
+        .as_ref()
+        .map_or(Live::Polite, |(tone, _)| tone.live());
+    div()
+        .id(id)
+        .role(match status {
+            Some((Tone::Error, _)) => Role::Alert,
+            _ => Role::Status,
+        })
+        .a11y_synthetic_children(move |tree| tree.parent_node().set_live(live))
+        .flex()
+        .items_start()
+        .gap_1p5()
+        .min_h(line)
+        .typography(style, theme)
+        .when_some(status, |row, (tone, message)| {
+            let color = tone.colors(&theme.colors).text;
+            row.aria_label(message.clone())
+                .text_color(color)
+                .child(
+                    // The glyph centers on the first line of the message.
+                    div().flex().flex_none().items_center().h(line).child(
+                        icon(tone.glyph(), theme)
+                            .size(ControlSize::Compact.glyph())
+                            .text_color(color),
+                    ),
+                )
+                .child(div().flex_1().min_w_0().child(message))
+        })
 }
 
 /// How much time a transient notice has left. Pausing keeps what is left;

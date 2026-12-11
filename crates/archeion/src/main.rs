@@ -7,8 +7,6 @@ mod host;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
-mod native_drop;
-#[cfg(windows)]
 mod native_input;
 #[cfg(windows)]
 mod window_geometry;
@@ -24,9 +22,12 @@ fn main() -> ExitCode {
         let mut args = std::env::args_os().skip(1).peekable();
         let external = args.peek().is_some();
         let result = activation::Request::from_args(args).and_then(|request| {
-            host::run(installation.identity(), request, move || {
-                archeion::storage_paths::open_preferences(installation)
-            })
+            host::run(
+                installation.identity(),
+                request,
+                installation,
+                archeion::storage_paths::local_app_data,
+            )
         });
         match result {
             Ok(()) => ExitCode::SUCCESS,

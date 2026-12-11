@@ -96,6 +96,8 @@ fn accepts_real_windows_names_and_refuses_unsafe_paths() {
         "nul.epub",
         "COM¹.epub",
         "lPt² .epub",
+        "conin$.epub",
+        "CONOUT$ .epub",
         "notes.txt",
         ".ARCHEION/book.epub",
         ".Archeion-Native/book.epub",

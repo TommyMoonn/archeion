@@ -1,6 +1,6 @@
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::PathBuf,
     rc::Rc,
@@ -10,21 +10,27 @@ use std::{
 
 use archeion::{appearance::Appearance, system_appearance::SystemAppearance};
 use domain::preferences::{
-    PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
+    Installation, PreferenceChange, PreferenceGroup, Preferences, PreferencesStore, StartupBehavior,
 };
 use gpui::{
-    AnyWindowHandle, App, AppContext, AsyncApp, DisplayId, Global, QuitMode, Task, Window,
-    WindowHandle, WindowId, WindowOptions,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, DisplayId, Global, Pixels, QuitMode, Size,
+    Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId, WindowOptions, px, size,
 };
-use views::{HostWindow, StandaloneSource, WindowContent, WindowKind, WindowSetting};
+use ui::{Caption, CaptionCommand, TitleBar};
+use views::{
+    AboutContent, AboutLink, HostWindow, Setting, SettingsContent, WindowContent, WindowKind,
+    library::LibraryActions,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE};
 
-use crate::activation::{ExternalFile, Failure, FileIdentity, Request};
+use crate::activation::{ExternalFile, Failure, Request};
 use crate::instance::{Instance, Launch};
 use crate::window_geometry::{Geometry, TextScale, configure_dpi};
 
-mod file_input;
+mod archives;
+mod library;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-tests"))]
 mod tests;
 
 const CLOSE_WRITE_WAIT: Duration = Duration::from_secs(5);
@@ -37,20 +43,29 @@ struct PendingClose {
 struct Services {
     store: Arc<PreferencesStore>,
     preferences: Preferences,
+    archives: archives::Archives,
 }
 
 struct Host {
     services: Result<Services, io::Error>,
     windows: HashMap<WindowKind, WindowHandle<HostWindow>>,
-    readers: HashMap<FileIdentity, Option<WindowHandle<HostWindow>>>,
+    /// Windows GPUI has not created yet. It opens windows asynchronously, so
+    /// these count as open: another request reuses them, and closing the
+    /// last created window does not exit while one is pending.
+    opening: HashSet<WindowKind>,
     placement_busy: bool,
     placement_prompt: bool,
     placement_error: Option<&'static str>,
     deferred_close: Option<PendingClose>,
-    file_input_owner: Option<WindowId>,
-    website_owner: Option<WindowId>,
+    /// The About window opening a link, until the browser has it.
+    link_owner: Option<WindowId>,
     picker_owner: Option<WindowId>,
-    archive_drop: Option<(WindowId, Task<()>)>,
+    /// Archive operations that have not settled. The process waits for them
+    /// before it exits (DAM-010).
+    archive_work: usize,
+    /// Whether the Library has opened in this process. Until it has, closing
+    /// Archive Manager resumes startup with a usable last archive or exits.
+    launched: bool,
     exiting: bool,
     text_scale: f32,
     text_scale_task: Option<Task<()>>,
@@ -62,16 +77,33 @@ impl Global for Host {}
 
 impl Host {
     fn closing(&self) -> bool {
-        self.exiting
-            || (self.deferred_close.is_some()
-                && self.windows.len() + self.readers.values().flatten().count() == 1)
+        self.exiting || (self.deferred_close.is_some() && self.window_count() == 1)
+    }
+
+    /// Open and pending windows.
+    fn window_count(&self) -> usize {
+        self.windows.len() + self.opening.len()
+    }
+
+    /// Nothing is left to present a Library once no window is open or
+    /// pending; its catalog stays as the last accepted reconciliation left it.
+    fn release_if_unused(&mut self) {
+        if self.window_count() != 0 {
+            return;
+        }
+        self.exiting = true;
+        if let Ok(services) = &mut self.services {
+            services.archives.scans.cancel_all();
+            services.archives.watching = None;
+        }
     }
 }
 
 pub(crate) fn run(
     identity: &str,
     request: Request,
-    open_preferences: impl FnOnce() -> io::Result<PreferencesStore> + Send + 'static,
+    installation: Installation,
+    local_app_data: impl FnOnce() -> io::Result<PathBuf> + Send + 'static,
 ) -> io::Result<()> {
     let Launch::Primary(instance, requests) = Instance::acquire(identity, &request)? else {
         return Ok(());
@@ -90,11 +122,16 @@ pub(crate) fn run(
         // Every text field shares these editing keys (A11Y-006).
         ui::bind_text_input_keys(cx);
         let services = cx.background_spawn(async move {
-            let store = open_preferences()?;
+            let local_app_data = local_app_data()?;
+            let store = PreferencesStore::open(&local_app_data, installation)?;
             let preferences = store.read()?;
+            // An unreadable archive list is reported in Archive Manager,
+            // which offers its recovery (PERS-012).
+            let archives = archives::Archives::open(local_app_data, installation);
             Ok(Services {
                 store: Arc::new(store),
                 preferences,
+                archives,
             })
         });
         cx.on_window_closed(window_closed).detach();
@@ -105,13 +142,16 @@ pub(crate) fn run(
                 eprintln!("Archeion preferences initialization failed: {error}");
             }
             cx.update(|cx| {
-                let (appearance, appearance_changes) =
-                    SystemAppearance::observe(read_system, Appearance::system_notified, cx);
+                let (appearance, appearance_changes) = SystemAppearance::observe(
+                    SystemAppearance::read,
+                    Appearance::system_notified,
+                    cx,
+                );
                 let (preferences, store) = match &services {
                     Ok(services) => (&services.preferences, Some(Arc::clone(&services.store))),
                     Err(_) => (&Preferences::default(), None),
                 };
-                SystemAppearance::refresh(read_system, cx);
+                SystemAppearance::refresh(SystemAppearance::read, cx);
                 // Without a reading, follow the default Dark appearance until
                 // the first native notification.
                 let system =
@@ -127,15 +167,15 @@ pub(crate) fn run(
                 cx.set_global(Host {
                     services,
                     windows: HashMap::new(),
-                    readers: HashMap::new(),
+                    opening: HashSet::new(),
                     placement_busy: false,
                     placement_prompt: false,
                     placement_error: None,
                     deferred_close: None,
-                    file_input_owner: None,
-                    website_owner: None,
+                    link_owner: None,
                     picker_owner: None,
-                    archive_drop: None,
+                    archive_work: 0,
+                    launched: false,
                     exiting: false,
                     text_scale: 1.0,
                     text_scale_task: None,
@@ -143,20 +183,13 @@ pub(crate) fn run(
                     _system_appearance: appearance,
                 });
                 start_text_scale(cx);
-                #[cfg(test)]
-                tests::start_appearance_commands(cx);
-                #[cfg(test)]
-                tests::open_icon_specimen(cx);
             });
             match request {
                 Request::Normal => {
-                    // With no selected archive, Archive Manager owns normal startup.
-                    let destination = if initialized {
-                        WindowKind::ArchiveManager
-                    } else {
-                        WindowKind::Main
+                    let opened = match cx.update(|cx| open(startup_destination(cx), None, cx)) {
+                        Some(opened) => opened.await,
+                        None => false,
                     };
-                    let opened = cx.update(|cx| open(destination, None, cx));
                     started_in_app.set(Some(if initialized && opened {
                         Ok(())
                     } else {
@@ -183,12 +216,16 @@ pub(crate) fn run(
             while let Ok(mut activation) = requests.recv().await {
                 let deadline = activation.deadline;
                 let result = match std::mem::replace(&mut activation.request, Request::Normal) {
-                    Request::Normal => cx.update(|cx| {
-                        check_warm_activation(cx, Some(deadline))?;
-                        focus_startup_window(cx)
-                            .then_some(())
-                            .ok_or(Failure::Unavailable)
-                    }),
+                    Request::Normal => {
+                        let opened = cx.update(|cx| {
+                            check_warm_activation(cx, Some(deadline))?;
+                            focus_startup_window(cx).ok_or(Failure::Unavailable)
+                        });
+                        match opened {
+                            Ok(opened) => opened.await.then_some(()).ok_or(Failure::Unavailable),
+                            Err(error) => Err(error),
+                        }
+                    }
                     Request::External(path) => {
                         open_external(path, OpenOrigin::Warm(deadline), cx).await
                     }
@@ -204,29 +241,11 @@ pub(crate) fn run(
         .unwrap_or_else(|| Err(io::Error::other("Archeion closed during startup")))
 }
 
-/// The Windows appearance, or controlled values in an isolated test.
-fn read_system() -> io::Result<SystemAppearance> {
-    #[cfg(test)]
-    if let Some(appearance) = tests::system_appearance()? {
-        return Ok(appearance);
-    }
-    SystemAppearance::read()
-}
-
 fn retire_window(cx: &mut App, closed: WindowId) {
     Appearance::window_closed(closed, cx);
     let host = cx.global_mut::<Host>();
     host.windows
         .retain(|_, handle| handle.window_id() != closed);
-    host.readers
-        .retain(|_, handle| handle.is_none_or(|handle| handle.window_id() != closed));
-    if host
-        .archive_drop
-        .as_ref()
-        .is_some_and(|(owner, _)| *owner == closed)
-    {
-        host.archive_drop = None;
-    }
     if host
         .deferred_close
         .as_ref()
@@ -234,19 +253,31 @@ fn retire_window(cx: &mut App, closed: WindowId) {
     {
         host.deferred_close = None;
     }
-    if host.windows.is_empty() && host.readers.values().all(Option::is_none) {
-        host.exiting = true;
-    }
+    host.release_if_unused();
 }
 
 fn window_closed(cx: &mut App, closed: WindowId) {
     retire_window(cx, closed);
+    settle(cx);
+}
+
+/// Releases what closed or failed windows no longer need and exits once
+/// nothing remains.
+fn settle(cx: &mut App) {
+    cx.global_mut::<Host>().release_if_unused();
+    // Watching ends with the Library window that needed it.
+    library::sync(cx);
     quit_if_settled(cx);
 }
 
 fn quit_if_settled(cx: &mut App) {
     let host = cx.global::<Host>();
-    if host.exiting && !host.placement_busy && cx.windows().is_empty() {
+    if host.exiting
+        && !host.placement_busy
+        && host.archive_work == 0
+        && host.window_count() == 0
+        && cx.windows().is_empty()
+    {
         cx.quit();
     }
 }
@@ -258,9 +289,7 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
         if host.picker_owner == Some(id) {
             return false;
         }
-        if host.placement_busy
-            && (main.is_some() || host.windows.len() + host.readers.values().flatten().count() == 1)
-        {
+        if host.placement_busy && (main.is_some() || host.window_count() == 1) {
             defer_close_for_write(window.window_handle(), cx);
             return false;
         }
@@ -276,11 +305,52 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
         {
             return false;
         }
-        file_input::release_epub_drop(window, cx);
+        let resume = resumes_startup(id, cx);
         // WM_CLOSE can destroy the HWND before GPUI reports logical closure.
         retire_window(cx, id);
+        if resume {
+            cx.global_mut::<Host>().exiting = false;
+            // The pending Main keeps the closing window's later
+            // notification from exiting. A failure settles in `open`.
+            match open(WindowKind::Main, None, cx) {
+                Some(opened) => opened.detach(),
+                None => settle(cx),
+            }
+        }
         true
     });
+}
+
+/// Closing Archive Manager before the Library has opened completes startup
+/// with the usable last archive, if there is one; otherwise Archeion exits
+/// without a Library (ARC-008, DAM-010).
+fn resumes_startup(closing: WindowId, cx: &App) -> bool {
+    let host = cx.global::<Host>();
+    !host.launched
+        && host
+            .windows
+            .get(&WindowKind::ArchiveManager)
+            .is_some_and(|manager| manager.window_id() == closing)
+        && host
+            .services
+            .as_ref()
+            .is_ok_and(|services| services.archives.active.is_some())
+}
+
+/// The window a normal launch presents: the Library with the usable last
+/// archive when the startup preference asks for it, otherwise Archive
+/// Manager (ARC-006). Without preferences, Main reports the failure.
+fn startup_destination(cx: &App) -> WindowKind {
+    match &cx.global::<Host>().services {
+        Ok(services)
+            if services.preferences.startup_behavior == StartupBehavior::OpenLastArchive
+                && services.archives.active.is_some() =>
+        {
+            WindowKind::Main
+        }
+        Ok(_) => WindowKind::ArchiveManager,
+        Err(_) => WindowKind::Main,
+    }
 }
 
 fn start_text_scale(cx: &mut App) {
@@ -301,12 +371,7 @@ fn start_text_scale(cx: &mut App) {
                     return;
                 }
                 host.text_scale = factor;
-                let windows: Vec<_> = host
-                    .windows
-                    .values()
-                    .copied()
-                    .chain(host.readers.values().filter_map(|reader| *reader))
-                    .collect();
+                let windows: Vec<_> = host.windows.values().copied().collect();
                 for handle in windows {
                     handle
                         .update(cx, |_, window, _| apply_text_scale(window, factor))
@@ -323,28 +388,30 @@ fn apply_text_scale(window: &mut Window, factor: f32) {
     window.refresh();
 }
 
-fn open_website(window: &mut Window, cx: &mut App) {
+/// Opens one of About's links in the default browser, one at a time; the
+/// outcome returns to the About window that asked (SYS-004).
+fn open_link(link: AboutLink, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let Some(&owner) = cx.global::<Host>().windows.get(&WindowKind::About) else {
         return;
     };
     if cx.global::<Host>().closing()
-        || cx.global::<Host>().website_owner.is_some()
+        || cx.global::<Host>().link_owner.is_some()
         || owner.window_id() != id
     {
         return;
     }
-    cx.global_mut::<Host>().website_owner = Some(id);
+    cx.global_mut::<Host>().link_owner = Some(id);
     cx.spawn(async move |cx| {
         let accepted = cx.update(|cx| {
             let host = cx.global::<Host>();
             if host.closing()
                 || host.windows.get(&WindowKind::About) != Some(&owner)
                 || !owner
-                    .update(cx, |view, _, cx| view.begin_website(cx))
+                    .update(cx, |view, _, cx| view.begin_link(cx))
                     .unwrap_or(false)
             {
-                finish_website(id, false, cx);
+                finish_link(id, None, cx);
                 return false;
             }
             true
@@ -353,30 +420,26 @@ fn open_website(window: &mut Window, cx: &mut App) {
             return;
         }
         let result = cx
-            .background_spawn(async {
-                #[cfg(test)]
-                if tests::wait_for_job("website")? {
-                    return Ok(());
-                }
-                archeion::shell::open_confirmed_http("https://tommymoonn.github.io/archeion/")
-            })
+            .background_spawn(async move { archeion::shell::open_confirmed_http(link.url()) })
             .await;
         if let Err(error) = &result {
-            eprintln!("Could not open the Archeion website: {error}");
+            eprintln!("Could not open {}: {error}", link.url());
         }
         cx.update(|cx| {
-            finish_website(id, result.is_err(), cx);
+            finish_link(id, result.is_err().then_some(link), cx);
         });
     })
     .detach();
 }
 
-fn finish_website(id: WindowId, failed: bool, cx: &mut App) {
+/// Settles the link that was opening. The About window open now shows the
+/// failure only if it is the one that asked.
+fn finish_link(id: WindowId, failed: Option<AboutLink>, cx: &mut App) {
     let host = cx.global_mut::<Host>();
-    host.website_owner = None;
+    host.link_owner = None;
     if let Some(owner) = host.windows.get(&WindowKind::About).copied() {
-        let failed = owner.window_id() == id && failed;
-        let _ = owner.update(cx, |view, _, cx| view.finish_website(failed, cx));
+        let failed = failed.filter(|_| owner.window_id() == id);
+        let _ = owner.update(cx, |view, _, cx| view.finish_link(failed, cx));
     }
 }
 
@@ -406,7 +469,7 @@ fn prepare_main_close(geometry: &Geometry, window: &mut Window, cx: &mut App) ->
     defer_close_for_write(window.window_handle(), cx);
     project_settings(cx);
     let task = cx.background_spawn(async move {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "native-tests"))]
         tests::wait_for_placement_write_permission()?;
         let current = store.snapshot()?;
         if !current.values().remember_window_placement {
@@ -489,7 +552,6 @@ fn check_warm_activation(cx: &App, deadline: Option<Instant>) -> Result<(), Fail
 enum OpenOrigin {
     Cold,
     Warm(Instant),
-    Selection(WindowHandle<HostWindow>),
 }
 
 impl OpenOrigin {
@@ -497,194 +559,95 @@ impl OpenOrigin {
         match self {
             Self::Cold => Ok(()),
             Self::Warm(deadline) => check_warm_activation(cx, Some(deadline)),
-            Self::Selection(owner)
-                if !cx.global::<Host>().closing()
-                    && cx.global::<Host>().windows.get(&WindowKind::ArchiveManager)
-                        == Some(&owner) =>
-            {
-                Ok(())
-            }
-            Self::Selection(_) => Err(Failure::Unavailable),
-        }
-    }
-
-    fn should_focus(self, cx: &mut App) -> bool {
-        match self {
-            Self::Selection(owner) => owner.is_active(cx) == Some(true),
-            _ => true,
         }
     }
 }
 
-fn reuse_reader(identity: FileIdentity, origin: OpenOrigin, cx: &mut App) -> bool {
-    let reader = cx
-        .global::<Host>()
-        .readers
-        .get(&identity)
-        .copied()
-        .flatten();
-    let focus = origin.should_focus(cx);
-    reader.is_some_and(|handle| {
-        handle
-            .update(cx, |_, window, _| {
-                if focus {
-                    window.activate_window();
-                }
-            })
-            .is_ok()
-    })
-}
-
+/// Answers a request from Windows to open an EPUB. The file is checked as
+/// the Reader would check it, so a problem with it is reported as such. This
+/// build has no Reader, so a usable file is reported as unavailable rather
+/// than shown in a placeholder window; L.1 restores the Reader window and its
+/// per-file reuse (SYS-001).
 async fn open_external(
     path: PathBuf,
     origin: OpenOrigin,
     cx: &mut AsyncApp,
 ) -> Result<(), Failure> {
     cx.update(|cx| origin.check(cx))?;
-    let file = cx
-        .background_spawn(async move { ExternalFile::open(path) })
+    cx.background_spawn(async move { ExternalFile::open(path)?.into_publication() })
         .await?;
-    let identity = file.identity;
-    if cx.update(|cx| {
-        origin.check(cx)?;
-        Ok(reuse_reader(identity, origin, cx))
-    })? {
-        return Ok(());
-    }
-    let source = cx
-        .background_spawn(async move {
-            let path = file.path.clone();
-            Ok(StandaloneSource::new(path, file.into_publication()?))
-        })
-        .await?;
-    cx.update(|cx| {
-        origin.check(cx)?;
-        // A selection and an instance request can inspect the same file concurrently.
-        if reuse_reader(identity, origin, cx) {
-            return Ok(());
-        }
-        let title = source.title();
-        let text_scale = cx.global::<Host>().text_scale;
-        let focus = origin.should_focus(cx);
-        cx.global_mut::<Host>().readers.insert(identity, None);
-        let opened = cx.open_window(
-            WindowOptions {
-                focus,
-                ..Default::default()
-            },
-            |window, cx| {
-                window.set_window_title(&title);
-                apply_text_scale(window, text_scale);
-                let changes = cx.global::<Host>().appearance_changes.clone();
-                if let Err(error) = Geometry::install(window, false, None, changes) {
-                    eprintln!("Could not set up the Reader window frame: {error}");
-                }
-                SystemAppearance::refresh(read_system, cx);
-                Appearance::attach(window, cx);
-                track_native_close(window, cx, None);
-                cx.new(|cx| {
-                    HostWindow::new(
-                        WindowContent::Standalone(Box::new(source)),
-                        request_window,
-                        window,
-                        cx,
-                    )
-                })
-            },
-        );
-        let readers = &mut cx.global_mut::<Host>().readers;
-        match opened {
-            Ok(handle) => {
-                readers.insert(identity, Some(handle));
-                if focus {
-                    cx.activate(true);
-                }
-                Ok(())
-            }
-            Err(error) => {
-                readers.remove(&identity);
-                eprintln!("Could not open the standalone Reader window: {error:#}");
-                Err(Failure::Window)
-            }
-        }
-    })
+    Err(Failure::ReaderUnavailable)
 }
 
-fn focus_startup_window(cx: &mut App) -> bool {
+fn focus_startup_window(cx: &mut App) -> Option<Task<bool>> {
     let host = cx.global::<Host>();
     if host.services.is_err() {
-        open(WindowKind::Main, None, cx);
-        return false;
+        if let Some(opened) = open(WindowKind::Main, None, cx) {
+            opened.detach();
+        }
+        return None;
     }
-    let destination =
-        if host.windows.is_empty() || host.windows.contains_key(&WindowKind::ArchiveManager) {
-            WindowKind::ArchiveManager
-        } else {
-            WindowKind::Main
-        };
+    let destination = [WindowKind::Main, WindowKind::ArchiveManager]
+        .into_iter()
+        .find(|kind| host.windows.contains_key(kind) || host.opening.contains(kind))
+        .unwrap_or_else(|| startup_destination(cx));
     open(destination, None, cx)
 }
 
-fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
-    if cx.global::<Host>().closing() {
-        return false;
+/// Opens or activates the window for `kind`. Returns `None` when the host
+/// refuses; otherwise the task resolves to whether the window is open or
+/// pending. A failure settles the host, so dropping the task does not
+/// abandon it.
+fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option<Task<bool>> {
+    let host = cx.global::<Host>();
+    if host.closing() || (kind != WindowKind::Main && host.services.is_err()) {
+        return None;
     }
-    if let Some(handle) = cx.global::<Host>().windows.get(&kind).copied()
+    if host.opening.contains(&kind) {
+        return Some(Task::ready(true));
+    }
+    if let Some(handle) = host.windows.get(&kind).copied()
         && handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
     {
-        return true;
+        return Some(Task::ready(true));
     }
 
-    let host = cx.global::<Host>();
-    let text_scale = host.text_scale;
-    let services = &host.services;
-    let saved = services
-        .as_ref()
-        .ok()
-        .and_then(|services| services.preferences.window_placement);
-    let content = match (kind, services) {
-        (WindowKind::Main, Ok(_)) => WindowContent::Workspace,
-        (WindowKind::Main, Err(_)) => WindowContent::StartupFailed,
-        (WindowKind::Settings, Ok(services)) => WindowContent::Settings {
-            startup: match services.preferences.startup_behavior {
-                StartupBehavior::OpenLastArchive => "Open last archive",
-                StartupBehavior::ShowArchiveManager => "Show Archive Manager",
-            },
-            scan_on_startup: services.preferences.scan_on_startup,
-            remember_placement: services.preferences.remember_window_placement,
-            placement_busy: host.placement_busy || host.placement_prompt,
-            placement_error: host.placement_error,
-            change_window_setting,
-        },
-        (WindowKind::ArchiveManager, Ok(_)) => WindowContent::ArchiveManager {
-            input: file_input::request_file_input,
-            drop_bounds: Default::default(),
-            input_busy: host.file_input_owner.is_some(),
-        },
-        (WindowKind::ThemeManager, Ok(_)) => WindowContent::ThemeManager,
-        (WindowKind::About, Ok(_)) => WindowContent::About {
-            version: env!("CARGO_PKG_VERSION"),
-            open_website,
-            website_busy: host.website_owner.is_some(),
-        },
-        (_, Err(_)) => return false,
+    let text_scale = cx.global::<Host>().text_scale;
+    let (window_bounds, window_min_size) = match utility_size(kind, text_scale) {
+        Some((initial, minimum)) => (
+            Some(WindowBounds::Windowed(Bounds::centered(
+                display_id, initial, cx,
+            ))),
+            Some(minimum),
+        ),
+        None => (None, None),
     };
     let options = WindowOptions {
         display_id,
+        window_bounds,
+        window_min_size,
+        titlebar: application_caption(),
         ..Default::default()
     };
-    let drop_bounds = match &content {
-        WindowContent::ArchiveManager { drop_bounds, .. } => Some(Rc::clone(drop_bounds)),
-        _ => None,
-    };
-    match cx.open_window(options, |window, cx| {
+    let caption = caption(kind);
+    // GPUI builds the window on a later turn. The content reads the host
+    // then, so nothing published in between is lost.
+    let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(kind.title());
-        apply_text_scale(window, text_scale);
+        let host = cx.global::<Host>();
+        apply_text_scale(window, host.text_scale);
         let main = kind == WindowKind::Main;
-        let changes = cx.global::<Host>().appearance_changes.clone();
-        let geometry = match Geometry::install(window, main, saved.filter(|_| main), changes) {
+        let saved = host
+            .services
+            .as_ref()
+            .ok()
+            .and_then(|services| services.preferences.window_placement)
+            .filter(|_| main);
+        let content = window_content(kind, host);
+        let changes = host.appearance_changes.clone();
+        let geometry = match Geometry::install(window, main, caption.maximizable, saved, changes) {
             Ok(geometry) => main.then_some(geometry),
             Err(error) => {
                 eprintln!(
@@ -694,17 +657,146 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
                 None
             }
         };
-        SystemAppearance::refresh(read_system, cx);
+        SystemAppearance::refresh(SystemAppearance::read, cx);
         Appearance::attach(window, cx);
         track_native_close(window, cx, geometry);
-        cx.new(|cx| HostWindow::new(content, request_window, window, cx))
-    }) {
+        cx.new(|cx| HostWindow::new(content, request_window, caption, window, cx))
+    });
+    cx.global_mut::<Host>().opening.insert(kind);
+    let (opened_tx, opened_rx) = async_channel::bounded(1);
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        let open = cx.update(|cx| finish_open(kind, opened, cx));
+        opened_tx.try_send(open).ok();
+    })
+    .detach();
+    Some(cx.spawn(async move |_| opened_rx.recv().await.unwrap_or(false)))
+}
+
+/// The shared title bar replaces the visible Windows caption (LAY-001).
+fn application_caption() -> Option<TitlebarOptions> {
+    Some(TitlebarOptions {
+        appears_transparent: true,
+        ..Default::default()
+    })
+}
+
+/// The caption of each window, as its native frame supports it. The main
+/// window and the larger utilities maximize; Archive Manager and About are
+/// compact utilities that do not, as in the reference (SYS-001, LAY-004).
+fn caption(kind: WindowKind) -> Caption {
+    let (bar, maximizable) = match kind {
+        WindowKind::Main => (TitleBar::Main, true),
+        WindowKind::Settings => (TitleBar::Utility, true),
+        WindowKind::ArchiveManager | WindowKind::About => (TitleBar::Utility, false),
+    };
+    Caption {
+        bar,
+        maximizable,
+        command: caption_command,
+    }
+}
+
+/// Performs an accessible caption button's command as the window's system
+/// menu does, so it has the frame's capabilities and its close handling.
+fn caption_command(command: CaptionCommand, window: &mut Window, _: &mut App) {
+    let command = match command {
+        CaptionCommand::Minimize => SC_MINIMIZE,
+        CaptionCommand::Maximize => SC_MAXIMIZE,
+        CaptionCommand::Restore => SC_RESTORE,
+        CaptionCommand::Close => SC_CLOSE,
+    };
+    if let Err(error) = Geometry::system_command(window, command) {
+        eprintln!("Could not run the caption command: {error}");
+    }
+}
+
+/// The initial and smallest client size of a utility window, in logical
+/// pixels; `None` keeps the platform's default. Each starts at its reference
+/// size, enlarged with Windows text size so its composition still fits; the
+/// frame then fits it to the monitor's work area. Archive Manager starts at
+/// the reference 860 × 620; below its minimum the catalog and task would no
+/// longer fit even stacked with a usable list. Settings holds a single column
+/// of preferences and About its identity above its links (DAM-002, LAY-004,
+/// LAY-015, SET-001).
+fn utility_size(kind: WindowKind, text_scale: f32) -> Option<(Size<Pixels>, Size<Pixels>)> {
+    let scaled = |width: f32, height: f32| size(px(width * text_scale), px(height * text_scale));
+    match kind {
+        WindowKind::ArchiveManager => Some((scaled(860., 620.), size(px(480.), px(420.)))),
+        WindowKind::Settings => Some((scaled(760., 560.), size(px(480.), px(400.)))),
+        WindowKind::About => Some((scaled(520., 600.), size(px(400.), px(440.)))),
+        WindowKind::Main => None,
+    }
+}
+
+/// The content for a new `kind` window. Services never change after startup
+/// and `open` refuses every other window without them, so only Main
+/// presents the startup failure.
+fn window_content(kind: WindowKind, host: &Host) -> WindowContent {
+    let Ok(services) = &host.services else {
+        return WindowContent::StartupFailed;
+    };
+    match kind {
+        WindowKind::Main => WindowContent::Library {
+            archive: archives::presented(&services.archives),
+            freshness: library::freshness(&services.archives),
+            actions: LibraryActions {
+                open: request_window,
+                retry: library::retry,
+                rescan: library::rescan,
+            },
+        },
+        WindowKind::Settings => WindowContent::Settings(SettingsContent {
+            startup: services.preferences.startup_behavior,
+            remember_placement: services.preferences.remember_window_placement,
+            busy: host.placement_busy || host.placement_prompt,
+            error: settings_status(host),
+            change: change_setting,
+        }),
+        WindowKind::ArchiveManager => {
+            WindowContent::ArchiveManager(services.archives.store.clone())
+        }
+        WindowKind::About => WindowContent::About(AboutContent {
+            version: env!("CARGO_PKG_VERSION"),
+            open_link,
+            opening: host.link_owner.is_some(),
+        }),
+    }
+}
+
+/// Applies what changed after GPUI built `handle` and before the host
+/// registered it, which no publication could reach. Returns false when the
+/// window already closed; its close found nothing to retire.
+fn refresh_new_window(handle: WindowHandle<HostWindow>, cx: &mut App) -> bool {
+    let scale = cx.global::<Host>().text_scale;
+    handle
+        .update(cx, |_, window, _| apply_text_scale(window, scale))
+        .is_ok()
+}
+
+fn finish_open(
+    kind: WindowKind,
+    opened: gpui::Result<WindowHandle<HostWindow>>,
+    cx: &mut App,
+) -> bool {
+    cx.global_mut::<Host>().opening.remove(&kind);
+    match opened {
+        Ok(handle) if !refresh_new_window(handle, cx) => {
+            settle(cx);
+            false
+        }
         Ok(handle) => {
-            cx.global_mut::<Host>().windows.insert(kind, handle);
-            if let Some(bounds) = drop_bounds {
-                file_input::track_epub_drop(handle, bounds, cx);
+            let host = cx.global_mut::<Host>();
+            host.windows.insert(kind, handle);
+            host.launched |= kind == WindowKind::Main;
+            if kind == WindowKind::Main {
+                archives::publish_active(cx);
+                library::sync(cx);
             }
-            if kind == WindowKind::Settings && cx.global::<Host>().placement_prompt {
+            if kind == WindowKind::ArchiveManager {
+                archives::attach(handle, cx);
+            }
+            if kind == WindowKind::Settings {
                 project_settings(cx);
             }
             cx.activate(true);
@@ -712,6 +804,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
         }
         Err(error) => {
             eprintln!("Could not open {}: {error:#}", kind.title());
+            settle(cx);
             false
         }
     }
@@ -719,22 +812,22 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> bool {
 
 /// Opens a window that a control or command in `window` asked for. A window
 /// that is closing refuses, so its controls and shortcuts cannot outlive it
-/// (CMD-002). Returns whether the window is open.
+/// (CMD-002). Returns whether the window is open or pending.
 fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) -> bool {
     let retiring = cx
         .global::<Host>()
         .deferred_close
         .as_ref()
         .is_some_and(|close| close.window == window.window_handle());
-    let opened = !retiring && open(kind, window.display(cx).map(|display| display.id()), cx);
-    #[cfg(test)]
-    tests::record_activation(&format!("open-{}", kind.title()));
-    opened
+    !retiring
+        && open(kind, window.display(cx).map(|display| display.id()), cx)
+            .map(Task::detach)
+            .is_some()
 }
 
-fn change_window_setting(action: WindowSetting, cx: &mut App) {
-    #[cfg(test)]
-    tests::record_activation("window-setting");
+/// Commits a change from Settings. One settings write runs at a time, and
+/// Settings shows the saved values once it settles (SET-003).
+fn change_setting(setting: Setting, cx: &mut App) {
     let host = cx.global::<Host>();
     if host.placement_busy || host.placement_prompt {
         return;
@@ -742,15 +835,11 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
     let Ok(services) = &host.services else {
         return;
     };
-    let (remember, change) = match action {
-        WindowSetting::ToggleRemember => {
-            let remember = !services.preferences.remember_window_placement;
-            (
-                remember,
-                PreferenceChange::RememberWindowPlacement(remember),
-            )
-        }
-        WindowSetting::Reset => (false, PreferenceChange::Reset(PreferenceGroup::Window)),
+    let remember = !services.preferences.remember_window_placement;
+    let change = match setting {
+        Setting::Startup(behavior) => PreferenceChange::StartupBehavior(behavior),
+        Setting::ToggleRememberPlacement => PreferenceChange::RememberWindowPlacement(remember),
+        Setting::ResetWindow => PreferenceChange::Reset(PreferenceGroup::Window),
     };
     let store = Arc::clone(&services.store);
     let host = cx.global_mut::<Host>();
@@ -758,7 +847,7 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
     host.placement_error = None;
     cx.defer(project_settings);
     let task = cx.background_spawn(async move {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "native-tests"))]
         tests::wait_for_placement_write_permission()?;
         store.update(change)
     });
@@ -771,12 +860,21 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
             let error = match result {
                 Ok(_) => {
                     if let Ok(services) = &mut host.services {
-                        services.preferences.remember_window_placement = remember;
-                        if !remember {
-                            services.preferences.window_placement = None;
+                        let preferences = &mut services.preferences;
+                        match setting {
+                            Setting::Startup(behavior) => preferences.startup_behavior = behavior,
+                            // Turning placement off also discards the saved
+                            // bounds; a reset restores both defaults.
+                            Setting::ToggleRememberPlacement | Setting::ResetWindow => {
+                                preferences.remember_window_placement =
+                                    remember && setting == Setting::ToggleRememberPlacement;
+                                if !preferences.remember_window_placement {
+                                    preferences.window_placement = None;
+                                }
+                            }
                         }
                     }
-                    if action == WindowSetting::Reset
+                    if setting == Setting::ResetWindow
                         && let Some(main) = host.windows.get(&WindowKind::Main).copied()
                         && let Ok(Err(error)) = main.update(cx, |_, window, _| Geometry::reset(window))
                     {
@@ -787,16 +885,14 @@ fn change_window_setting(action: WindowSetting, cx: &mut App) {
                     }
                 }
                 Err(error) => {
-                    eprintln!("Could not update window settings: {error}");
-                    Some("Could not save window settings. Try again.")
+                    eprintln!("Could not update settings: {error}");
+                    Some("Could not save this setting. Try again.")
                 }
             };
             cx.global_mut::<Host>().placement_error = error;
             project_settings(cx);
             complete_pending_close(cx, saved);
             quit_if_settled(cx);
-            #[cfg(test)]
-            tests::record_placement_write_completion();
         });
     }).detach();
 }
@@ -825,7 +921,7 @@ fn complete_pending_close(cx: &mut App, saved: bool) {
         let _ = owner.update(cx, |_, window, cx| {
             let notice = window.prompt(
                 gpui::PromptLevel::Warning,
-                "Could not save window settings",
+                "Could not save settings",
                 Some("Archeion is still open. Open Settings to try again."),
                 &[gpui::PromptButton::Ok("OK".into())],
                 cx,
@@ -849,11 +945,7 @@ fn defer_close_for_write(window: AnyWindowHandle, cx: &mut App) {
     {
         return;
     }
-    #[cfg(test)]
-    let wait = tests::close_write_wait(CLOSE_WRITE_WAIT);
-    #[cfg(not(test))]
-    let wait = CLOSE_WRITE_WAIT;
-    let deadline = cx.background_executor().timer(wait);
+    let deadline = cx.background_executor().timer(CLOSE_WRITE_WAIT);
     let task = cx.spawn(async move |cx| {
         deadline.await;
         cx.update(|cx| {
@@ -862,7 +954,7 @@ fn defer_close_for_write(window: AnyWindowHandle, cx: &mut App) {
             let _ = window.update(cx, |_, window, cx| {
                 let notice = window.prompt(
                     gpui::PromptLevel::Warning,
-                    "Archeion is still saving window settings",
+                    "Archeion is still saving settings",
                     Some("Wait for the save to finish, then close Archeion again."),
                     &[gpui::PromptButton::Ok("OK".into())],
                     cx,
@@ -881,21 +973,28 @@ fn defer_close_for_write(window: AnyWindowHandle, cx: &mut App) {
     });
 }
 
+/// What Settings reports about the last change or the pending placement
+/// message.
+fn settings_status(host: &Host) -> Option<&'static str> {
+    if host.placement_prompt {
+        Some("Dismiss the window placement message to change these settings.")
+    } else {
+        host.placement_error
+    }
+}
+
 fn project_settings(cx: &mut App) {
     let host = cx.global::<Host>();
     if let Some(settings) = host.windows.get(&WindowKind::Settings).copied()
         && let Ok(services) = &host.services
     {
+        let startup = services.preferences.startup_behavior;
         let remember = services.preferences.remember_window_placement;
         let busy = host.placement_busy || host.placement_prompt;
-        let status = if host.placement_prompt {
-            Some("Dismiss the window placement message to change these settings.")
-        } else {
-            host.placement_error
-        };
+        let status = settings_status(host);
         settings
             .update(cx, |view, _, cx| {
-                view.set_placement_settings(remember, busy, status, cx)
+                view.set_settings(startup, remember, busy, status, cx)
             })
             .ok();
     }

@@ -21,8 +21,11 @@ export function checkGate(needs) {
     console.log(`${job}: ${result}`);
     if (result !== "success") throw new Error(`CI validation job did not succeed: ${job}`);
   }
-  if (needs["native-windows-smoke"].outputs?.startup_smoke !== "passed")
+  const native = needs["native-windows-smoke"].outputs;
+  if (native?.startup_smoke !== "passed")
     throw new Error("Native Windows startup smoke did not report a passing execution");
+  if (native.native_integration !== "passed")
+    throw new Error("Native Windows integration suite did not report a passing execution");
 }
 
 export function checkTestReport(runner, report) {

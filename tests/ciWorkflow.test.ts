@@ -20,6 +20,7 @@ const tauriConfig = JSON.parse(read("src-tauri/tauri.conf.json")) as {
   build: { beforeBuildCommand: string };
 };
 const smokeJob = "native-windows-smoke";
+const verifyScript = "pwsh -NoProfile -File scripts/verify-native.ps1";
 
 function jobSource(id: string) {
   const jobs = workflowJobs.split(/^ {2}[\w-]+:\n/gm);
@@ -32,7 +33,10 @@ function passingNeeds() {
   return Object.fromEntries(
     requiredJobs.map((job) => [
       job,
-      { result: "success", outputs: job === smokeJob ? { startup_smoke: "passed" } : {} },
+      {
+        result: "success",
+        outputs: job === smokeJob ? { startup_smoke: "passed", native_integration: "passed" } : {},
+      },
     ]),
   );
 }
@@ -74,23 +78,46 @@ describe("CI workflow contract", () => {
     for (const job of requiredJobs) expect(jobSource(job)).not.toMatch(/^ {4}(if|needs):/m);
   });
 
-  it("runs the shared Windows verification and carries evidence from the executed smoke", () => {
-    const script = "pwsh -NoProfile -File scripts/verify-native.ps1";
+  it("runs the shared Windows verification and carries evidence from both native suites", () => {
     for (const [jobId, scope] of [
       ["native-checks", "Workspace"],
       ["native-independent", "Independent"],
-      [smokeJob, "WindowsSmoke"],
     ]) {
       const job = jobSource(jobId);
       expect(job).toContain("runs-on: windows-latest");
-      expect(job).toContain(`shell: pwsh\n        run: ${script} -Scope ${scope}`);
+      expect(job).toContain(`shell: pwsh\n        run: ${verifyScript} -Scope ${scope}`);
     }
-    const smoke = jobSource(smokeJob);
-    expect(smoke).toContain("startup_smoke: ${{ steps.smoke.outputs.startup_smoke }}");
-    expect(smoke).toContain(
-      `id: smoke\n        shell: pwsh\n        run: ${script} -Scope WindowsSmoke`,
+    const native = jobSource(smokeJob);
+    expect(native).toContain("runs-on: windows-latest");
+    expect(native).toContain("startup_smoke: ${{ steps.smoke.outputs.startup_smoke }}");
+    expect(native).toContain("native_integration: ${{ steps.native.outputs.native_integration }}");
+    const smoke = native.indexOf(
+      `id: smoke\n        shell: pwsh\n        run: ${verifyScript} -Scope Smoke`,
     );
-    expect(read("justfile")).toContain(`verify:\n    ${script}; exit $LASTEXITCODE`);
+    const suite = native.indexOf(
+      `id: native\n        shell: pwsh\n        run: ${verifyScript} -Scope Native`,
+    );
+    expect(smoke).toBeGreaterThanOrEqual(0);
+    expect(suite).toBeGreaterThan(smoke);
+  });
+
+  it("keeps routine recipes non-interactive and runs the native suites only when named", () => {
+    const justfile = read("justfile");
+    const recipe = (name: string) => {
+      const body = justfile.split(`\n${name}:\n`)[1];
+      if (body === undefined) throw new Error(`Missing just recipe: ${name}`);
+      return body.split("\n\n")[0].trimEnd();
+    };
+    expect(recipe("test")).toBe("    cargo test --locked --workspace; exit $LASTEXITCODE");
+    expect(recipe("verify")).toBe(`    ${verifyScript}; exit $LASTEXITCODE`);
+    expect(recipe("verify-offline")).toBe(`    ${verifyScript} -Offline; exit $LASTEXITCODE`);
+    expect(recipe("smoke")).toBe(`    ${verifyScript} -Scope Smoke; exit $LASTEXITCODE`);
+    expect(recipe("test-native")).toBe(`    ${verifyScript} -Scope Native; exit $LASTEXITCODE`);
+    expect(read("scripts/verify-native.ps1")).toContain("[string] $Scope = 'Routine',");
+    // Default Cargo discovery compiles the interactive host suite only when its feature is named.
+    const manifest = read("crates/archeion/Cargo.toml");
+    expect(manifest).toMatch(/^native-tests = \[\]$/m);
+    expect(manifest).not.toMatch(/^default = .*native-tests/m);
   });
 
   it("verifies the website artifact before testing its production browser contracts", () => {
@@ -252,16 +279,17 @@ describe("CI Gate result check", () => {
     );
   });
 
-  it.each([{}, { startup_smoke: "0" }, { startup_smoke: "flaky" }])(
-    "fails a successful Windows smoke job without passing evidence %j",
-    (outputs) => {
-      const result = runGate({ ...passingNeeds(), [smokeJob]: { result: "success", outputs } });
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(
-        "Native Windows startup smoke did not report a passing execution",
-      );
-    },
-  );
+  it.each([
+    [{ native_integration: "passed" }, "startup smoke"],
+    [{ startup_smoke: "0", native_integration: "passed" }, "startup smoke"],
+    [{ startup_smoke: "flaky", native_integration: "passed" }, "startup smoke"],
+    [{ startup_smoke: "passed" }, "integration suite"],
+    [{ startup_smoke: "passed", native_integration: "skipped" }, "integration suite"],
+  ])("fails a successful native Windows job without passing evidence %j", (outputs, suite) => {
+    const result = runGate({ ...passingNeeds(), [smokeJob]: { result: "success", outputs } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`Native Windows ${suite} did not report a passing execution`);
+  });
 });
 
 describe("CI test report checks", () => {

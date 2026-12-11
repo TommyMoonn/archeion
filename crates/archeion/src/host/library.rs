@@ -1,0 +1,623 @@
+//! The host's Library readiness owner: it reconciles an archive's books
+//! with its catalog off the UI thread and publishes the accepted snapshot
+//! to the Library (ARC-012, ARC-013, BE-009, STATE-008, STATE-011,
+//! STATE-050).
+//!
+//! Every reconciliation goes through here. A request for an archive that is
+//! already being reconciled joins that work instead of starting another. A
+//! result is published only for the archive and folder it was started for,
+//! and work that nothing waits for any more is cancelled, so a retired
+//! archive never publishes late counts.
+//!
+//! While live refresh is on, the presented archive is watched. The watch
+//! starts with a reconciliation, before discovery, so a change the scan
+//! misses is still reported. A reported change, including one lost to an
+//! overflow, reconciles the whole archive after the current work. A watch
+//! that stops is reported with a manual rescan and is not restarted
+//! silently. An archive that is still being opened is watched too; a change
+//! reported before it is presented reconciles it once it is (ARC-014).
+//!
+//! A refresh that fails keeps the accepted snapshot and is reported as such
+//! until a later reconciliation succeeds (STATE-037). App-initiated changes
+//! publish through [`reconcile_again`], whose scan starts after the change
+//! (ST-015).
+
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use domain::{
+    archive_registry::ArchiveId,
+    archive_scan::ScanError,
+    archive_watch::ArchiveWatch,
+    book_catalog::{BookCatalog, PublishError, Reconciliation},
+    operation_targets::ArchiveTargets,
+};
+use gpui::{App, AppContext};
+use views::{
+    archive_manager::ActiveArchive,
+    library::{Freshness, Library, LibraryProblem},
+};
+
+use super::{Host, archives::publish_active, quit_if_settled};
+
+#[cfg(test)]
+mod tests;
+
+/// How often a scan is repeated when the catalog changed while it ran.
+const STALE_ATTEMPTS: usize = 3;
+/// How long reported changes gather before they are reconciled together.
+/// A copy or a burst of moves is then one reconciliation, and a stream of
+/// changes reconciles at most once per interval and scan.
+const GATHER: Duration = Duration::from_millis(250);
+
+pub(super) type Outcome = Result<Arc<Reconciliation>, Unready>;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Unready {
+    Problem(LibraryProblem),
+    /// Nothing waits for the result any more, or Archeion is exiting.
+    Cancelled,
+}
+
+/// What a reconciliation describes: one registered archive at one folder.
+/// Locating an archive's folder again is a new scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Scope {
+    id: ArchiveId,
+    root: PathBuf,
+}
+
+impl Scope {
+    fn of(archive: &ActiveArchive) -> Self {
+        Self {
+            id: archive.id,
+            root: archive.root.clone(),
+        }
+    }
+}
+
+struct Scan {
+    scope: Scope,
+    cancel: Arc<AtomicBool>,
+    /// Requests besides the presented Library's that wait for the result.
+    waiters: Vec<async_channel::Sender<Outcome>>,
+    /// The archive changed after this work started: reconcile it again.
+    again: bool,
+    /// Requests that wait for the repeated reconciliation, since this one
+    /// may have listed the archive before their change.
+    followers: Vec<async_channel::Sender<Outcome>>,
+}
+
+impl Scan {
+    /// Whether this is uncancelled work for `scope`, which a request can
+    /// join. Cancelled work still settles, but never publishes.
+    fn current(&self, scope: &Scope) -> bool {
+        self.scope == *scope && !self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+/// The reconciliations in progress.
+#[derive(Default)]
+pub(super) struct Scans(Vec<Scan>);
+
+/// Live refresh of one archive (ARC-013). The watch reports changes only;
+/// the Library's snapshot stays with this owner.
+pub(super) struct Watching {
+    scope: Scope,
+    /// The watch and the wakes for its news. `None` once live refresh
+    /// stopped: the Library reports it until a manual rescan.
+    live: Option<(ArchiveWatch, async_channel::Receiver<()>)>,
+    /// Requests that wait to present the archive, such as opening it from
+    /// Archive Manager. The watch is kept for them until they settle.
+    holders: Vec<async_channel::Sender<Outcome>>,
+    /// The watch reported a change while the archive was not presented, so
+    /// the snapshot a holder received may predate it.
+    behind: bool,
+}
+
+/// Whether the presented snapshot still follows the archive's folder
+/// (ARC-013, STATE-037). A failed refresh says more than a stopped watch,
+/// which usually accompanies it.
+pub(super) fn freshness(archives: &super::archives::Archives) -> Freshness {
+    match archives.refresh_failed {
+        Some(problem) => Freshness::RefreshFailed(problem),
+        None if paused(archives) => Freshness::Paused,
+        None => Freshness::Current,
+    }
+}
+
+/// Whether live refresh of the presented archive stopped.
+fn paused(archives: &super::archives::Archives) -> bool {
+    archives.watching.as_ref().is_some_and(|watching| {
+        watching.live.is_none()
+            && archives.active.as_ref().map(Scope::of).as_ref() == Some(&watching.scope)
+    })
+}
+
+impl Scans {
+    /// Cancels every reconciliation, as when Archeion exits.
+    pub(super) fn cancel_all(&self) {
+        for scan in &self.0 {
+            scan.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Reconciles `archive` for a request that waits for the result, such as
+/// opening it from Archive Manager. Joins the reconciliation already running
+/// for the same scope. The work is cancelled when the receiver is dropped,
+/// unless the Library presents the archive.
+pub(super) fn reconcile(archive: &ActiveArchive, cx: &mut App) -> async_channel::Receiver<Outcome> {
+    let (sender, receiver) = async_channel::bounded(1);
+    let scope = Scope::of(archive);
+    let Some(scans) = scans(cx) else {
+        return receiver;
+    };
+    match scans.0.iter_mut().find(|scan| scan.current(&scope)) {
+        Some(scan) => scan.waiters.push(sender),
+        None => start(scope, vec![sender], cx),
+    }
+    receiver
+}
+
+/// Starts preparing the presented archive's Library when Main shows it and
+/// it has no snapshot, keeps it watched while live refresh is on, and
+/// cancels work and watches that nothing needs any more (RT-013).
+pub(super) fn sync(cx: &mut App) {
+    let host = cx.global_mut::<Host>();
+    let main_open = host.windows.contains_key(&views::WindowKind::Main);
+    let closing = host.closing();
+    let Ok(services) = &mut host.services else {
+        return;
+    };
+    let live = needs_watch(services.preferences.live_watcher, closing, main_open, false);
+    let archives = &mut services.archives;
+    let presented = archives.active.as_ref().map(Scope::of);
+    for scan in &archives.scans.0 {
+        let wanted = presented.as_ref() == Some(&scan.scope)
+            || scan.waiters.iter().any(|waiter| !waiter.is_closed());
+        if !wanted {
+            scan.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+    let failed = matches!(archives.library, Library::Failed(_));
+    let preference = services.preferences.live_watcher;
+    if archives.watching.as_ref().is_some_and(|watching| {
+        let shown = presented.as_ref() == Some(&watching.scope);
+        let held = watching.holders.iter().any(|holder| !holder.is_closed());
+        !needs_watch(preference, closing, main_open && shown, held) || (shown && failed)
+    }) {
+        archives.watching = None;
+    }
+    let Some(scope) = presented else {
+        return;
+    };
+    if !main_open || closing {
+        return;
+    }
+    // A change reported while the archive was being opened may be missing
+    // from the snapshot it was opened with.
+    if let Some(watching) = archives
+        .watching
+        .as_mut()
+        .filter(|watching| watching.scope == scope && watching.behind)
+    {
+        watching.behind = false;
+        refresh(scope, None, cx);
+        return;
+    }
+    if archives.scans.0.iter().any(|scan| scan.current(&scope)) {
+        return;
+    }
+    // A snapshot that is not watched may be out of date: refresh it as the
+    // watch starts.
+    let unwatched = live && archives.watching.is_none();
+    let begin = match archives.library {
+        Library::Pending => true,
+        Library::Ready(_) => unwatched,
+        Library::Failed(_) => false,
+    };
+    if begin {
+        start(scope, Vec::new(), cx);
+    }
+}
+
+/// Whether an archive needs a watch: live refresh is on, Archeion is not
+/// closing, and Main presents the archive or a pending request will
+/// present it (RT-013).
+fn needs_watch(preference: bool, closing: bool, shown: bool, held: bool) -> bool {
+    preference && !closing && (shown || held)
+}
+
+/// Reconciles the archive again, as for a reported change. Work already
+/// running for it is repeated once it finishes, since it may have listed the
+/// changed folder before the change; `follower` waits for that repetition.
+fn refresh(scope: Scope, follower: Option<async_channel::Sender<Outcome>>, cx: &mut App) {
+    let Some(scans) = scans(cx) else {
+        // Archeion is exiting.
+        if let Some(follower) = follower {
+            let _ = follower.try_send(Err(Unready::Cancelled));
+        }
+        return;
+    };
+    match scans.0.iter_mut().find(|scan| scan.current(&scope)) {
+        Some(scan) => {
+            scan.again = true;
+            scan.followers.extend(follower);
+        }
+        None => start(scope, follower.into_iter().collect(), cx),
+    }
+}
+
+/// Reconciles the presented `archive` with a scan that starts after this
+/// call, so its snapshot includes a change already made to the folder or
+/// catalog, as by a rescan or an app-initiated move (ARC-014, ST-015).
+///
+/// Returns `None`, and does nothing, unless the Library presents `archive`:
+/// a stale selection never refreshes another archive (BE-002). The result
+/// is the reconciliation's outcome. A `Problem` means the change stands but
+/// the Library still shows its previous snapshot and reports the failed
+/// refresh; `Cancelled` means the archive was retired or Archeion is
+/// exiting. A snapshot is presented only while the Library still presents
+/// `archive`; a waiter for the same scan may receive it after a switch.
+pub(super) fn reconcile_again(
+    archive: &ActiveArchive,
+    cx: &mut App,
+) -> Option<async_channel::Receiver<Outcome>> {
+    let scope = Scope::of(archive);
+    let services = cx.global::<Host>().services.as_ref().ok()?;
+    if services.archives.active.as_ref().map(Scope::of) != Some(scope.clone()) {
+        return None;
+    }
+    let (sender, receiver) = async_channel::bounded(1);
+    refresh(scope, Some(sender), cx);
+    Some(receiver)
+}
+
+/// Reconciles the presented archive at the user's request, restarting
+/// watching that stopped (ARC-013).
+pub(super) fn rescan(_: &mut gpui::Window, cx: &mut App) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    let archives = &mut services.archives;
+    let Some(active) = archives.active.clone() else {
+        return;
+    };
+    if paused(archives) {
+        archives.watching = None;
+        publish_active(cx);
+    }
+    // The user sees the outcome in the Library, not through the request.
+    let _ = reconcile_again(&active, cx);
+}
+
+/// Prepares a failed Library again (ARC-012).
+pub(super) fn retry(_: &mut gpui::Window, cx: &mut App) {
+    if let Ok(services) = &mut cx.global_mut::<Host>().services
+        && matches!(services.archives.library, Library::Failed(_))
+    {
+        services.archives.library = Library::Pending;
+        services.archives.watching = None;
+        publish_active(cx);
+        sync(cx);
+    }
+}
+
+fn scans(cx: &mut App) -> Option<&mut Scans> {
+    let host = cx.global_mut::<Host>();
+    if host.closing() {
+        return None;
+    }
+    host.services
+        .as_mut()
+        .ok()
+        .map(|services| &mut services.archives.scans)
+}
+
+fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut App) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let host = cx.global_mut::<Host>();
+    let Ok(services) = &mut host.services else {
+        return;
+    };
+    // An archive without a watch starts one with this work.
+    let watch = services.preferences.live_watcher
+        && !services
+            .archives
+            .watching
+            .as_ref()
+            .is_some_and(|watching| watching.scope == scope);
+    let (wake, woken) = async_channel::bounded(1);
+    services.archives.scans.0.push(Scan {
+        scope: scope.clone(),
+        cancel: Arc::clone(&cancel),
+        waiters,
+        again: false,
+        followers: Vec::new(),
+    });
+    // The process waits for the catalog to settle before it exits.
+    host.archive_work += 1;
+    let root = scope.root.clone();
+    let work = cx.background_spawn({
+        let cancel = Arc::clone(&cancel);
+        async move {
+            // A full channel already holds a wake for the same news.
+            let wake = watch.then_some(move || {
+                let _ = wake.try_send(());
+            });
+            prepare(&root, &cancel, wake)
+        }
+    });
+    cx.spawn(async move |cx| {
+        let (outcome, watch) = work.await;
+        cx.update(|cx| settle(&cancel, outcome, watch.map(|watch| (watch, woken)), cx));
+    })
+    .detach();
+}
+
+/// Reconciles the archive at `root` with its catalog, first starting a watch
+/// that calls `wake` if one is requested.
+fn prepare(
+    root: &Path,
+    cancel: &AtomicBool,
+    wake: Option<impl Fn() + Send + 'static>,
+) -> (Outcome, Option<io::Result<ArchiveWatch>>) {
+    let targets = ArchiveTargets::open(root);
+    let watch = wake.map(|wake| match &targets {
+        Ok(targets) => ArchiveWatch::start(targets, wake),
+        Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
+    });
+    let outcome = match targets {
+        Ok(_) => reconcile_catalog(root, cancel),
+        Err(error) => failed(LibraryProblem::Folder, &error),
+    };
+    (outcome, watch)
+}
+
+fn failed(problem: LibraryProblem, error: &dyn std::fmt::Display) -> Outcome {
+    eprintln!("Could not prepare the Library: {error}");
+    Err(Unready::Problem(problem))
+}
+
+fn reconcile_catalog(root: &Path, cancel: &AtomicBool) -> Outcome {
+    let catalog = match BookCatalog::open(root) {
+        Ok(catalog) => catalog,
+        Err(error) => return failed(LibraryProblem::Data, &error),
+    };
+    for _ in 0..STALE_ATTEMPTS {
+        let since = match catalog.generation() {
+            Ok(since) => since,
+            Err(error) => return failed(LibraryProblem::Data, &error),
+        };
+        let scan = match catalog.scan(cancel) {
+            Ok(scan) => scan,
+            Err(ScanError::Cancelled) => return Err(Unready::Cancelled),
+            Err(error @ ScanError::Unavailable(_)) => {
+                return failed(LibraryProblem::Folder, &error);
+            }
+        };
+        for warning in &scan.cache_warnings {
+            eprintln!("Archive cache warning: {warning:?}");
+        }
+        // Work retired by now is not published; a later cancel only keeps
+        // its result from being shown.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Unready::Cancelled);
+        }
+        match catalog.publish(since, scan, now_ms()) {
+            Ok(reconciliation) => return Ok(Arc::new(reconciliation)),
+            // Another change to the catalog finished first: scan again.
+            Err(PublishError::Stale) => {}
+            Err(error @ PublishError::Storage(_)) => {
+                return failed(LibraryProblem::Data, &error);
+            }
+        }
+    }
+    failed(
+        LibraryProblem::Data,
+        &"the book catalog kept changing during the scan",
+    )
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+type StartedWatch = (io::Result<ArchiveWatch>, async_channel::Receiver<()>);
+
+/// Delivers a finished reconciliation to its waiters and, if the Library
+/// still presents its scope, to the Library.
+fn settle(cancel: &Arc<AtomicBool>, outcome: Outcome, watch: Option<StartedWatch>, cx: &mut App) {
+    cx.global_mut::<Host>().archive_work -= 1;
+    deliver(cancel, outcome, watch, cx);
+    quit_if_settled(cx);
+}
+
+fn deliver(cancel: &Arc<AtomicBool>, outcome: Outcome, watch: Option<StartedWatch>, cx: &mut App) {
+    let host = cx.global_mut::<Host>();
+    let closing = host.closing();
+    let main_open = host.windows.contains_key(&views::WindowKind::Main);
+    let Ok(services) = &mut host.services else {
+        return;
+    };
+    let live_preference = services.preferences.live_watcher;
+    let archives = &mut services.archives;
+    let Some(index) = archives
+        .scans
+        .0
+        .iter()
+        .position(|scan| Arc::ptr_eq(&scan.cancel, cancel))
+    else {
+        return;
+    };
+    let scan = archives.scans.0.swap_remove(index);
+    // A cancelled scan's result is never current, even if it completed.
+    let outcome = if cancel.load(Ordering::Relaxed) {
+        Err(Unready::Cancelled)
+    } else {
+        outcome
+    };
+    for waiter in &scan.waiters {
+        let _ = waiter.try_send(outcome.clone());
+    }
+    let presented = archives.active.as_ref().map(Scope::of) == Some(scan.scope.clone());
+    if presented {
+        match &outcome {
+            Ok(snapshot) => {
+                archives.library = Library::Ready(Arc::clone(snapshot));
+                archives.refresh_failed = None;
+            }
+            // A refresh that fails keeps the archive's accepted snapshot
+            // and says that it may be out of date (STATE-037).
+            Err(Unready::Problem(problem)) => {
+                if matches!(archives.library, Library::Ready(_)) {
+                    archives.refresh_failed = Some(*problem);
+                } else {
+                    archives.library = Library::Failed(*problem);
+                }
+            }
+            Err(Unready::Cancelled) => {}
+        }
+    }
+    let holders: Vec<_> = scan
+        .waiters
+        .iter()
+        .filter(|waiter| !waiter.is_closed())
+        .cloned()
+        .collect();
+    let watched = archives
+        .watching
+        .as_ref()
+        .is_some_and(|watching| watching.scope == scan.scope);
+    // A refresh that fails leaves the snapshot behind the folder: live
+    // refresh stops and is reported, so the user can rescan.
+    let behind = presented
+        && matches!(archives.library, Library::Ready(_))
+        && matches!(outcome, Err(Unready::Problem(_)));
+    let state = match (watch, &outcome) {
+        _ if behind => Some(None),
+        (Some(_), _) if watched => None,
+        (Some((Ok(watch), woken)), Ok(_)) => Some(Some((watch, woken))),
+        (Some((Err(error), _)), Ok(_)) => {
+            eprintln!("Live refresh is unavailable for this archive: {error}");
+            Some(None)
+        }
+        _ => None,
+    };
+    if let Some(live) = state
+        && needs_watch(
+            live_preference,
+            closing,
+            main_open && presented,
+            !holders.is_empty(),
+        )
+    {
+        if let Some((_, woken)) = &live {
+            listen(scan.scope.clone(), woken.clone(), cx);
+        }
+        if let Ok(services) = &mut cx.global_mut::<Host>().services {
+            services.archives.watching = Some(Watching {
+                scope: scan.scope.clone(),
+                live,
+                holders,
+                behind: false,
+            });
+        }
+    }
+    if presented {
+        publish_active(cx);
+    } else if scan.again
+        && let Ok(services) = &mut cx.global_mut::<Host>().services
+        && let Some(watching) = services
+            .archives
+            .watching
+            .as_mut()
+            .filter(|watching| watching.scope == scan.scope)
+    {
+        // A request still opening the archive received a snapshot that may
+        // predate a change; reconcile it once it is presented.
+        watching.behind = true;
+    }
+    // Only the presented archive is reconciled again. Followers of work
+    // that is retired or not repeated settle as cancelled.
+    let cancelled = matches!(outcome, Err(Unready::Cancelled));
+    if scan.again && presented && !closing && !cancelled {
+        start(scan.scope, scan.followers, cx);
+    } else {
+        for follower in &scan.followers {
+            let _ = follower.try_send(Err(Unready::Cancelled));
+        }
+    }
+    // Work that settled without a watch may leave the presented archive
+    // unwatched: watch it again.
+    sync(cx);
+}
+
+/// Reconciles the watched archive when its watch has news, after letting
+/// changes gather.
+fn listen(scope: Scope, woken: async_channel::Receiver<()>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        // The channel closes when the watch is dropped.
+        while woken.recv().await.is_ok() {
+            cx.background_executor().timer(GATHER).await;
+            cx.update(|cx| observe(&scope, &woken, cx));
+        }
+    })
+    .detach();
+}
+
+fn observe(scope: &Scope, woken: &async_channel::Receiver<()>, cx: &mut App) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    let presented = services.archives.active.as_ref().map(Scope::of).as_ref() == Some(scope);
+    let Some(watching) = services
+        .archives
+        .watching
+        .as_mut()
+        .filter(|watching| watching.scope == *scope)
+    else {
+        return;
+    };
+    let Some((watch, _)) = watching
+        .live
+        .as_ref()
+        .filter(|(_, current)| current.same_channel(woken))
+    else {
+        return;
+    };
+    let observed = watch.take();
+    if observed.overflowed {
+        eprintln!("Live refresh missed changes; reconciling the whole archive");
+    }
+    let interrupted = observed.interrupted.is_some();
+    if let Some(error) = observed.interrupted {
+        eprintln!("Live refresh stopped: {error}");
+        watching.live = None;
+    }
+    // Changes made before watching stopped are reconciled too. An archive
+    // that is still being opened is reconciled once it is presented.
+    let changed = observed.changed || interrupted;
+    if !presented {
+        watching.behind |= changed;
+        return;
+    }
+    if interrupted {
+        publish_active(cx);
+    }
+    if changed && !cx.global::<Host>().closing() {
+        refresh(scope.clone(), None, cx);
+    }
+}

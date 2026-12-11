@@ -7,7 +7,9 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, ElementId, Window};
+use gpui::{App, Div, ElementId, Styled, Window, px};
+
+use crate::Theme;
 
 /// Fast control and surface transitions, such as a popup's entry.
 pub(crate) const FAST: Duration = Duration::from_millis(120);
@@ -15,6 +17,8 @@ pub(crate) const FAST: Duration = Duration::from_millis(120);
 pub(crate) const STANDARD: Duration = Duration::from_millis(150);
 /// Dialog entry, the shared backdrop and tooltips.
 pub(crate) const EMPHASIZED: Duration = Duration::from_millis(180);
+/// One page of a task replacing another.
+const PAGE: Duration = Duration::from_millis(160);
 
 /// A value moving toward a target over a duration. A new target starts
 /// from the value currently shown, so an interrupted or reversed transition
@@ -123,6 +127,25 @@ pub(crate) fn entry(opened: Instant, duration: Duration, animate: bool, window: 
         window.request_animation_frame();
     }
     tween.value(now)
+}
+
+/// A page that replaced another in the same region at `turned`: it fades
+/// in from a small offset on the side it travels from, forward from the
+/// right and back from the left. Without motion, or once settled, it simply
+/// stands in place.
+pub fn page_entry(
+    page: Div,
+    turned: Option<(Instant, bool)>,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    const OFFSET: f32 = 6.;
+    let Some((turned, forward)) = turned else {
+        return page;
+    };
+    let shown = entry(turned, PAGE, theme.animate, window);
+    let rest = (1. - shown) * if forward { OFFSET } else { -OFFSET };
+    page.relative().left(px(rest)).opacity(shown)
 }
 
 #[cfg(test)]

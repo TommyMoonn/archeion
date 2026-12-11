@@ -10,12 +10,12 @@ for the Tauri reference. The root [README](../README.md) describes the product. 
 ## Native GPUI workspace
 
 Build the native workspace on Windows x64 with the `x86_64-pc-windows-msvc`
-Rust host and target. The root `rust-toolchain.toml` selects Rust 1.98.1
+Rust host and target. The root `rust-toolchain.toml` selects Rust 1.100.0
 with Cargo, rustfmt, and Clippy. Install Rust through rustup and prepare the
 selected toolchain from the repository root.
 
 ```powershell
-rustup toolchain install 1.98.1-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
 ```
 
 Install the **Desktop development with C++** workload with the MSVC x64
@@ -41,42 +41,105 @@ Native build outputs default to the root `target/`. The legacy Tauri reference
 and supplied Reader spike have their own Cargo workspaces, lockfiles, toolchain
 files, and build output directories. Use the commands below for GPUI work.
 
-| Command                 | Purpose                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------- |
-| `just` or `just --list` | List recipes.                                                                 |
-| `just run`              | Build and launch the native application in development mode.                  |
-| `just gallery`          | Open the shared `ui` component gallery with mock data.                        |
-| `just build`            | Build the native workspace.                                                   |
-| `just build-release`    | Build the optimized Windows x64 executable.                                   |
-| `just fmt`              | Format the native workspace.                                                  |
-| `just fmt-check`        | Check formatting without writing changes.                                     |
-| `just check`            | Check compilation of all native targets.                                      |
-| `just lint`             | Run Clippy for all native targets and fail on warnings.                       |
-| `just test`             | Run the native workspace tests.                                               |
-| `just verify`           | Run the complete native gate used by CI, including the Windows startup smoke. |
-| `just verify-offline`   | Run the same gate offline with prepared tools and frozen Cargo resolution.    |
+| Command                 | Purpose                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| `just` or `just --list` | List recipes.                                                                          |
+| `just run`              | Build and launch the native application in development mode.                           |
+| `just gallery`          | Open the shared `ui` component gallery with mock data.                                 |
+| `just build`            | Build the native workspace.                                                            |
+| `just build-release`    | Build the optimized Windows x64 executable.                                            |
+| `just fmt`              | Format the native workspace.                                                           |
+| `just fmt-check`        | Check formatting without writing changes.                                              |
+| `just check`            | Check compilation of all native targets, including the interactive host suite.         |
+| `just lint`             | Run Clippy for all native targets and the interactive host suite; fail on warnings.    |
+| `just test`             | Run the non-interactive native workspace tests.                                        |
+| `just verify`           | Run the routine native gate used by CI. It opens no windows.                           |
+| `just verify-offline`   | Run the same routine gate offline with prepared tools and frozen Cargo resolution.     |
+| `just smoke`            | Run the real-window process, activation and shutdown smoke. Needs an isolated session. |
+| `just test-native`      | Run the real-window native integration suite. Needs an isolated session.               |
 
 The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
 Both use the root toolchain and the Windows x64 target with the same Cargo
-features and locked dependency resolution. Use a Windows desktop session for
-the startup smoke. It builds and hashes the production release executable, then
-drives an optimized host harness with a disposable preference store and instance
-identity. The smoke verifies single-instance startup, standalone EPUB
-activation, and shutdown with real windows.
+features and locked dependency resolution.
 
-For focused runs, append one of the CI scopes to the direct command.
+### Routine and interactive verification
 
-| Scope          | Verification                                                                                                                                                               |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Workspace`    | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied, the [routine loading check](#routine-loading-check), and `ui` tests. |
-| `Independent`  | Compile `domain` and `epub` in separate Cargo invocations, including their test targets.                                                                                   |
-| `WindowsSmoke` | Locked release build, optimized real-window startup and shutdown tests in a disposable profile, and the required intermediate-state probes.                                |
+`just test`, `just verify`, `just verify-offline` and a plain
+`cargo test --locked --workspace` are routine. They open no windows, never take
+foreground focus or inject input, and can run while you use the machine.
+
+Choose checks from what a change touches and what it could break:
+
+- For an ordinary change, run the affected packages' tests, such as
+  `cargo test --locked -p domain --test archive_scan`, with
+  `cargo fmt --all --check` and Clippy for the changed packages. Add
+  `cargo clippy --locked -p archeion --all-targets --features native-tests -- -D warnings`
+  when the change touches the host or its real-window tests.
+- Run `just verify` when integrating a branch, and for changes to the
+  workspace graph, toolchain, lockfile, Cargo features, or this verification
+  script. CI runs it on every pull request.
+- Run `just smoke` or `just test-native` only when a change needs evidence
+  that only a real Windows process can give, and only in an isolated session
+  as described below. Otherwise CI provides that evidence.
+
+A passing result stays valid until the code it covers changes. Reviews reuse
+the implementation's results instead of repeating them, and a correction
+reruns only the checks it affects.
+
+Routine tests use GPUI's in-memory test platform for keyboard dispatch,
+focus, and controlled archive work. The real-window
+tests live in the `archeion` binary's `host::tests` module and compile only
+with the `native-tests` feature. Routine verification lints that target.
+
+- `just smoke` verifies single-instance election, external EPUB activation,
+  and shutdown.
+- `just test-native` runs the few behaviors only a real Windows process can
+  show: startup routing from saved archives, live refresh from a real folder
+  watch, closing the last window without abandoning a pending preference
+  write, and Main window placement recovery across show states. With a second
+  monitor it also moves Main across monitors, and across DPI when their
+  scales differ. The test reports which of these it exercised. CI runners
+  have one monitor, so CI does not verify cross-monitor or DPI-change
+  placement.
+
+Every real-window test launches the production host in its own process and
+drives it through UI Automation and window messages. Do not add tests that
+compose a stand-in window from shared controls; test controls and views with
+GPUI's in-memory platform instead. The CI Windows job runs smoke and native
+integration and requires passing results from both.
+
+Use an isolated interactive Windows desktop, such as the CI runner or a
+dedicated VM, with a resolution of at least 1920×1080. The suites open and
+activate windows. Keep them off your working desktop. Each case uses
+disposable preferences and instance identities.
+
+To run one real-window case in an isolated session, enable the feature and use the exact test name.
+
+```powershell
+cargo test --locked --release -p archeion --bin archeion --features native-tests -- --exact --test-threads 1 host::tests::archives::external_changes_update_the_presented_library
+```
+
+The native harness launches its ignored child-process entry point with each
+test's own fixtures.
+
+To run one scope, append it to the direct command, such as
+`pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Independent`.
+
+| Scope         | Verification                                                                                                                                                                                                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Routine`     | The default. `Workspace` and `Independent`.                                                                                                                                                                                                                                                  |
+| `Workspace`   | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied (also with `native-tests`), the [routine loading check](#routine-loading-check), non-interactive tests for every package except `domain` and `epub`, and a hashed locked release build. |
+| `Independent` | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                                                                                                                                          |
+| `Smoke`       | The real-window process lifecycle cases behind `just smoke`.                                                                                                                                                                                                                                 |
+| `Native`      | The real-window integration suite behind `just test-native`: every `host::tests` case except the smoke cases. It lists the selected tests first and fails if none are selected, any is ignored, or any does not report a pass.                                                               |
 
 To exercise the native launch arguments from a development shell, run
 `cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
-The native host also accepts a single EPUB path or a local `file:` URL. Use
-`-Scope WindowsSmoke` for the disposable test workflow. Run interactive keyboard, IME,
-accessibility, performance, packaging, and signing checks separately when they apply.
+The native host also accepts a single EPUB path or a local `file:` URL. Until
+the native Reader exists, it checks the file and reports either the file's
+problem or that it cannot show EPUB files on their own yet; no window opens.
+Run interactive keyboard, IME, accessibility, performance, packaging, and signing
+checks separately when they apply.
 
 ### Component gallery
 
@@ -129,8 +192,7 @@ with a matching fixture case, and add feature-specific checks with the
 destinations that introduce them.
 
 The `ui` tests verify the shared readiness, loading and outcome mechanics on a
-controlled clock. `WindowsSmoke` requires the real-window `host::tests::loading`,
-`host::tests::readiness` and `host::tests::outcomes` probes to pass (STATE-053).
+controlled clock.
 
 ### Prepare and verify offline
 
@@ -195,15 +257,15 @@ The native host resolves per-user paths through the Windows known folders.
 The installed identity is
 `com.archeion.native`. Development uses `com.archeion.native.dev`.
 
-| Location | Contents |
-| --- | --- |
-| Local AppData / installation identity / `data` | App-wide durable preferences, archive registry, custom themes and installed dictionary resources |
-| Local AppData / installation identity / `cache` | Rebuildable app-wide indexes and cache |
-| Local AppData / installation identity / `logs` | Diagnostics |
-| Local AppData / installation identity / `temp` | Transient work |
-| Roaming AppData / `com.archeion.desktop` | Preserved Tauri application data and settings |
-| Selected archive / `.archeion-native` | Native archive metadata, including durable records and recovery data, with a separate cache area for derived data |
-| Selected archive / `.archeion` | Preserved Tauri archive metadata and backups |
+| Location                                        | Contents                                                                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Local AppData / installation identity / `data`  | App-wide durable preferences, archive registry, custom themes and installed dictionary resources                  |
+| Local AppData / installation identity / `cache` | Rebuildable app-wide indexes and cache                                                                            |
+| Local AppData / installation identity / `logs`  | Diagnostics                                                                                                       |
+| Local AppData / installation identity / `temp`  | Transient work                                                                                                    |
+| Roaming AppData / `com.archeion.desktop`        | Preserved Tauri application data and settings                                                                     |
+| Selected archive / `.archeion-native`           | Native archive metadata, including durable records and recovery data, with a separate cache area for derived data |
+| Selected archive / `.archeion`                  | Preserved Tauri archive metadata and backups                                                                      |
 
 Select an existing filesystem directory. Native storage initialization
 requires the selected directory and its ancestors to be accessible and rejects
@@ -295,9 +357,10 @@ current workload, including path and auxiliary-file handling at the Windows
 authorization boundary. Reassess the choice if measured workloads require
 indexed or multi-record transactions.
 
-Both durable roots use a `records/` directory. Its `schema.json` selects store
-version 2 independently of the parent directory's `layout` marker. It identifies
-the store as `preferences` or `reading` and declares record baseline 1. Each JSON
+Preferences and archive reading records use a `records/` directory. Its
+`schema.json` selects store version 2 independently of the parent directory's
+`layout` marker. It identifies the store as `preferences` or `reading` and
+declares record baseline 1. Each JSON
 record carries its own `version` and `data`. Since record version 2,
 `revisions` contains a required unsigned counter for each writable field.
 Reading records and preferences write version 4. Preference
@@ -308,9 +371,9 @@ and version 2 requires both counters. The reader supplies defaults and zero
 counters only for the newly introduced fields. The original bytes stay active
 until the next successful commit.
 
-| File under `records/` | Owner and data |
-| --- | --- |
-| `preferences.json` | One per native installation. General, Window, Appearance, Library, Import, Storage, Reader, and shortcut resets have separate scopes. Books, Folders, and Series have independent view, sort, and card size fields. |
+| File under `records/`   | Owner and data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preferences.json`      | One per native installation. General, Window, Appearance, Library, Import, Storage, Reader, and shortcut resets have separate scopes. Books, Folders, and Series have independent view, sort, and card size fields.                                                                                                                                                                                                                                                                                                                                                                                   |
 | `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. `progress` is an optional measured value from 0 to 10,000 basis points for that source revision. `layout` is `archeion` or `publisher`. Reading record version 4 requires the Boolean fields `is_favorite` and `manually_marked_read` and a `favorite` revision. Missing and null optional fields represent no saved value. |
 
 Book IDs come from the archive's identity owner and are case-sensitive. They
@@ -457,6 +520,317 @@ second draft, the next write reports a conflict and preserves both files for
 explicit recovery. Ordinary reads still use the committed record. Emergency
 recovery lives under `records/`, separate from retained EPUB writeback copies
 and cache cleanup.
+
+#### Archive registry
+
+`domain::archive_registry::ArchiveRegistry` owns the registered archives and
+the active selection for one installation. It uses the same record store
+mechanics in its own `registry/` directory beside `records/` under the
+installation's `data` directory. The schema marker names the store
+`registry`. `archives.json` (record version 2, at most 4 MiB) holds `next_id`,
+the `archives` list and the optional `active` ID. Each entry has a numeric `id`,
+a `display_name`, the resolved `root`, `registered_at_ms` and optional
+`last_opened_at_ms` (UTC Unix epoch milliseconds). `revisions.registry` advances
+on every committed change.
+
+IDs are issued from `next_id` and never reused, so a forgotten and re-added
+directory receives a new ID. A display name is trimmed, nonblank, free of
+control characters and at most 255 Unicode scalars, and never renames the
+directory. It defaults to the directory name, or to the displayed path for a
+volume root or a name without visible characters. The root is the verbatim
+normalized final path that Windows reports for the opened directory handle.
+Two entries cannot share a root under Windows ordinal case-insensitive
+comparison. Case, short names, verbatim prefixes, `/` separators and trailing
+separators therefore resolve to the existing entry. A case-only rename updates
+the stored spelling only when the registered spelling now opens that same
+directory. In a case-sensitive directory, a sibling that differs only by case
+is refused with `AlreadyExists` and the entry keeps its directory. UNC
+spellings of a local directory, such as an administrative share, are distinct
+locations. Paths through reparse points, parent traversal, relative paths,
+device paths and the reserved storage names are refused. Registration
+validates the root, its default name and the spelling before claiming
+`.archeion-native`, then writes the registry. A refused root writes nothing.
+Unknown fields, duplicate IDs or roots, a non-verbatim root, an unregistered
+active ID, an out-of-sequence ID or an invalid name fail validation and leave
+the active bytes unchanged.
+
+`availability` opens a registered root without writing. It reports `Missing`
+when the volume is present and the path is not found, `Inaccessible` for a
+removed drive, an offline share or denied access, and `Unsupported` when the
+path names a file, a reparse point or a reserved location. The entry is
+retained in every case. Each process opens one `ArchiveRegistry` and shares
+it, because that instance serializes access. A second instance, or another
+process, that meets a held store lock receives a sharing error.
+
+Registry operations return `ArchiveError`, which separates an invalid name
+(`NameProblem`), an unusable location (`Location` with its availability), an
+existing destination, a location that belongs to another entry (`Conflict`), an
+unregistered ID, a reconnection of an available archive, a storage failure and
+an incomplete creation. A refused operation does not write the registry. Opening
+and reconnecting claim `.archeion-native` before the registry write, so a claim
+can remain in the chosen directory if that write is refused or fails.
+
+- `register` opens an existing directory, including an empty or nested one,
+  and `activate` selects it only while it is available. An unavailable entry
+  stays registered for a retry.
+- `create_destination` validates a parent and a new folder name and returns
+  the displayed destination without writing. `create` repeats every check,
+  creates the folder without replacing anything, claims `.archeion-native` and
+  registers the folder name. Leading whitespace is ignored. A folder name may
+  not end with a space or period, contain separators, `< > : " | ? *` or
+  control characters, exceed 255 UTF-16 units, or use a Windows device name or
+  a reserved storage name. The location of a registered archive, even a
+  missing one, is refused. If initialization or the registry write fails, the
+  new folder and the metadata it began are removed; anything else found inside
+  keeps the folder and the error is `Incomplete`.
+- `reconnect` points an unavailable entry at a directory the user chose,
+  keeping its ID, name, history and selection. A directory registered as
+  another archive is refused, and nothing is matched automatically.
+- `rename` changes only the trimmed display name. `forget` removes only the
+  entry and clears it as active. Neither touches the directory.
+- `reveal_target` returns the displayed path of an available archive for the
+  host's Explorer launch.
+- `validate_folder_name` applies the folder-name rules of `create` without
+  touching the filesystem, for validation while the user types.
+- `reset` is the recovery for a registry that cannot be opened because its
+  record is damaged (`InvalidData`) or was saved by a newer version
+  (`Unsupported`). It renames the whole `registry/` directory to
+  `registry.unreadable-<ms>` (or `-<ms>-<n>`) beside it, keeping every byte, and
+  opens a new empty registry. A readable registry is opened as it is, and any
+  other failure, such as a held store, is returned without moving anything.
+
+#### Startup and Archive Manager
+
+The host opens preferences and the archive registry together, off the UI
+thread, once per process. A normal launch opens Main with the active archive
+when the startup preference is Open last archive and that archive is
+available; otherwise it opens Archive Manager. An unavailable last archive is
+never presented. Archive Manager lists it with its problem and offers Open,
+Locate folder, Rename and Forget. A damaged or newer registry opens Archive
+Manager with Try again and Start a new list (`reset`); an inaccessible one
+offers Try again only. If preferences cannot be opened, Main reports the
+failure as before.
+
+Archive Manager is one window. Its view emits typed requests and the host runs
+each registry operation on the background executor. A window accepts one
+operation at a time. Open, Open existing folder and Create first prepare the
+archive's Library, then activate the archive, open or update Main and close
+Archive Manager. Until the activation commits, Main keeps what it presents and
+the registry's active archive is unchanged; a Library that cannot be prepared
+is reported in Archive Manager and changes neither. An added archive that
+cannot be prepared or activated stays in the list to be opened from there.
+Closing Archive Manager before the Library has opened in this process resumes
+startup with the last archive that was available at launch, or exits when there
+was none; locating or rechecking an archive is not a selection. A pending
+archive operation keeps the process alive until its commit settles, and an open
+that settles after startup resumed switches Main to that archive.
+
+The host's Library owner (`host/library.rs`) runs every reconciliation of an
+archive: it opens the `BookCatalog`, reads its generation, scans with a
+per-request cancel flag and publishes, scanning again up to three times when the
+catalog changed meanwhile. A request for an archive and folder that is already
+being reconciled joins that work. Work that neither Main nor a pending request
+waits for is cancelled. Work cancelled before it publishes leaves the catalog
+unchanged, and a cancelled result is never shown, even if it finished.
+Exiting cancels all of it, and the process waits for it to settle. Main presents the archive's name and books together: one loading
+indicator while no snapshot exists, then the counts, a confirmed empty archive,
+or a failure with Try again. Reconciling the presented archive again keeps its
+snapshot until the new one is accepted. Every open of an archive reconciles it:
+the native Library has no snapshot store apart from the catalog and the cached
+facts, so the Scan on startup preference is not read yet. Covers are not
+requested before the reveal.
+
+Measure time to usable data (open to accepted reconciliation) for 50, 500 and
+2,000 EPUBs, first open and reopen, in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_catalog measures_time_to_usable_data -- --ignored --nocapture
+```
+
+In host tests, `ARCHEION_HOST_TEST_ROOT` scripts the Windows picker for
+archive operations and the interim file input: `pick-folder` holds the path to
+return, `pick-cancel` dismisses it and `pick-fail` fails it.
+`hold-archive-<stage>` and `resume-archive-<stage>` hold the `open`, `create`,
+`commit`, `change`, `reveal` and `store` stages, and
+`hold-library-scan-<folder name>` and `resume-library-scan-<folder name>` hold
+the Library work for one archive folder. `hold-library-watch-<folder name>`
+and `resume-library-watch-<folder name>` hold that folder's watch at its first
+notification, so later changes overflow.
+
+#### Archive scanning
+
+`domain::archive_scan::scan` lists an `ArchiveTargets` root and returns its
+folders, its EPUB files with their size, last write time and `epub` metadata
+inspection, and the entries it did not examine. It never changes the
+archive's folders or EPUBs; it refreshes the derived cache described below.
+Each folder and file is opened relative to its open parent and Windows refuses
+reparse traversal, so a scan cannot leave the archive or loop. Names ending in `.epub`
+in any case are books. The reserved storage names are skipped at every level,
+which excludes native and legacy app data, backups and operation stages.
+Folders at the root that are both hidden and system, such as a volume's
+`$RECYCLE.BIN`, are skipped. Interrupted legacy imports (`*.epub.tmp-import-*`) are not EPUB
+names.
+
+The result never reports an unexamined entry as empty. Links and junctions are
+reported and not followed. A folder that cannot be listed, a name Archeion
+cannot address (such as `CON.epub` or a trailing dot), a non-link reparse point
+such as a cloud placeholder, and a folder deeper than `MAX_FOLDER_DEPTH` (64)
+are reported as issues. `ArchiveScan::examined(path)` is false at and below
+them, so a known book there is not confirmed missing. A root that is missing,
+cannot be listed or is no longer the selected directory fails with
+`Unavailable`. Setting the cancel flag returns `Cancelled` without a result.
+At most `MAX_INSPECTIONS` (4) EPUBs are open and inspected at once, behind a
+queue of 64. Discovery holds one directory handle per level plus those of
+queued EPUBs.
+
+Measure complete scans of 50, 500 and 2,000 EPUBs without and with cached
+source facts, and cancellation, in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test archive_scan measures_scan_workloads -- --ignored --nocapture
+```
+
+On a volume that keeps file IDs stable across renames, which includes NTFS and
+ReFS but not FAT, each scanned EPUB also carries its volume serial number and
+128-bit file ID.
+
+#### Book identity
+
+`domain::book_catalog::BookCatalog` owns each archive's book IDs. Reading
+records and other archive data are keyed by them. The catalog is the versioned
+record `books/books.json` under the native metadata directory, in the store
+format described above, with store name `books`. It is bounded at 64 MiB. Each
+entry holds a random ID of the form `book-` followed by 32 lowercase hex
+digits, the path relative to the archive root with `\` separators, a
+`detached` flag, an optional pending move destination, the file ID, size and
+last write time, the package identifier, title and author, and the time the
+book was first listed. A path is a JSON string, or an array of UTF-16 code
+units when a name is not valid Unicode. The `generation` revision advances
+with every change to the catalog.
+
+Read `generation()` before scanning, then pass it with the scan to `publish`.
+If the catalog changed in between, or the scan or generation belongs to another
+archive, `publish` returns `Stale` and writes nothing. Each scanned EPUB keeps
+a known ID on the first of these that applies:
+
+1. It is where a pending application move expected it, with the same file ID,
+   or the same size and write time where IDs are unavailable.
+2. It has the record's file ID, and no other scanned EPUB or record has that ID.
+3. It is at the record's path. Windows rules for case apply, and names that
+   differ only by case are told apart by their exact spelling.
+4. The record's old place was examined, and either the package identifier is
+   unique among both the scanned EPUBs and the records and the titles do not
+   differ, or the size and write time are unique on both sides and the file
+   name or the title and author match.
+
+A file whose identifier contradicts the record never keeps its ID. Without an
+identifier on both sides, a different title contradicts. Titles compare after
+trimming and lowercasing only, so a rewrite into another Unicode normal form
+also differs. A file that could not be read keeps its association and the
+record's evidence. Every other EPUB becomes a new book.
+
+A known book not found is `Missing` when its place was examined. It is
+`Unavailable` when its place was not examined, or when two names there differ
+only by case and neither is spelled as recorded. It is `Replaced` when another
+publication holds its path. A replaced record is detached, so it no longer
+claims the path, and it can return only through step 4. A missing or replaced
+record also drops its file ID, which the volume may reuse. Records are never
+removed by a scan.
+
+Call `expect_move(from, to)` before an application rename or move of a book or
+folder. An accepted reconciliation finds each affected book at either path,
+and the move stays pending until the book is found at its destination. The
+move owner settles a failed move; G.5 provides no cancel operation yet.
+
+Measure reconciliation of 50, 500 and 2,000 EPUBs in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_catalog measures_reconciliation -- --ignored --nocapture
+```
+
+#### Derived cache
+
+The `cache` directory under the native metadata directory holds data that can
+be rebuilt from the archive's EPUBs. Its files are replaced atomically but not
+flushed. A file that is unreadable, damaged, from another format version, or
+torn by a system failure fails validation and is rebuilt. Cache problems are
+warnings: they never fail a scan or report a completed file operation as
+failed. Cache cleanup removes only files in this directory, so book IDs,
+reading records and recovery data are unaffected.
+
+`sources.json` stores the facts from the last complete scan, bounded at 64 MiB.
+Each entry holds the EPUB's path, size, last write time and change time, its
+file key, and either its `epub` metadata or the diagnosis of an invalid
+package, which inspection shortens to 512 bytes. A scan reuses an entry only
+for an EPUB at the same path with the same size and both times, and does not
+open that EPUB. Windows moves the change time on every write, rename and
+attribute change, including a copy that keeps the original write time, so a
+cached file key cannot describe another file. EPUBs that could not be read are
+not cached, and a cache that lists a path twice is rebuilt. Saving stops at the
+size limit instead of building the whole file first.
+`ArchiveScan::cache_warnings` reports a discarded or unsaved cache, and
+`ScanWork` counts inspected and reused EPUBs. A cancelled scan does not write
+the cache. The `version` field identifies the format and `inspection` the
+`epub::INSPECTION_VERSION` of the facts; a cache with another value of either
+is rebuilt. Change `INSPECTION_VERSION` whenever metadata extraction or cover
+selection changes.
+
+`BookCatalog::cover(book, path)` returns a PNG thumbnail that fits within
+320 × 480 pixels, or reports that the EPUB declares no cover or that its cover
+cannot be used. The cover is the EPUB 3 `cover-image` item, or else the item
+named by an EPUB 2 `cover` meta element. It must be a JPEG, PNG, GIF or WebP
+image of at most 20 MiB, 12,000 pixels on a side and 16 Mi (16,777,216)
+pixels, with a 128 MiB decode allocation. The pixel limit leaves room for a
+decoder's working copy, such as lossless WebP's, beside the 4-byte-per-pixel
+output. A smaller image keeps its size. Each book has one cached file,
+`<book ID>.cover`. It starts with a line naming the thumbnail format version,
+the `epub::INSPECTION_VERSION` and the EPUB's size, last write time and change
+time, followed by the PNG or a marker for no cover or an unusable cover. A
+cached cover is used only for the same revision and only after it decodes as a
+thumbnail. A rename or move changes the revision, so the cover is generated
+once more. While a cover is generated the EPUB is open for reading, which
+keeps writers out, so the cached revision describes the bytes read. An EPUB
+that cannot be read returns an error and caches nothing; a cover that cannot be
+cached is returned with `cache_warning`. Covers are requested separately from
+scans, so a slow or failed cover never delays a book list. Run the call away
+from the UI thread. J regenerates covers after writeback, and S clears the
+cache.
+
+Measure cover generation and cache hits in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_covers measures_cover_workloads -- --ignored --nocapture
+```
+
+#### Live refresh
+
+While the Live watcher preference is on, the host watches the archive that
+Main presents with `domain::archive_watch::ArchiveWatch`. A watch starts inside
+a reconciliation, before discovery, so a change that the scan misses is still
+reported. It reads `ReadDirectoryChangesW` notifications for names, sizes and
+writes below the archive root on one thread, using an overlapped read with a
+64 KiB buffer. The watch reports only that books or folders may have changed.
+Changes to the reserved storage names, to top-level hidden system folders and
+to existing files that are not EPUBs are ignored, as discovery ignores them.
+A notification that the kernel could not keep (an overflow) and a malformed
+batch count as changes.
+
+The Library owner collects changes for 250 ms and then reconciles the whole
+archive, or repeats running work once it finishes. Book identity therefore
+always sees every file, and the cached source facts keep the cost close to
+that of a targeted scan. A watch that stops, for example because the folder was
+removed, is reported beside the Library with **Rescan archive**, and is not
+restarted until the user rescans. A refresh that fails keeps the snapshot and
+reports the same way. The watch shares the root with delete access, so it never
+prevents renaming or removing the folder. It ends when Main closes, when the
+presented archive changes, when the preference is off, and on exit.
+
+Measure the time from a watched change to its reconciliation for 50, 500 and
+2,000 EPUBs in a release build:
+
+```powershell
+cargo test --locked --release -p domain --test book_catalog measures_watched_change_to_reconciliation -- --ignored --nocapture
+```
 
 ## Tauri reference and website requirements
 

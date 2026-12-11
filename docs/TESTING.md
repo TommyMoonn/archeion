@@ -3,8 +3,13 @@
 > [!IMPORTANT]
 > All of the documentation here are written by LLMs.
 
-Use `just verify` for native changes. It runs the same native scopes as CI,
-including the Windows startup smoke. Use `pnpm run verify` for the legacy
+Verify a change with the focused checks for what it touches, and reuse passing
+results until the code they cover changes. For native changes,
+[Routine and interactive verification](DEVELOPMENT.md#routine-and-interactive-verification)
+says when to run the full non-interactive `just verify` and when the
+real-window `just smoke` and `just test-native` suites are needed. Those run in
+CI or an isolated interactive session, never on a desktop in use. Use
+`pnpm run verify` for the legacy
 desktop reference and its existing release preparation. It runs the local
 frontend and Tauri Rust checks, builds the frontend, and verifies bundled Inter
 assets.

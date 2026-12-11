@@ -110,7 +110,9 @@ pub fn dialog(
             state.body.clone(),
         )
     };
-    let viewport = window.viewport_size();
+    // The backdrop covers the content below the title bar, whose caption
+    // stays usable while the dialog blocks the content (LAY-001, LAY-020).
+    let viewport = modality.content_size(window);
     let inset = OVERLAY_INSET.to_pixels(window.rem_size());
     let width = reference(WIDTH)
         .to_pixels(window.rem_size())
@@ -321,5 +323,10 @@ pub fn dialog(
                     }
                 })
         });
-    deferred(anchored().position(point(px(0.), px(0.))).child(backdrop)).with_priority(DIALOG_LAYER)
+    deferred(
+        anchored()
+            .position(point(px(0.), modality.chrome()))
+            .child(backdrop),
+    )
+    .with_priority(DIALOG_LAYER)
 }

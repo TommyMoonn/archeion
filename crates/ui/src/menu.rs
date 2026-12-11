@@ -321,6 +321,13 @@ fn surface(
         .update(cx, |popup, cx| popup.handles(count, cx))
         .into();
     let with_icons = menu.groups.iter().flatten().any(|item| item.icon.is_some());
+    // An item without an icon in a menu with icons leaves an empty slot that
+    // reads as a missing glyph (CMP-019).
+    debug_assert!(
+        !with_icons || menu.groups.iter().flatten().all(|item| item.icon.is_some()),
+        "every item of menu {:?} needs an icon once any item has one",
+        menu.label,
+    );
     let mut index = 0;
     let mut rows = Vec::with_capacity(count);
     for (group, items) in menu.groups.into_iter().enumerate() {
@@ -334,7 +341,7 @@ fn surface(
                         row.mt(reference(4.))
                             .pt(reference(4.))
                             .border_t(BORDER)
-                            .border_color(c.divider)
+                            .border_color(c.line)
                     })
                     .child(row(
                         item,
@@ -367,7 +374,7 @@ fn surface(
         .typography(TypeRole::Meta.style(), theme)
         .on_key_down(keys)
         .child(list);
-    popup::place(frame, popup, cx)
+    popup::place(frame, popup, modality, cx)
 }
 
 fn row(
@@ -429,15 +436,18 @@ fn row(
     .gap(theme.density.control_gap())
     .rounded(radius::SMALL)
     .typography(TypeRole::Meta.style(), theme)
+    // Rows are compact, so their icons take the compact slot, centered on
+    // both axes so every glyph sits in one column on the label's midline.
     .when(with_icon, |row| {
         row.child(
             div()
                 .flex()
                 .flex_none()
+                .items_center()
                 .justify_center()
-                .size(ControlSize::Standard.icon_slot())
+                .size(ControlSize::Compact.icon_slot())
                 .children(item.icon.map(|icon| {
-                    glyph(icon, look, unavailable, theme).size(ControlSize::Standard.glyph())
+                    glyph(icon, look, unavailable, theme).size(ControlSize::Compact.glyph())
                 })),
         )
     })

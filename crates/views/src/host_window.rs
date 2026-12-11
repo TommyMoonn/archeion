@@ -1,21 +1,28 @@
-use std::{cell::Cell, path::PathBuf, rc::Rc};
-
-use domain::preferences::{ShortcutCommand, ShortcutContext};
-use epub::Publication;
+use domain::preferences::{ShortcutCommand, ShortcutContext, StartupBehavior};
 use gpui::{
-    App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Render, Role, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Render, Styled, Window, div,
 };
-use ui::{Availability, ButtonVariant, Control, FocusModality, Scroll, Typography};
+use ui::{FocusModality, Scroll, Typography};
 
-use crate::commands::{Dispatch, dispatch_commands};
+use crate::{
+    archive_manager::{ActiveArchive, ArchiveManager, ArchiveStore},
+    commands::{Dispatch, dispatch_commands},
+    library::{Freshness, Library, LibraryActions, LibraryView},
+};
+
+mod about;
+mod settings;
+#[cfg(test)]
+mod tests;
+
+pub use about::AboutLink;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum WindowKind {
     Main,
     ArchiveManager,
     Settings,
-    ThemeManager,
     About,
 }
 
@@ -25,253 +32,139 @@ impl WindowKind {
             Self::Main => "Archeion",
             Self::ArchiveManager => "Archive Manager",
             Self::Settings => "Settings",
-            Self::ThemeManager => "Theme Manager",
             Self::About => "About Archeion",
         }
     }
 }
 
 pub enum WindowContent {
-    Workspace,
+    /// The Main window's Library with the active archive, if there is one.
+    Library {
+        archive: Option<(ActiveArchive, Library)>,
+        freshness: Freshness,
+        actions: LibraryActions,
+    },
+    /// Main when the preferences could not be loaded.
     StartupFailed,
-    ArchiveManager {
-        input: fn(FileInput, &mut Window, &mut App),
-        drop_bounds: EpubDropBounds,
-        input_busy: bool,
-    },
-    Settings {
-        startup: &'static str,
-        scan_on_startup: bool,
-        remember_placement: bool,
-        placement_busy: bool,
-        placement_error: Option<&'static str>,
-        change_window_setting: fn(WindowSetting, &mut App),
-    },
-    ThemeManager,
-    About {
-        version: &'static str,
-        open_website: fn(&mut Window, &mut App),
-        website_busy: bool,
-    },
-    Standalone(Box<StandaloneSource>),
+    ArchiveManager(ArchiveStore),
+    Settings(SettingsContent),
+    About(AboutContent),
 }
 
-pub type EpubDropBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum WindowSetting {
-    ToggleRemember,
-    Reset,
+/// The settings this build supports and the host operation that commits a
+/// change to one of them.
+pub struct SettingsContent {
+    pub startup: StartupBehavior,
+    pub remember_placement: bool,
+    /// A settings write is in progress; the controls wait for it.
+    pub busy: bool,
+    pub error: Option<&'static str>,
+    pub change: fn(Setting, &mut App),
 }
 
-pub enum FileInput {
-    PickEpub,
-    DropEpub(PathBuf),
-    PickFolder,
-    PasteFolder,
-    CopyFolder,
-    OpenFolder,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Startup(StartupBehavior),
+    ToggleRememberPlacement,
+    ResetWindow,
 }
 
-pub enum FileInputResult {
-    Cancelled,
-    Opened,
-    Folder(PathBuf),
-    Copied,
-    Failed(String),
-}
-
-struct FileControls {
-    focus: [FocusHandle; 5],
-    folder: Option<PathBuf>,
-    status: Option<String>,
-    busy: bool,
-    drop_hover: bool,
-    drop_available: bool,
-}
-
-/// The authorized input to a standalone Reader. The view owns its pinned source.
-pub struct StandaloneSource {
-    path: PathBuf,
-    _publication: Publication,
-}
-
-impl StandaloneSource {
-    pub fn new(path: PathBuf, publication: Publication) -> Self {
-        Self {
-            path,
-            _publication: publication,
-        }
-    }
-
-    pub fn title(&self) -> String {
-        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
-        format!("{} - Archeion Reader", name.to_string_lossy())
-    }
+pub struct AboutContent {
+    pub version: &'static str,
+    /// Opens a link in the default browser. The host reports the outcome
+    /// through [`HostWindow::finish_link`].
+    pub open_link: fn(AboutLink, &mut Window, &mut App),
+    /// A link is still opening, possibly for an earlier About window; the
+    /// links wait for it.
+    pub opening: bool,
 }
 
 pub struct HostWindow {
-    content: WindowContent,
+    body: Body,
     open: fn(WindowKind, &mut Window, &mut App) -> bool,
+    /// The capabilities of the native window the host created for this
+    /// content and the operation behind its caption buttons.
+    caption: ui::Caption,
     navigation: FocusHandle,
     modality: FocusModality,
+    /// The scroll owner of a page that is not a feature view.
     scroll: Scroll,
-    utilities: Vec<(WindowKind, FocusHandle)>,
-    window_settings: Option<[FocusHandle; 2]>,
-    placement_error: Option<&'static str>,
-    file_controls: Option<FileControls>,
-    website: Option<WebsiteControl>,
 }
 
-struct WebsiteControl {
-    focus: FocusHandle,
-    opening: bool,
-    failed: bool,
+enum Body {
+    Library(Entity<LibraryView>),
+    StartupFailed,
+    ArchiveManager(Entity<ArchiveManager>),
+    Settings(settings::Settings),
+    About(about::About),
 }
 
 impl HostWindow {
     pub fn new(
         content: WindowContent,
         open: fn(WindowKind, &mut Window, &mut App) -> bool,
+        caption: ui::Caption,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let destinations: &[WindowKind] = match content {
-            WindowContent::Workspace => &[
-                WindowKind::ArchiveManager,
-                WindowKind::Settings,
-                WindowKind::ThemeManager,
-                WindowKind::About,
-            ],
-            WindowContent::ArchiveManager { .. } => &[WindowKind::Main],
-            _ => &[],
-        };
-        let utilities = destinations
-            .iter()
-            .copied()
-            .map(|kind| (kind, cx.focus_handle().tab_stop(true)))
-            .collect();
         let navigation = cx.focus_handle();
         window.focus(&navigation, cx);
-        Self {
-            file_controls: if let WindowContent::ArchiveManager { input_busy, .. } = &content {
-                Some(FileControls {
-                    focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-                    folder: None,
-                    status: None,
-                    busy: *input_busy,
-                    drop_hover: false,
-                    drop_available: true,
-                })
-            } else {
-                None
-            },
-            window_settings: matches!(content, WindowContent::Settings { .. })
-                .then(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true))),
-            placement_error: match &content {
-                WindowContent::Settings {
-                    placement_error, ..
-                } => *placement_error,
-                _ => None,
-            },
-            website: if let WindowContent::About { website_busy, .. } = &content {
-                Some(WebsiteControl {
-                    focus: cx.focus_handle().tab_stop(true),
-                    opening: *website_busy,
-                    failed: false,
-                })
-            } else {
-                None
-            },
-            content,
-            open,
-            navigation,
-            modality: FocusModality::default(),
-            scroll: Scroll::default(),
-            utilities,
-        }
-    }
-
-    pub fn begin_website(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(website) = self.website.as_mut() else {
-            return false;
-        };
-        if website.opening {
-            return false;
-        }
-        website.opening = true;
-        website.failed = false;
-        cx.notify();
-        true
-    }
-
-    pub fn finish_website(&mut self, failed: bool, cx: &mut Context<Self>) {
-        if let Some(website) = self.website.as_mut() {
-            website.opening = false;
-            website.failed = failed;
-            cx.notify();
-        }
-    }
-
-    pub fn begin_file_input(&mut self, cx: &mut Context<Self>) -> Option<Option<PathBuf>> {
-        let controls = self.file_controls.as_mut()?;
-        if controls.busy {
-            return None;
-        }
-        controls.busy = true;
-        controls.drop_hover = false;
-        if let WindowContent::ArchiveManager { drop_bounds, .. } = &self.content {
-            drop_bounds.set(None);
-        }
-        cx.notify();
-        Some(controls.folder.clone())
-    }
-
-    pub fn update_epub_drop(&mut self, hover: bool, cx: &mut Context<Self>) {
-        if let Some(controls) = &mut self.file_controls {
-            controls.drop_hover = hover && !controls.busy;
-            cx.notify();
-        }
-    }
-
-    pub fn disable_epub_drop(&mut self, cx: &mut Context<Self>) {
-        if let Some(controls) = &mut self.file_controls {
-            controls.drop_available = false;
-            controls.status = Some("Drag and drop is unavailable. Use Open EPUB instead.".into());
-            cx.notify();
-        }
-    }
-
-    pub fn finish_file_input(&mut self, result: FileInputResult, cx: &mut Context<Self>) {
-        let Some(controls) = self.file_controls.as_mut() else {
-            return;
-        };
-        controls.busy = false;
-        match result {
-            FileInputResult::Cancelled => {}
-            FileInputResult::Opened => controls.status = None,
-            FileInputResult::Folder(path) => {
-                controls.folder = Some(path);
-                controls.status = None;
+        let modality = FocusModality::default();
+        let body = match content {
+            WindowContent::Library {
+                archive,
+                freshness,
+                actions,
+            } => Body::Library(
+                cx.new(|cx| LibraryView::new(archive, freshness, actions, &modality, cx)),
+            ),
+            WindowContent::StartupFailed => Body::StartupFailed,
+            WindowContent::ArchiveManager(store) => {
+                Body::ArchiveManager(cx.new(|cx| ArchiveManager::new(store, &modality, window, cx)))
             }
-            FileInputResult::Copied => controls.status = Some("Folder path copied.".into()),
-            FileInputResult::Failed(message) => controls.status = Some(message),
+            WindowContent::Settings(content) => {
+                Body::Settings(settings::Settings::new(content, cx))
+            }
+            WindowContent::About(content) => Body::About(about::About::new(content, cx)),
+        };
+        Self {
+            body,
+            open,
+            caption,
+            navigation,
+            modality,
+            scroll: Scroll::default(),
         }
-        cx.notify();
+    }
+
+    /// The Archive Manager this window presents, if it is that window.
+    pub fn archive_manager(&self) -> Option<&Entity<ArchiveManager>> {
+        match &self.body {
+            Body::ArchiveManager(manager) => Some(manager),
+            _ => None,
+        }
+    }
+
+    /// Presents the active archive and its Library in the Main window.
+    pub fn set_archive(
+        &mut self,
+        presented: Option<(ActiveArchive, Library)>,
+        freshness: Freshness,
+        cx: &mut Context<Self>,
+    ) {
+        if let Body::Library(library) = &self.body {
+            library.update(cx, |library, cx| {
+                library.set_archive(presented, freshness, cx)
+            });
+        }
     }
 
     /// The command context of windows that support configurable commands.
     fn command_context(&self) -> Option<ShortcutContext> {
-        match self.content {
-            // The Main window is the Library until H replaces this shell.
-            WindowContent::Workspace | WindowContent::StartupFailed => {
-                Some(ShortcutContext::Library)
-            }
-            WindowContent::Settings { .. } => Some(ShortcutContext::Settings),
-            WindowContent::Standalone(_) => Some(ShortcutContext::Reader),
-            WindowContent::ArchiveManager { .. }
-            | WindowContent::ThemeManager
-            | WindowContent::About { .. } => None,
+        match self.body {
+            Body::Library(_) | Body::StartupFailed => Some(ShortcutContext::Library),
+            Body::Settings(_) => Some(ShortcutContext::Settings),
+            Body::ArchiveManager(_) | Body::About(_) => None,
         }
     }
 
@@ -284,9 +177,9 @@ impl HostWindow {
         cx: &mut Context<Self>,
     ) -> Dispatch {
         match command {
-            ShortcutCommand::OpenSettings => match self.content {
+            ShortcutCommand::OpenSettings => match self.body {
                 // Settings needs the preferences that failed to load.
-                WindowContent::StartupFailed => Dispatch::Refused,
+                Body::StartupFailed => Dispatch::Refused,
                 _ if (self.open)(WindowKind::Settings, window, cx) => Dispatch::Ran,
                 _ => Dispatch::Refused,
             },
@@ -299,337 +192,21 @@ impl HostWindow {
             | ShortcutCommand::ToggleReaderSettings => Dispatch::Unhandled,
         }
     }
-
-    pub fn set_placement_settings(
-        &mut self,
-        remember: bool,
-        busy: bool,
-        error: Option<&'static str>,
-        cx: &mut Context<Self>,
-    ) {
-        if let WindowContent::Settings {
-            remember_placement,
-            placement_busy,
-            ..
-        } = &mut self.content
-        {
-            *remember_placement = remember;
-            *placement_busy = busy;
-            self.placement_error = error;
-            cx.notify();
-        }
-    }
 }
-
-fn available_unless(busy: bool) -> Availability {
-    if busy {
-        Availability::Unavailable("Unavailable while an operation is in progress.")
-    } else {
-        Availability::Available
-    }
-}
-/// The in-app product name is text, never the README wordmark (DSN-007).
-const PRODUCT: &str = "Archeion";
 
 impl Render for HostWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The host installs the theme before opening any window.
         let theme = cx.global::<ui::Theme>().clone();
-        let text = match &self.content {
-            WindowContent::Workspace | WindowContent::ArchiveManager { .. } => "No archive is open.".into(),
-            WindowContent::StartupFailed => {
-                "Archeion could not load preferences. Restore access to the preferences and reopen Archeion.".into()
-            }
-            WindowContent::Settings { startup, scan_on_startup, .. } => {
-                let scan = if *scan_on_startup { "On" } else { "Off" };
-                format!("Startup: {startup}\nScan on startup: {scan}")
-            }
-            WindowContent::ThemeManager => "Theme management is unavailable in this build.".into(),
-            WindowContent::About { version, .. } => format!("Version {version}"),
-            WindowContent::Standalone(_) => "Reading is unavailable in this build.".into(),
-        };
-        // About and Archive Manager open with the product identity (DSN-007).
-        let logo = match self.content {
-            WindowContent::About { .. } => Some(ui::layout::ABOUT_LOGO),
-            WindowContent::ArchiveManager { .. } => Some(ui::layout::ARCHIVE_MANAGER_LOGO),
+        // The Library's title-bar plane tracks its sidebar (LAY-002).
+        let leading = match &self.body {
+            Body::Library(library) => Some(library.read(cx).title_leading(&theme, window)),
             _ => None,
         };
-        let open = self.open;
+        // The shared title bar frames the window. It goes first, so anything
+        // placed below the chrome sees its height in this frame.
+        let title_bar = ui::title_bar(&self.caption, leading, &theme, &self.modality, window);
         let modality = &self.modality;
-        let button = |variant: ButtonVariant,
-                      id: &'static str,
-                      label: &'static str,
-                      focus: &FocusHandle,
-                      busy: bool,
-                      activate: Activate| {
-            ui::button(
-                Control {
-                    id,
-                    label: label.into(),
-                    description: None,
-                    focus,
-                    availability: available_unless(busy),
-                },
-                variant,
-                &theme,
-                modality,
-                window,
-                activate,
-            )
-        };
-        let body = ui::TypeRole::Body.style();
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            // Long copy keeps a readable line length in a wide window (TYP-016).
-            .when_some(body.measure(&theme, window), |content, measure| {
-                content.max_w(measure)
-            })
-            .children(logo.map(|logo| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap_2()
-                    .child(ui::logo(logo, &theme))
-                    .child(
-                        div()
-                            .id("product-name")
-                            .role(Role::Heading)
-                            .aria_level(1)
-                            .aria_label(PRODUCT)
-                            .typography(ui::TypeRole::PageTitle.style(), &theme)
-                            .child(PRODUCT),
-                    )
-            }))
-            .child(gpui::text!(id = "window-message", text))
-            .children(self.utilities.iter().map(|(kind, focus)| {
-                let kind = *kind;
-                let label = if kind == WindowKind::Main {
-                    "Open Archeion"
-                } else {
-                    kind.title()
-                };
-                // Opening the Library is Archive Manager's one primary action
-                // (CMP-006); the interim shell's other actions are secondary.
-                let variant = if kind == WindowKind::Main {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                };
-                button(
-                    variant,
-                    label,
-                    label,
-                    focus,
-                    false,
-                    Box::new(move |window, cx| {
-                        open(kind, window, cx);
-                    }),
-                )
-            }))
-            .children(self.file_controls.iter().filter_map(|controls| {
-                let WindowContent::ArchiveManager {
-                    input, drop_bounds, ..
-                } = &self.content
-                else {
-                    return None;
-                };
-                let input = *input;
-                let drop_bounds = Rc::clone(drop_bounds);
-                let busy = controls.busy;
-                let [epub, folder, paste, copy, show] = &controls.focus;
-                let accepts_drop = controls.drop_available && !busy;
-                let action = |request: fn() -> FileInput| -> Activate {
-                    Box::new(move |window, cx| input(request(), window, cx))
-                };
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .child(
-                            div()
-                                .id("open-epub-drop")
-                                .relative()
-                                .border_2()
-                                .rounded(ui::layout::radius::CONTROL)
-                                .border_color(if controls.drop_hover {
-                                    theme.colors.focus
-                                } else {
-                                    gpui::transparent_black()
-                                })
-                                .child(
-                                    canvas(
-                                        move |bounds, window, _| {
-                                            drop_bounds.set(accepts_drop.then(|| {
-                                                bounds.intersect(&window.content_mask().bounds)
-                                            }));
-                                        },
-                                        |_, _, _, _| {},
-                                    )
-                                    .absolute()
-                                    .size_full()
-                                    .top_0()
-                                    .left_0(),
-                                )
-                                .child(button(
-                                    ButtonVariant::Secondary,
-                                    "open-epub",
-                                    "Open EPUB",
-                                    epub,
-                                    busy,
-                                    action(|| FileInput::PickEpub),
-                                ))
-                                .children(controls.drop_available.then(|| {
-                                    div()
-                                        .px_2()
-                                        .pb_2()
-                                        .child(gpui::text!("Or drop one EPUB here."))
-                                })),
-                        )
-                        .child(button(
-                            ButtonVariant::Secondary,
-                            "choose-folder",
-                            "Choose folder",
-                            folder,
-                            busy,
-                            action(|| FileInput::PickFolder),
-                        ))
-                        .child(button(
-                            ButtonVariant::Secondary,
-                            "paste-folder",
-                            "Paste folder path",
-                            paste,
-                            busy,
-                            action(|| FileInput::PasteFolder),
-                        ))
-                        .child(
-                            div()
-                                .children(controls.folder.is_some().then(|| {
-                                    button(
-                                        ButtonVariant::Secondary,
-                                        "copy-folder",
-                                        "Copy folder path",
-                                        copy,
-                                        busy,
-                                        action(|| FileInput::CopyFolder),
-                                    )
-                                }))
-                                .children(
-                                    controls
-                                        .folder
-                                        .is_none()
-                                        .then(|| div().min_h(ui::ControlSize::Standard.height())),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .children(controls.folder.is_some().then(|| {
-                                    button(
-                                        ButtonVariant::Secondary,
-                                        "show-folder",
-                                        "Open in Explorer",
-                                        show,
-                                        busy,
-                                        action(|| FileInput::OpenFolder),
-                                    )
-                                }))
-                                .children(
-                                    controls
-                                        .folder
-                                        .is_none()
-                                        .then(|| div().min_h(ui::ControlSize::Standard.height())),
-                                ),
-                        )
-                        .child(div().min_h_6().children(controls.folder.iter().map(|path| {
-                            gpui::text!(id = "selected-folder", path.display().to_string())
-                        })))
-                        .child(ui::status(
-                            "file-input-feedback",
-                            controls.status.clone().map(Into::into),
-                            &theme,
-                        )),
-                )
-            }))
-            .children(self.website.iter().filter_map(|website| {
-                let WindowContent::About { open_website, .. } = self.content else {
-                    return None;
-                };
-                Some(
-                    div()
-                        .child(button(
-                            ButtonVariant::Secondary,
-                            "open-website",
-                            "Open Archeion website",
-                            &website.focus,
-                            website.opening,
-                            Box::new(open_website),
-                        ))
-                        .child(ui::status(
-                            "website-feedback",
-                            website
-                                .failed
-                                .then_some("Could not open the website. Try again.".into()),
-                            &theme,
-                        )),
-                )
-            }))
-            .children(self.window_settings.iter().filter_map(|[toggle, reset]| {
-                let WindowContent::Settings {
-                    remember_placement,
-                    placement_busy,
-                    change_window_setting,
-                    ..
-                } = self.content
-                else {
-                    return None;
-                };
-                Some(
-                    ui::group("window-behavior", "Window behavior", &theme)
-                        .child(ui::switch(
-                            Control {
-                                id: "remember-placement",
-                                label: "Remember window size and position".into(),
-                                description: Some(
-                                    "Restores the previous window layout when supported.",
-                                ),
-                                focus: toggle,
-                                availability: available_unless(placement_busy),
-                            },
-                            remember_placement,
-                            &theme,
-                            modality,
-                            window,
-                            move |_, cx| change_window_setting(WindowSetting::ToggleRemember, cx),
-                        ))
-                        .child(button(
-                            ButtonVariant::Secondary,
-                            "reset-placement",
-                            "Reset window",
-                            reset,
-                            placement_busy,
-                            Box::new(move |_, cx| change_window_setting(WindowSetting::Reset, cx)),
-                        ))
-                        .child(
-                            ui::status(
-                                "window-setting-feedback",
-                                self.placement_error.map(Into::into),
-                                &theme,
-                            )
-                            // The pending write is announced, never shown:
-                            // its controls keep their labels and stay
-                            // unavailable until it settles (STATE-016,
-                            // STATE-031, COPY-011).
-                            .when(placement_busy && self.placement_error.is_none(), |status| {
-                                status.aria_label("Saving window settings")
-                            }),
-                        ),
-                )
-            }));
-        // The native caption frames the window; the content below it is the
-        // window's single scroll owner (LAY-001, LAY-012).
         let root = modality.track(div().id("host-window"), &self.navigation);
         let root = match self.command_context() {
             Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
@@ -638,10 +215,11 @@ impl Render for HostWindow {
         let root = root
             .tab_group()
             .size_full()
+            .flex()
+            .flex_col()
             .bg(theme.colors.canvas)
             .text_color(theme.colors.text)
-            .typography(body, &theme)
-            .p(theme.density.content_inset())
+            .typography(ui::TypeRole::Body.style(), &theme)
             .on_key_down(|event, window, cx| {
                 if event.keystroke.key == "tab" {
                     if event.keystroke.modifiers.shift {
@@ -651,9 +229,40 @@ impl Render for HostWindow {
                     }
                     cx.stop_propagation();
                 }
-            });
-        ui::scroll_area(root, &self.scroll, &theme, modality, content)
+            })
+            .child(title_bar);
+        // A feature view composes the whole content region below the title
+        // bar and owns its scrolling (LAY-004, LAY-012).
+        let page = match &mut self.body {
+            Body::Library(library) => {
+                return root.child(div().flex_1().min_h_0().child(library.clone()));
+            }
+            Body::ArchiveManager(manager) => {
+                return root.child(div().flex_1().min_h_0().child(manager.clone()));
+            }
+            Body::StartupFailed => {
+                return root.child(div().flex_1().min_h_0().child(ui::failure_state(
+                    "startup-failure",
+                    "Could not load preferences",
+                    Some(
+                        "Archeion could not read its preferences. Restore access to them, then reopen Archeion."
+                            .into(),
+                    ),
+                    Vec::new(),
+                    &self.scroll,
+                    &theme,
+                    modality,
+                )));
+            }
+            Body::Settings(settings) => settings.render(&theme, modality, window),
+            Body::About(about) => about.render(&theme, modality, window),
+        };
+        root.child(ui::scroll_area(
+            div().id("window-content").flex_1().min_h_0(),
+            &self.scroll,
+            &theme,
+            modality,
+            page,
+        ))
     }
 }
-
-type Activate = Box<dyn Fn(&mut Window, &mut App)>;

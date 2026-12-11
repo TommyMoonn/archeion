@@ -20,6 +20,8 @@ const MAX_SPINE_ITEMS: usize = 1_024;
 const MAX_FALLBACKS: usize = 64;
 const MAX_MANIFEST_PATH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_READING_REFERENCE_BYTES: usize = 16 * 1024 * 1024;
+/// The largest declared cover image that is read.
+pub const MAX_COVER_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ManifestItem {
@@ -477,6 +479,66 @@ pub fn inspect_open_metadata(file: std::fs::File) -> Result<SourceMetadata> {
     inspect_package(Container::from_file(file)?, |_, _, root| {
         Ok(SourceMetadata::extract(root))
     })
+}
+
+/// Read the package's declared cover image through an already authorized
+/// handle. `None` when the package declares no cover image. The bytes are
+/// untrusted and have not been decoded.
+pub fn read_open_cover(file: std::fs::File) -> Result<Option<Vec<u8>>> {
+    inspect_package(
+        Container::from_file(file)?,
+        |mut container, package_path, root| {
+            let Some(path) = cover_member(&package_path, root)? else {
+                return Ok(None);
+            };
+            match container.read(&path, MAX_COVER_BYTES) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(ResourceReadError::Read(error)) => Err(error),
+                Err(unavailable) => anyhow::bail!("{unavailable}: {path}"),
+            }
+        },
+    )
+}
+
+/// The member declared as the cover image: an EPUB 3 `cover-image` item,
+/// otherwise the item named by an EPUB 2 `cover` meta element.
+fn cover_member(package_path: &str, package: Node<'_, '_>) -> Result<Option<String>> {
+    let Some(manifest) = package
+        .children()
+        .find(|node| named(*node, OPF, "manifest"))
+    else {
+        return Ok(None);
+    };
+    let items = || manifest.children().filter(|node| named(*node, OPF, "item"));
+    let cover_image = items().find(|item| {
+        item.attribute("properties")
+            .is_some_and(|properties| properties.split_whitespace().any(|p| p == "cover-image"))
+    });
+    let declared = cover_image.or_else(|| {
+        let id = package
+            .children()
+            .filter(|node| named(*node, OPF, "metadata"))
+            .flat_map(|metadata| metadata.children())
+            .find(|meta| named(*meta, OPF, "meta") && meta.attribute("name") == Some("cover"))?
+            .attribute("content")?
+            .trim();
+        items().find(|item| item.attribute("id") == Some(id))
+    });
+    let Some(item) = declared else {
+        return Ok(None);
+    };
+    ensure!(
+        item.attribute("media-type")
+            .is_some_and(|media_type| media_type
+                .trim()
+                .get(..6)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))),
+        "The declared EPUB cover is not an image"
+    );
+    let href = required_attr(item, "href")?;
+    navigation::local_reference(package_path, href)
+        .map(Some)
+        .map_err(|problem| anyhow::anyhow!("Invalid EPUB cover reference: {problem:?}"))
 }
 
 fn with_package<T>(

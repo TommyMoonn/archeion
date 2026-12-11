@@ -46,10 +46,13 @@ pub fn run() {
                 window.set_window_title("Archeion component gallery");
                 cx.new(|cx| Gallery::new(window, cx))
             });
-            if let Err(error) = opened {
-                eprintln!("Could not open the gallery: {error:#}");
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = opened.await {
+                    eprintln!("Could not open the gallery: {error:#}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
 }
 
@@ -527,7 +530,7 @@ impl Gallery {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(ui::logo(gpui::rems(2.5), theme))
+                    .child(ui::logo(gpui::rems(2.5), theme, window))
                     .child(
                         div()
                             .flex()

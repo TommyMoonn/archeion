@@ -54,8 +54,20 @@ impl std::error::Error for UnsupportedSchemaVersion {}
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum StoreKind {
+    Books,
     Preferences,
     Reading,
+    Registry,
+}
+
+impl StoreKind {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Books => "books",
+            Self::Preferences | Self::Reading => "records",
+            Self::Registry => "registry",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -120,7 +132,7 @@ impl RecordDirectory {
             record_version: BASE_RECORD_VERSION,
         })
         .map_err(invalid)?;
-        let directory = open_marked_directory(parent, "records", SCHEMA, &initial)?;
+        let directory = open_marked_directory(parent, kind.directory(), SCHEMA, &initial)?;
 
         if prior_schema(&directory, kind)?.is_some() {
             let _lock = lock(&directory)?;
@@ -158,11 +170,26 @@ impl RecordDirectory {
         max_bytes: usize,
         change: impl FnOnce(Option<Record<T, T::Revisions>>) -> io::Result<(T, T::Revisions, Revision)>,
     ) -> io::Result<Commit> {
+        self.edit_if_changed(name, max_bytes, |current| change(current).map(Some))
+            .and_then(|commit| commit.ok_or_else(|| io::Error::other("record edit did not commit")))
+    }
+
+    /// Like `edit`, but a change may decline to write by returning `None`.
+    pub(crate) fn edit_if_changed<T: RecordData>(
+        &self,
+        name: &str,
+        max_bytes: usize,
+        change: impl FnOnce(
+            Option<Record<T, T::Revisions>>,
+        ) -> io::Result<Option<(T, T::Revisions, Revision)>>,
+    ) -> io::Result<Option<Commit>> {
         self.check_current()?;
         let _lock = lock(&self.directory)?;
         let current = self.read(name, max_bytes)?;
         let replace = current.is_some();
-        let (data, revisions, revision) = change(current)?;
+        let Some((data, revisions, revision)) = change(current)? else {
+            return Ok(None);
+        };
         let bytes = serde_json::to_vec(&Record {
             version: T::VERSION,
             data,
@@ -176,7 +203,7 @@ impl RecordDirectory {
         publish(&self.directory, RECORD_STAGE, name, &bytes, replace)?;
         #[cfg(test)]
         crate::storage_fault::stop_at(name, "record-active");
-        Ok(Commit::new(revision))
+        Ok(Some(Commit::new(revision)))
     }
 }
 
@@ -312,8 +339,11 @@ fn retain_interrupted_record(directory: &File) -> io::Result<()> {
     })
 }
 
-pub(crate) fn open_abandoned_stage(directory: &File, name: &str) -> io::Result<Option<File>> {
-    let name = OsStr::new(name);
+pub(crate) fn open_abandoned_stage(
+    directory: &File,
+    name: impl AsRef<OsStr>,
+) -> io::Result<Option<File>> {
+    let name = name.as_ref();
     match open_relative(directory, name, OpenMode::OpenStageFile) {
         Ok(stage) => {
             verify_leaf(&stage, name)?;

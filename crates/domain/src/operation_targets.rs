@@ -36,11 +36,11 @@ use crate::archive_storage::{
     windows::{final_path, local_drive, open_at, open_volume, valid_prefix, verify_leaf},
 };
 
-const CACHE: &str = "cache";
+pub(crate) const CACHE: &str = "cache";
 const SEPARATORS: [u16; 2] = [b'\\' as u16, b'/' as u16];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Identity {
+pub(crate) struct Identity {
     volume: u64,
     file: [u8; 16],
     created: i64,
@@ -94,12 +94,26 @@ impl ArchiveTargets {
         self.inspect(path, Kind::Epub)
     }
 
+    /// The selected directory's identity, which binds results to this archive.
+    pub(crate) fn identity(&self) -> Identity {
+        self.identity
+    }
+
     pub(crate) fn open_metadata(&self) -> io::Result<File> {
         let directories = self.path.open(0)?;
         if identity(&directories.current)? != self.identity {
             return Err(changed_target());
         }
         open_owned_directory(&directories.current, NATIVE_METADATA, LAYOUT_V1)
+    }
+
+    /// The selected archive directory, opened for listing, if it is still the same directory.
+    pub(crate) fn open_root(&self) -> io::Result<File> {
+        let directories = self.path.open(FILE_LIST_DIRECTORY)?;
+        if identity(&directories.current)? != self.identity {
+            return Err(changed_target());
+        }
+        Ok(directories.current)
     }
 
     pub(crate) fn reading_epub(
@@ -594,7 +608,7 @@ pub(crate) fn validate_name(name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
-fn reserved_device(units: &[u16]) -> bool {
+pub(crate) fn reserved_device(units: &[u16]) -> bool {
     let stem = units
         .split(|unit| *unit == u16::from(b'.'))
         .next()
@@ -603,6 +617,11 @@ fn reserved_device(units: &[u16]) -> bool {
         .iter()
         .rposition(|unit| *unit != u16::from(b' '))
         .map_or(0, |index| index + 1);
+    // Every device name below has one of these lengths, and names that differ
+    // in length are never the same name.
+    if !matches!(end, 3 | 4 | 6 | 7) {
+        return false;
+    }
     let stem = OsString::from_wide(&stem[..end]);
     [
         "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "COM2", "COM3", "COM4", "COM5",
@@ -668,13 +687,25 @@ fn check_changeable(basic: &FILE_BASIC_INFO, standard: &FILE_STANDARD_INFO) -> i
 }
 
 fn file_identity(file: &File, created: i64) -> io::Result<Identity> {
-    let mut info = FILE_ID_INFO::default();
-    query(file, FileIdInfo, &mut info)?;
+    let (volume, file) = file_id(file)?;
     Ok(Identity {
-        volume: info.VolumeSerialNumber,
-        file: info.FileId.Identifier,
+        volume,
+        file,
         created,
     })
+}
+
+/// The volume serial number and 128-bit file ID of an open file.
+pub(crate) fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
+    let mut info = FILE_ID_INFO::default();
+    query(file, FileIdInfo, &mut info)?;
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+/// The last change time of an open file, which moves on any write, rename or
+/// attribute change, including one that restores the last write time.
+pub(crate) fn change_time(file: &File) -> io::Result<i64> {
+    Ok(basic_info(file)?.ChangeTime)
 }
 
 fn basic_info(file: &File) -> io::Result<FILE_BASIC_INFO> {

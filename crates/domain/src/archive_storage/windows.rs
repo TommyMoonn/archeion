@@ -23,15 +23,18 @@ use windows_sys::{
     },
     Win32::{
         Foundation::{
-            HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError,
-            STATUS_NO_MORE_FILES, STATUS_REPARSE_POINT_ENCOUNTERED, UNICODE_STRING,
+            ERROR_NO_MORE_FILES, HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
+            RtlNtStatusToDosError, STATUS_NO_MORE_FILES, STATUS_REPARSE_POINT_ENCOUNTERED,
+            UNICODE_STRING,
         },
         Storage::FileSystem::{
             DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-            FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA, FileDispositionInfo, GetDriveTypeW,
-            GetFinalPathNameByHandleW, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO,
+            FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA,
+            FileDispositionInfo, FileFullDirectoryInfo, GetDriveTypeW,
+            GetFileInformationByHandleEx, GetFinalPathNameByHandleW, SYNCHRONIZE,
+            SetFileInformationByHandle, VOLUME_NAME_DOS,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -92,6 +95,20 @@ pub(crate) fn local_drive(letter: u8) -> bool {
     matches!(drive_kind(letter), 2 | 3 | 5 | 6)
 }
 
+/// The path names a drive letter with no mounted volume, such as removed storage.
+pub(crate) fn drive_absent(path: &Path) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            // DRIVE_UNKNOWN and DRIVE_NO_ROOT_DIR.
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                matches!(drive_kind(letter), 0 | 1)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn drive_kind(letter: u8) -> u32 {
     let drive = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
     // SAFETY: The drive is a null-terminated UTF-16 root.
@@ -105,15 +122,20 @@ pub(crate) fn valid_prefix(prefix: Prefix<'_>) -> bool {
             matches!(drive_kind(letter), 2..=4)
         }
         Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
-            !server.is_empty()
-                && server != "."
-                && !share.is_empty()
-                && !share.eq_ignore_ascii_case("pipe")
-                && !share.eq_ignore_ascii_case("mailslot")
-                && !is_archive_storage_name(share)
+            valid_share(server, share)
         }
         _ => false,
     }
+}
+
+/// A UNC server and share that can hold a filesystem directory.
+pub(crate) fn valid_share(server: &OsStr, share: &OsStr) -> bool {
+    !server.is_empty()
+        && server != "."
+        && !share.is_empty()
+        && !share.eq_ignore_ascii_case("pipe")
+        && !share.eq_ignore_ascii_case("mailslot")
+        && !is_archive_storage_name(share)
 }
 
 pub(crate) fn resolved_path(archive: &File) -> io::Result<PathBuf> {
@@ -182,6 +204,12 @@ pub(crate) enum OpenMode {
     StageFile,
     OpenStageFile,
     StageDirectory,
+    /// A new directory that this operation can remove again if it fails.
+    CreateOwnedDirectory,
+    /// An existing directory opened exclusively to remove it.
+    RemoveDirectory,
+    /// Any existing entry, only to learn that the name is taken.
+    Existing,
 }
 
 pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::Result<File> {
@@ -204,15 +232,32 @@ pub(crate) fn open_relative(parent: &File, name: &OsStr, mode: OpenMode) -> io::
             0,
             FILE_NON_DIRECTORY_FILE,
         ),
-        OpenMode::StageDirectory => (
+        OpenMode::StageDirectory | OpenMode::RemoveDirectory => (
             FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | DELETE,
             0,
             FILE_DIRECTORY_FILE,
         ),
+        OpenMode::CreateOwnedDirectory => (
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_DIRECTORY_FILE,
+        ),
+        OpenMode::Existing => (
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
+        ),
     };
     let disposition = match mode {
-        OpenMode::Directory | OpenMode::File | OpenMode::OpenStageFile => FILE_OPEN,
-        OpenMode::CreateDirectory | OpenMode::CreateFile | OpenMode::StageFile => FILE_CREATE,
+        OpenMode::Directory
+        | OpenMode::File
+        | OpenMode::OpenStageFile
+        | OpenMode::RemoveDirectory
+        | OpenMode::Existing => FILE_OPEN,
+        OpenMode::CreateDirectory
+        | OpenMode::CreateFile
+        | OpenMode::StageFile
+        | OpenMode::CreateOwnedDirectory => FILE_CREATE,
         OpenMode::LockFile | OpenMode::StageDirectory => FILE_OPEN_IF,
     };
     open_at(parent, name, access, share, disposition, kind)
@@ -225,6 +270,36 @@ pub(crate) fn open_at(
     share: u32,
     disposition: u32,
     kind: u32,
+) -> io::Result<File> {
+    create_at(
+        parent,
+        name,
+        access,
+        share,
+        disposition,
+        kind | FILE_SYNCHRONOUS_IO_NONALERT,
+    )
+}
+
+/// Opens `directory` again for overlapped I/O, such as change notification.
+pub(crate) fn reopen_overlapped(directory: &File, access: u32, share: u32) -> io::Result<File> {
+    create_at(
+        directory,
+        OsStr::new(""),
+        access,
+        share,
+        FILE_OPEN,
+        FILE_DIRECTORY_FILE,
+    )
+}
+
+fn create_at(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    options: u32,
 ) -> io::Result<File> {
     let mut name: Vec<u16> = name.encode_wide().collect();
     let length = u16::try_from(name.len() * size_of::<u16>()).map_err(|_| invalid_root())?;
@@ -254,7 +329,7 @@ pub(crate) fn open_at(
             FILE_ATTRIBUTE_NORMAL,
             share,
             disposition,
-            kind | FILE_SYNCHRONOUS_IO_NONALERT,
+            options,
             ptr::null(),
             0,
         )
@@ -324,6 +399,104 @@ pub(crate) fn validate_stage_contents(directory: &File, marker: &str) -> io::Res
         io::ErrorKind::InvalidData,
         "unrecognized files in the native initialization stage",
     ))
+}
+
+/// One name from a directory listing, with the attributes the listing reports.
+pub(crate) struct DirectoryEntry {
+    pub(crate) name: OsString,
+    pub(crate) attributes: u32,
+    /// The reparse tag when `attributes` has `FILE_ATTRIBUTE_REPARSE_POINT`.
+    pub(crate) reparse_tag: u32,
+    pub(crate) bytes: u64,
+    pub(crate) modified: i64,
+    /// Last change time, which also moves when attributes or names change.
+    pub(crate) changed: i64,
+}
+
+/// List an open directory once, without the `.` and `..` entries. `each`
+/// returns false to stop early. Requires `FILE_LIST_DIRECTORY` access.
+pub(crate) fn read_directory(
+    directory: &File,
+    mut each: impl FnMut(DirectoryEntry) -> bool,
+) -> io::Result<()> {
+    const HEADER: usize = std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName);
+    // u64 storage gives the eight-byte alignment the listing entries use.
+    let mut storage = vec![0u64; 8 * 1024];
+    let capacity = storage.len() * size_of::<u64>();
+    loop {
+        // SAFETY: The buffer is writable for `capacity` bytes and the live
+        // handle was opened for listing. The call is synchronous.
+        let listed = unsafe {
+            GetFileInformationByHandleEx(
+                directory.as_raw_handle(),
+                FileFullDirectoryInfo,
+                storage.as_mut_ptr().cast(),
+                capacity as u32,
+            )
+        };
+        if listed == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                return Ok(());
+            }
+            return Err(error);
+        }
+        // SAFETY: Reinterpreting initialized u64 storage as bytes is valid for
+        // the same length, and `storage` is not otherwise borrowed meanwhile.
+        let buffer = unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), capacity) };
+        let mut offset = 0;
+        loop {
+            let Some(header) = buffer.get(offset..offset + HEADER) else {
+                return Err(malformed_listing());
+            };
+            let mut info = FILE_FULL_DIR_INFO::default();
+            // SAFETY: `header` holds HEADER initialized bytes and `info` is
+            // writable for at least HEADER bytes. Byte copies need no alignment.
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    header.as_ptr(),
+                    ptr::from_mut(&mut info).cast::<u8>(),
+                    HEADER,
+                );
+            }
+            let start = offset + HEADER;
+            let (units, []) = buffer
+                .get(start..start + info.FileNameLength as usize)
+                .ok_or_else(malformed_listing)?
+                .as_chunks::<2>()
+            else {
+                return Err(malformed_listing());
+            };
+            let units: Vec<u16> = units.iter().copied().map(u16::from_le_bytes).collect();
+            const DOT: u16 = b'.' as u16;
+            if !matches!(units.as_slice(), [DOT] | [DOT, DOT]) {
+                let entry = DirectoryEntry {
+                    name: OsString::from_wide(&units),
+                    attributes: info.FileAttributes,
+                    // The listing stores a reparse point's tag in the EA size field.
+                    reparse_tag: if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        info.EaSize
+                    } else {
+                        0
+                    },
+                    bytes: u64::try_from(info.EndOfFile).unwrap_or_default(),
+                    modified: info.LastWriteTime,
+                    changed: info.ChangeTime,
+                };
+                if !each(entry) {
+                    return Ok(());
+                }
+            }
+            if info.NextEntryOffset == 0 {
+                break;
+            }
+            offset += info.NextEntryOffset as usize;
+        }
+    }
+}
+
+fn malformed_listing() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "malformed directory listing")
 }
 
 fn check_status(status: i32) -> io::Result<()> {
@@ -421,7 +594,6 @@ fn invalid_root() -> io::Error {
 mod tests {
     use super::*;
     use std::fs;
-    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE;
 
     #[test]
     fn relative_creation_follows_the_validated_directory_handle() {

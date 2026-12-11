@@ -41,19 +41,20 @@ jobs:
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Independent
 
   native-windows-smoke:
-    name: Native Windows release startup smoke
+    name: Native Windows smoke and integration
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
       startup_smoke: ${{ steps.smoke.outputs.startup_smoke }}
+      native_integration: ${{ steps.native.outputs.native_integration }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # The hosted runner's 1024x768 desktop clamps the real-window probes,
-      # which open windows wider than that and resize past the content height.
-      - name: Give the desktop room for real-window probes
+      # The hosted runner's 1024x768 desktop is smaller than the default
+      # Main window the placement test recovers into the work area.
+      - name: Give the desktop room for real-window tests
         shell: pwsh
         run: |
           Add-Type -TypeDefinition @'
@@ -92,10 +93,14 @@ jobs:
           if ($status -ne 0) { throw "ChangeDisplaySettings returned $status" }
           $mode = [Display]::Current()
           Write-Host "Display after: $($mode.dmPelsWidth)x$($mode.dmPelsHeight)"
-      - name: Build and verify native startup and shutdown
+      - name: Verify native startup, activation and shutdown
         id: smoke
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope WindowsSmoke
+        run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Smoke
+      - name: Run the real-window native integration suite
+        id: native
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Native
 
   website-build:
     name: Website verification

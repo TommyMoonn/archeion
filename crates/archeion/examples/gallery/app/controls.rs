@@ -667,6 +667,7 @@ impl Gallery {
             ui::list_row(
                 control(id, book.title, &focus, Availability::Available),
                 selected,
+                Vec::new(),
                 theme,
                 &m,
                 window,
@@ -803,7 +804,7 @@ impl Gallery {
                 "Scan on startup",
                 Some("Looks for added or removed EPUB files when the archive opens."),
                 theme,
-                ui::switch(
+                div().flex().child(ui::preference_switch(
                     control(
                         "pref-scan",
                         "Scan on startup",
@@ -817,7 +818,7 @@ impl Gallery {
                     on(cx, |gallery, _, _| {
                         gallery.controls.scan = !gallery.controls.scan
                     }),
-                ),
+                )),
             ))
             .child(ui::preference_row(
                 "pref-row-size",
@@ -1352,6 +1353,7 @@ impl Gallery {
             let target = ui::list_row(
                 control(id, name, &focus, Availability::Available),
                 selected,
+                Vec::new(),
                 theme,
                 &m,
                 window,

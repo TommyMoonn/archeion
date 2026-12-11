@@ -280,6 +280,10 @@ fn control_palettes_keep_text_and_boundaries_legible() {
                 colors.danger_strong,
                 colors.popup,
             ),
+            // A separator between menu groups or under a picker's search
+            // field is decorative, but a line that vanishes into the surface
+            // leaves an unexplained gap (CMP-019).
+            ("popup separator", 1.2, colors.line, colors.popup),
             // Tooltip caption text on its surface (CMP-024).
             ("tooltip text", 4.5, colors.text_strong, colors.popup),
             // A dialog's heading, body and description (CMP-025).
