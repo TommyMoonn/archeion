@@ -67,6 +67,8 @@ struct Slot {
     entry: Entry,
     /// The last frame that drew the cover.
     used: u64,
+    /// Last frame that actually drew this cover, rather than prefetched it.
+    shown: Option<u64>,
 }
 
 /// The covers of the presented archive's books.
@@ -79,6 +81,8 @@ pub(super) struct Covers {
     slots: HashMap<CoverKey, Slot>,
     /// Covers the last frame drew without a result, in drawn order.
     wanted: VecDeque<CoverKey>,
+    /// Queued covers that will change a drawn element when they arrive.
+    shown: HashSet<CoverKey>,
     /// Requests in flight, including any retiring archive.
     reading: usize,
     frame: u64,
@@ -115,6 +119,7 @@ impl Covers {
         self.frame += 1;
         self.drawn = 0;
         self.wanted.clear();
+        self.shown.clear();
         released
     }
 
@@ -127,6 +132,7 @@ impl Covers {
         match self.slots.get_mut(&key) {
             Some(slot) => {
                 slot.used = self.frame;
+                slot.shown = Some(self.frame);
                 match &slot.entry {
                     Entry::Loading => Shown::Pending,
                     Entry::Image(image) => Shown::Image(Arc::clone(image)),
@@ -134,9 +140,23 @@ impl Covers {
                 }
             }
             None => {
+                self.shown.insert(key.clone());
                 self.wanted.push_back(key);
                 Shown::Pending
             }
+        }
+    }
+
+    /// Queue artwork near the viewport without drawing its card. A prefetched
+    /// completion must not invalidate the UI until a card actually uses it.
+    pub(super) fn prefetch(&mut self, book: &IndexedBook) {
+        let Some(key) = CoverKey::of(book) else {
+            return;
+        };
+        if let Some(slot) = self.slots.get_mut(&key) {
+            slot.used = self.frame;
+        } else if !self.shown.contains(&key) {
+            self.wanted.push_back(key);
         }
     }
 
@@ -200,6 +220,7 @@ impl Covers {
                 Slot {
                     entry: Entry::Loading,
                     used: self.frame,
+                    shown: self.shown.contains(&key).then_some(self.frame),
                 },
             );
             self.reading += 1;
@@ -213,14 +234,16 @@ impl Covers {
     }
 
     /// Records a cover the worker read, unless its archive was retired.
-    pub(super) fn finish(&mut self, loaded: Loaded) {
+    pub(super) fn finish(&mut self, loaded: Loaded) -> bool {
         self.reading -= 1;
         if loaded.generation != self.generation {
-            return;
+            return false;
         }
         if let Some(slot) = self.slots.get_mut(&loaded.key) {
             slot.entry = loaded.image.map_or(Entry::Fallback, Entry::Image);
+            return slot.shown == Some(self.frame);
         }
+        false
     }
 
     /// The number of covers held decoded, for measurement.

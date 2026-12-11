@@ -204,3 +204,28 @@ fn visible_covers_take_priority_and_workers_follow_the_latest_frame() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn prefetched_completions_only_invalidate_when_the_cover_is_drawn() {
+    let index = index(3);
+    let books = index.books();
+    let mut covers = Covers::default();
+    covers.begin_frame(Some(Path::new("A")));
+    covers.show(&books[0]);
+    covers.prefetch(&books[1]);
+    covers.prefetch(&books[2]);
+    let visible = covers.next().unwrap();
+    let near = covers.next().unwrap();
+    let later = covers.next().unwrap();
+    let loaded = |request: Request| Loaded {
+        generation: request.generation,
+        key: request.key,
+        image: Some(Arc::new(ui::png_image(PIXEL).unwrap())),
+    };
+    assert!(covers.finish(loaded(visible)));
+    assert!(!covers.finish(loaded(near)));
+    covers.begin_frame(Some(Path::new("A")));
+    assert!(matches!(covers.show(&books[1]), Shown::Image(_)));
+    assert!(matches!(covers.show(&books[2]), Shown::Pending));
+    assert!(covers.finish(loaded(later)));
+}

@@ -9,7 +9,10 @@
 //! publication text has its own size, line height and family under the
 //! Reader preferences (TYP-013) and never uses these roles.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui::{
     FontFeatures, FontWeight, ParentElement, Pixels, Rems, SharedString, Styled, TextRun, Window,
@@ -68,33 +71,35 @@ impl TypeStyle {
 /// tell whether text it truncates is clipped and offer the full value only
 /// then (CMP-023, LAY-016). Keep one per line for as long as it is drawn.
 #[derive(Clone, Default)]
-pub struct Extent(Rc<Cell<Pixels>>);
+pub struct Extent(Rc<ExtentState>);
+
+#[derive(Default)]
+struct ExtentState {
+    width: Cell<Pixels>,
+    measurement: RefCell<Option<Clipping>>,
+}
+
+#[derive(PartialEq)]
+struct Metrics {
+    family: SharedString,
+    size: Pixels,
+    weight: FontWeight,
+    available: Pixels,
+    lines: Option<usize>,
+    scale: f32,
+}
+
+struct Clipping {
+    text: SharedString,
+    metrics: Metrics,
+    clipped: bool,
+}
 
 impl Extent {
     /// Whether `text` in `style` is wider than the line was last laid out.
     /// Before the first layout nothing counts as clipped.
     pub fn clips(&self, text: &str, style: TypeStyle, theme: &Theme, window: &Window) -> bool {
-        let available = self.0.get();
-        if available <= Pixels::ZERO {
-            return false;
-        }
-        let mut font = gpui::font(style.font.family(theme));
-        font.weight = style.weight;
-        let run = TextRun {
-            len: text.len(),
-            font,
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let size = style.size.to_pixels(window.rem_size());
-        let width = window
-            .text_system()
-            .shape_line(SharedString::from(text.to_owned()), size, &[run], None)
-            .width;
-        // Half a pixel absorbs rounding between shaping and layout.
-        width > available + px(0.5)
+        self.clipped(text, None, style, theme, window)
     }
 
     /// Whether `text` in `style`, wrapped to the width the text was last laid
@@ -108,12 +113,40 @@ impl Extent {
         theme: &Theme,
         window: &Window,
     ) -> bool {
-        let available = self.0.get();
+        self.clipped(text, Some(lines), style, theme, window)
+    }
+
+    fn clipped(
+        &self,
+        text: &str,
+        lines: Option<usize>,
+        style: TypeStyle,
+        theme: &Theme,
+        window: &Window,
+    ) -> bool {
+        let available = self.0.width.get();
         if available <= Pixels::ZERO {
             return false;
         }
-        let mut font = gpui::font(style.font.family(theme));
-        font.weight = style.weight;
+        let metrics = Metrics {
+            family: style.font.family(theme),
+            size: style.size.to_pixels(window.rem_size()),
+            weight: style.weight,
+            available,
+            lines,
+            scale: window.scale_factor(),
+        };
+        // Scrolling changes neither the text nor its width. Reuse the last
+        // measurement instead of allocating and shaping on every frame.
+        if let Some(previous) = self.0.measurement.borrow().as_ref()
+            && previous.metrics == metrics
+            && previous.text.as_ref() == text
+        {
+            return previous.clipped;
+        }
+        let mut font = gpui::font(metrics.family.clone());
+        font.weight = metrics.weight;
+        let text = SharedString::from(text.to_owned());
         let run = TextRun {
             len: text.len(),
             font,
@@ -122,33 +155,42 @@ impl Extent {
             underline: None,
             strikethrough: None,
         };
-        let size = style.size.to_pixels(window.rem_size());
-        window
-            .text_system()
-            .shape_text(
-                SharedString::from(text.to_owned()),
-                size,
-                &[run],
-                Some(available),
-                None,
-            )
-            .is_ok_and(|shaped| {
-                shaped
-                    .iter()
-                    .map(|line| line.wrap_boundaries().len() + 1)
-                    .sum::<usize>()
-                    > lines
-            })
+        let text_system = window.text_system();
+        let clipped = if let Some(lines) = lines {
+            let Ok(shaped) =
+                text_system.shape_text(text.clone(), metrics.size, &[run], Some(available), None)
+            else {
+                return false;
+            };
+            shaped
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum::<usize>()
+                > lines
+        } else {
+            // Half a pixel absorbs rounding between shaping and layout.
+            text_system
+                .shape_line(text.clone(), metrics.size, &[run], None)
+                .width
+                > available + px(0.5)
+        };
+        self.0.measurement.replace(Some(Clipping {
+            text,
+            metrics,
+            clipped,
+        }));
+        clipped
     }
 
     /// Records the width `line` is laid out at, and draws the window again
     /// when it changes, so [`Self::clips`] follows resizing and text scaling.
     pub fn track<E: ParentElement + Styled>(&self, line: E) -> E {
-        let width = Rc::clone(&self.0);
+        let state = Rc::clone(&self.0);
         line.relative().child(
             canvas(
                 move |bounds, window, _| {
-                    if width.replace(bounds.size.width) != bounds.size.width {
+                    if state.width.replace(bounds.size.width) != bounds.size.width {
+                        state.measurement.replace(None);
                         window.refresh();
                     }
                 },

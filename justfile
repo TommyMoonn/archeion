@@ -5,13 +5,13 @@ set shell := ["pwsh", "-NoProfile", "-Command", "$ErrorActionPreference = 'Stop'
 default:
     @& '{{ replace(just_executable(), "'", "''") }}' --list; exit $LASTEXITCODE
 
-# Launch the native app in development mode.
+# Launch the native app with optimized interactive rendering.
 run:
-    cargo run --locked -p archeion; exit $LASTEXITCODE
+    cargo run --locked -p archeion --profile interactive; exit $LASTEXITCODE
 
 # Open the shared component gallery with mock data.
 gallery:
-    cargo run --locked -p archeion --example gallery; exit $LASTEXITCODE
+    cargo run --locked -p archeion --profile interactive --example gallery; exit $LASTEXITCODE
 
 # Build the native workspace.
 build:

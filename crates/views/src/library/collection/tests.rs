@@ -41,7 +41,7 @@ fn grid_columns_follow_the_card_size_and_the_width() {
     assert_eq!((list.columns, list.item.width), (1, px(604.)));
 }
 
-/// At 10,000 books the rows drawn cover the view and half a view beyond
+/// At 10,000 books the rows drawn cover the view and a neighboring row at
 /// each edge, whatever the offset, and the collection's extent counts every
 /// book, so the end is reachable and the count needs no drawn items
 /// (QLT-013, LIB-005).
@@ -61,7 +61,7 @@ fn drawn_rows_stay_bounded_by_the_view_at_any_offset() {
     ] {
         let rows = layout.rows(count);
         let pitch = layout.row_top(1) - layout.row_top(0);
-        let limit = (viewport * 2. / pitch).ceil() as usize + 2;
+        let limit = (viewport / pitch).ceil() as usize + 3;
         let end = layout.extent(count) - viewport;
         for offset in [px(0.), px(12_345.), end, px(4_000.), px(0.)] {
             let drawn = layout.drawn(count, offset, viewport);

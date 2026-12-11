@@ -158,6 +158,7 @@ impl PartialEq for BooksScope {
 pub(crate) struct Books {
     index: Arc<BookIndex>,
     result: QueryResult,
+    positions: HashMap<BookId, usize>,
 }
 
 pub struct LibraryView {
@@ -379,8 +380,9 @@ impl LibraryView {
                         .await;
                     catalog = open;
                     let next = view.update(cx, |view, cx| {
-                        view.covers.finish(loaded);
-                        cx.notify();
+                        if view.covers.finish(loaded) {
+                            cx.notify();
+                        }
                         view.covers.next()
                     });
                     match next {
@@ -441,7 +443,17 @@ impl LibraryView {
                 })
                 .clone();
             let result = index.query(&query);
-            Ok(Arc::new(Books { index, result }))
+            let positions = result
+                .books
+                .iter()
+                .enumerate()
+                .map(|(position, &at)| (index.books()[at].id.clone(), position))
+                .collect();
+            Ok(Arc::new(Books {
+                index,
+                result,
+                positions,
+            }))
         });
         self.books
             .load(scope, work, |view: &mut Self| &mut view.books, cx);

@@ -29,3 +29,10 @@ gpui_platform = { version = "=0.3.0", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+
+# Match Apollo's interactive development profile: optimize the rendering
+# and image-processing hot paths while retaining debug assertions and symbols.
+[profile.interactive]
+inherits = "dev"
+opt-level = 2
+debug = "line-tables-only"

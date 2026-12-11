@@ -44,8 +44,8 @@ files, and build output directories. Use the commands below for GPUI work.
 | Command                 | Purpose                                                                                |
 | ----------------------- | -------------------------------------------------------------------------------------- |
 | `just` or `just --list` | List recipes.                                                                          |
-| `just run`              | Build and launch the native application in development mode.                           |
-| `just gallery`          | Open the shared `ui` component gallery with mock data.                                 |
+| `just run`              | Build and launch the native application with optimized interactive rendering.                           |
+| `just gallery`          | Open the optimized shared `ui` component gallery with mock data.                                 |
 | `just build`            | Build the native workspace.                                                            |
 | `just build-release`    | Build the optimized Windows x64 executable.                                            |
 | `just fmt`              | Format the native workspace.                                                           |
@@ -57,6 +57,12 @@ files, and build output directories. Use the commands below for GPUI work.
 | `just verify-offline`   | Run the same routine gate offline with prepared tools and frozen Cargo resolution.     |
 | `just smoke`            | Run the real-window process, activation and shutdown smoke. Needs an isolated session. |
 | `just test-native`      | Run the real-window native integration suite. Needs an isolated session.               |
+
+Interactive runs use Cargo's `interactive` profile (optimization level 2,
+debug assertions, and line-table debug information), with output under
+`target/interactive/`. The first build is longer than a normal debug build;
+subsequent runs reuse its artifacts. Ordinary checks and tests keep the dev
+profile. For representative performance measurements, use release builds.
 
 The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
 Both use the root toolchain and the Windows x64 target with the same Cargo
@@ -150,7 +156,7 @@ To run one scope, append it to the direct command, such as
 | `Native`      | The real-window integration suite behind `just test-native`: every `host::tests` case except the smoke cases. It lists the selected tests first and fails if none are selected, any is ignored, or any does not report a pass.                                                               |
 
 To exercise the native launch arguments from a development shell, run
-`cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
+`cargo run --locked -p archeion --profile interactive -- --open-epub "C:\Books\A book.epub"`.
 The native host also accepts a single EPUB path or a local `file:` URL. Until
 the native Reader exists, it checks the file and reports either the file's
 problem or that it cannot show EPUB files on their own yet; no window opens.
@@ -159,7 +165,7 @@ checks separately when they apply.
 
 ### Component gallery
 
-`just gallery` (or `cargo run --locked -p archeion --example gallery`) opens one
+`just gallery` (or `cargo run --locked -p archeion --profile interactive --example gallery`) opens one
 window that composes every shared `ui` control, asset, state and motion with
 mock data, for review before they reach a feature view. Its toolbar switches the
 theme (including a simulated High Contrast Black), icon family, density, text

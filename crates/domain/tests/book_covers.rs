@@ -519,3 +519,37 @@ fn measures_cover_workloads() {
     report("cache-hit", hits);
     println!("cover measurement: cover_jpeg_bytes={} ", cover.len());
 }
+
+#[test]
+fn existing_png_cache_migrates_without_regenerating_the_epub() {
+    let archive = Archive::new(&[(
+        "Book.epub",
+        epub(Declared::Item(
+            "image/png",
+            Some(&image(200, 300, ImageFormat::Png)),
+        )),
+    )]);
+    let id = archive.id("Book.epub");
+    let path = Path::new("Book.epub");
+    let first = archive.catalog.cover(&id, path).unwrap();
+    let Cover::Image(png) = first.cover else {
+        panic!("expected image")
+    };
+    let cache = archive
+        .root
+        .join(".archeion-native/cache")
+        .join(&archive.cached()[0]);
+    let bytes = fs::read(&cache).unwrap();
+    let header = bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+    fs::write(&cache, [&bytes[..header], &png].concat()).unwrap();
+    let migrated = archive.catalog.decoded_cover(&id, path).unwrap();
+    assert!(!migrated.generated && migrated.cache_warning.is_none());
+    assert_eq!(
+        migrated.cover,
+        Cover::Image(image::load_from_memory(&png).unwrap().into_rgba8())
+    );
+    assert_ne!(fs::read(cache).unwrap(), [&bytes[..header], &png].concat());
+    let warm = archive.catalog.decoded_cover(&id, path).unwrap();
+    assert!(!warm.generated);
+    assert_eq!(warm.cover, migrated.cover);
+}

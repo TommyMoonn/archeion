@@ -1206,8 +1206,10 @@ dependencies = [
 name = "domain"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "epub",
  "image",
+ "qoi",
  "serde",
  "serde_json",
  "sha2 0.10.9",

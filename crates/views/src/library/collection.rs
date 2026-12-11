@@ -173,14 +173,12 @@ impl Layout {
         (self.extent(count) - viewport).max(Pixels::ZERO)
     }
 
-    /// The rows to draw for a `viewport` high scrolled to `offset`: those in
-    /// view and half a view beyond each edge, so a scroll or a keyboard
-    /// focus move finds its neighbors drawn (QLT-013).
+    /// Draw the visible rows and a neighboring row on each side for keyboard
+    /// traversal. Cover prefetch does not need to build extra UI elements.
     pub fn drawn(&self, count: usize, offset: Pixels, viewport: Pixels) -> Range<usize> {
         let rows = self.rows(count);
-        let overscan = viewport / 2.;
-        let first = self.row_at(offset - overscan).min(rows);
-        let last = (self.row_at(offset + viewport + overscan) + 1).min(rows);
+        let first = self.row_at(offset).saturating_sub(1).min(rows);
+        let last = (self.row_at(offset + viewport) + 2).min(rows);
         first..last
     }
 }
@@ -241,6 +239,14 @@ impl LibraryView {
             self.books_scroll.scroll_to(offset);
         }
         let drawn = layout.drawn(count, offset, viewport);
+        let destination = self.books_scroll.destination();
+        let backwards = destination < offset
+            || (destination == offset
+                && self.anchor.as_ref().is_some_and(|anchor| {
+                    Arc::ptr_eq(&anchor.books, books)
+                        && anchor.layout == layout
+                        && offset < anchor.offset
+                }));
         // The anchor holds until the collection scrolls, so a series of
         // layouts keeps the same book in view rather than drifting to the
         // start of its row each time.
@@ -276,12 +282,7 @@ impl LibraryView {
             .items
             .iter()
             .find(|(_, item)| item.focus.is_focused(window))
-            .map(|(id, _)| id.clone())
-            .map(|id| {
-                positions
-                    .iter()
-                    .position(|&at| books.index.books()[at].id == id)
-            });
+            .map(|(id, _)| books.positions.get(id).copied());
         // A focused book the result no longer holds passes focus to the
         // first book in view, so the keyboard stays in the collection and
         // the view does not move.
@@ -334,6 +335,22 @@ impl LibraryView {
                 .iter()
                 .map(|&at| &books.index.books()[at]),
         );
+        // Read the next viewport's artwork without creating or measuring
+        // offscreen cards. Follow an active glide's destination first.
+        let ahead = if backwards {
+            layout.row_at((offset - viewport).max(Pixels::ZERO))..drawn.start
+        } else {
+            drawn.end..(layout.row_at(offset + viewport * 2.) + 1).min(layout.rows(count))
+        };
+        let start = ahead.start.min(layout.rows(count));
+        let end = ahead.end.min(layout.rows(count));
+        if start < end {
+            for &at in
+                &positions[(start * layout.columns).min(count)..(end * layout.columns).min(count)]
+            {
+                self.covers.prefetch(&books.index.books()[at]);
+            }
+        }
         let c = &theme.colors;
         let block = div()
             .absolute()
@@ -413,13 +430,10 @@ impl LibraryView {
         else {
             return offset;
         };
-        let at = anchor.first.as_ref().and_then(|first| {
-            books
-                .result
-                .books
-                .iter()
-                .position(|&at| books.index.books()[at].id == *first)
-        });
+        let at = anchor
+            .first
+            .as_ref()
+            .and_then(|first| books.positions.get(first).copied());
         let offset = at.map_or(Pixels::ZERO, |at| {
             layout.row_top(at / layout.columns) - layout.top
         });
