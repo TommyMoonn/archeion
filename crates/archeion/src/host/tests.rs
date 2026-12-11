@@ -1249,8 +1249,11 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
     let main = select_archive(owner, manager, root.path());
     assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
     assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
-    press(main, 0x09); // Tab to the Archive Manager action.
-    press(main, 0x09); // Tab to Settings and open it through the view.
+    // Tab past Archive Manager, Library and About to Settings, then open it
+    // through the view.
+    for _ in 0..4 {
+        press(main, 0x09);
+    }
     press(main, 0x0d);
     let settings_window = wait_for("Settings through the workspace action", || {
         owner.windows(WindowKind::Settings.title()).first().copied()

@@ -244,6 +244,22 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
     assert_eq!(bounds(&mut input, "library-header"), header);
 }
 
+/// Tab reaches the sidebar's actions in reading order before the Library
+/// content: Archive Manager, Library, About, then Settings.
+#[gpui::test]
+fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (_, mut input) = library(cx, Some((archive, ready)));
+    input.run_until_parked();
+    crate::tests::press(&mut input, "tab enter");
+    crate::tests::press(&mut input, "tab tab tab enter");
+    cx.read_global(|opened: &Opened, _| {
+        assert_eq!(opened.0, [WindowKind::ArchiveManager, WindowKind::Settings]);
+    });
+}
+
 /// The sidebar's actions open the windows they name, and without an
 /// archive the Library offers Archive Manager rather than an empty list.
 #[gpui::test]
