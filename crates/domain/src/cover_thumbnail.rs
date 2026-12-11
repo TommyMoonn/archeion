@@ -61,6 +61,7 @@ pub(crate) fn decode_cached(payload: &[u8]) -> Option<(DynamicImage, bool)> {
 
 /// Preserve the existing PNG-returning catalog API without encoding PNGs on
 /// the native path, which only needs decoded pixels.
+#[cfg(windows)]
 pub(crate) fn png_bytes(image: &DynamicImage) -> io::Result<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     image
@@ -72,28 +73,26 @@ pub(crate) fn png_bytes(image: &DynamicImage) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
 
     fn thumbnail() -> DynamicImage {
-        DynamicImage::ImageRgba8(RgbaImage::from_fn(320, 480, |x, y| {
-            Rgba([
-                (x % 251) as u8,
-                (y % 253) as u8,
-                ((x * y) % 255) as u8,
-                (x % 256) as u8,
-            ])
-        }))
+        DynamicImage::ImageRgba8(
+            RgbaImage::from_raw(
+                2,
+                2,
+                vec![10, 20, 30, 255, 90, 8, 7, 0, 0, 60, 10, 127, 1, 2, 3, 255],
+            )
+            .unwrap(),
+        )
     }
 
     #[test]
-    fn lossless_cache_preserves_pixels_and_detects_damage() {
+    fn lossless_cache_preserves_pixels_and_rejects_corrupted_payloads() {
         for image in [
             thumbnail(),
             DynamicImage::ImageRgb8(thumbnail().into_rgb8()),
         ] {
             let encoded = encode_cached(&image).unwrap();
-            let (decoded, legacy) = decode_cached(&encoded).unwrap();
-            assert!(!legacy);
+            let (decoded, _) = decode_cached(&encoded).unwrap();
             assert_eq!(decoded, image);
             let mut corrupt = encoded.clone();
             let middle = corrupt.len() / 2;
@@ -104,41 +103,13 @@ mod tests {
     }
 
     #[test]
-    fn legacy_png_is_read_without_regeneration_and_dimensions_are_bounded() {
-        let image = thumbnail();
-        let (decoded, legacy) = decode_cached(&png_bytes(&image).unwrap()).unwrap();
-        assert!(legacy);
-        assert_eq!(decoded, image);
-        let too_wide = DynamicImage::ImageRgba8(RgbaImage::new(COVER_WIDTH + 1, 1));
-        assert!(decode_cached(&encode_cached(&too_wide).unwrap()).is_none());
-        assert!(decode_cached(&png_bytes(&too_wide).unwrap()).is_none());
-    }
-
-    #[test]
-    #[ignore = "development-only codec comparison"]
-    fn measures_cover_cache_codecs() {
-        use std::{hint::black_box, time::Instant};
-        let image = thumbnail();
-        let png = png_bytes(&image).unwrap();
-        let qoi = encode_cached(&image).unwrap();
-        let measure = |bytes: &[u8]| {
-            let start = Instant::now();
-            for _ in 0..32 {
-                black_box(decode_cached(black_box(bytes)).unwrap());
-            }
-            start.elapsed().as_secs_f64() * 1000. / 32.
-        };
-        let mut old: Vec<_> = (0..5).map(|_| measure(&png)).collect();
-        let mut new: Vec<_> = (0..5).map(|_| measure(&qoi)).collect();
-        old.sort_by(f64::total_cmp);
-        new.sort_by(f64::total_cmp);
-        println!(
-            "decode ms: PNG {:.3}, QOI {:.3}, {:.2}x; encoded bytes {} vs {}",
-            old[2],
-            new[2],
-            old[2] / new[2],
-            png.len(),
-            qoi.len()
-        );
+    fn cache_rejects_images_outside_the_thumbnail_bounds() {
+        for (width, height) in [(COVER_WIDTH + 1, 1), (1, COVER_HEIGHT + 1)] {
+            let oversized = DynamicImage::ImageRgba8(RgbaImage::new(width, height));
+            assert!(decode_cached(&encode_cached(&oversized).unwrap()).is_none());
+            let mut png = Cursor::new(Vec::new());
+            oversized.write_to(&mut png, ImageFormat::Png).unwrap();
+            assert!(decode_cached(png.get_ref()).is_none());
+        }
     }
 }

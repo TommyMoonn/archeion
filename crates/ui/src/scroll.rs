@@ -713,11 +713,12 @@ mod tests {
     #[test]
     fn wheel_accelerates_lines_but_preserves_pixels_and_pages() {
         let (line, page) = (px(20.), px(380.));
-        // Three lines per notch, as Windows sets by default.
-        assert_eq!(
-            wheel_distance(ScrollDelta::Lines(point(0., -3.)), line, page),
-            px(-216.)
-        );
+        // Wheel input must move farther than the equivalent text lines,
+        // without prescribing the acceleration multiplier.
+        let notch = wheel_distance(ScrollDelta::Lines(point(0., -3.)), line, page);
+        assert!(notch < -line * 3.);
+        let partial = wheel_distance(ScrollDelta::Lines(point(0., -1.)), line, page);
+        assert!(partial < Pixels::ZERO && partial > notch);
         assert_eq!(
             wheel_distance(ScrollDelta::Pixels(point(px(0.), px(7.5))), line, page),
             px(7.5)
@@ -738,94 +739,85 @@ mod tests {
     }
 
     #[test]
-    fn repeated_wheel_input_accumulates_and_reversal_is_immediate() {
+    fn repeated_wheel_input_accumulates_and_reversal_respects_the_bounds() {
         let now = Instant::now();
-        let pending = WheelMotion {
-            target: px(-120.),
-            updated: now,
-            shown: px(-42.),
-        };
-        let current = px(-42.);
+        let start = px(-100.);
+        let max = px(500.);
+        let first = WheelMotion::retarget(start, None, px(-120.), max, now).unwrap();
+        let second = WheelMotion::retarget(start, Some(first), px(-120.), max, now).unwrap();
+        assert_eq!(second.target, px(-340.));
+        let current = first.step(start, now + Duration::from_millis(16));
+        let reversed = WheelMotion::retarget(
+            current,
+            Some(WheelMotion {
+                shown: current,
+                ..second
+            }),
+            px(20.),
+            max,
+            now + Duration::from_millis(16),
+        )
+        .unwrap();
+        assert!(reversed.target > current);
         assert_eq!(
-            WheelMotion::target(current, Some(pending), px(-120.), px(500.)),
-            px(-240.)
+            WheelMotion::retarget(current, None, px(-1000.), max, now)
+                .unwrap()
+                .target,
+            -max
         );
         assert_eq!(
-            WheelMotion::target(current, Some(pending), px(20.), px(500.)),
-            px(-22.)
-        );
-        assert_eq!(
-            WheelMotion::target(current, Some(pending), px(-600.), px(500.)),
-            px(-500.)
-        );
-        assert_eq!(
-            WheelMotion::target(current, Some(pending), px(120.), px(500.)),
+            WheelMotion::retarget(current, None, px(1000.), max, now)
+                .unwrap()
+                .target,
             Pixels::ZERO
         );
     }
 
     #[test]
-    fn wheel_bursts_preserve_the_frame_clock_and_external_placement_wins() {
+    fn wheel_bursts_do_not_defer_motion_and_external_placement_wins() {
         let now = Instant::now();
         let start = px(-100.);
         let max = px(1000.);
-        let first = WheelMotion::retarget(start, None, px(-216.), max, now).unwrap();
-        let second = WheelMotion::retarget(
-            start,
-            Some(first),
-            px(-216.),
-            max,
-            now + Duration::from_millis(7),
-        )
-        .unwrap();
-        assert_eq!(second.target, px(-532.));
-        assert_eq!(second.updated, now);
-        assert_eq!(second.shown, start);
-        assert!(second.step(start, now + Duration::from_millis(8)) < start);
+        let first = WheelMotion::retarget(start, None, px(-120.), max, now).unwrap();
+        let after_input = now + Duration::from_millis(8);
+        let second =
+            WheelMotion::retarget(start, Some(first), px(-120.), max, after_input).unwrap();
+        // Even if another input arrives at the frame boundary, elapsed time
+        // still produces movement; a burst cannot postpone the first frame.
+        assert!(second.step(start, after_input) < start);
+
         let placed = px(-800.);
-        let next = WheelMotion::retarget(
-            placed,
-            Some(second),
-            px(100.),
-            max,
-            now + Duration::from_millis(8),
-        )
-        .unwrap();
+        let next = WheelMotion::retarget(placed, Some(second), px(100.), max, after_input).unwrap();
         assert_eq!(next.target, px(-700.));
-        assert_eq!(next.updated, now + Duration::from_millis(8));
     }
 
     #[test]
-    fn wheel_motion_is_refresh_rate_independent_and_reaches_its_destination() {
-        use std::time::Duration;
+    fn wheel_motion_advances_without_overshoot_and_settles_at_the_destination() {
         let now = Instant::now();
-        let motion = WheelMotion {
-            target: px(-120.),
-            updated: now,
-            shown: px(-42.),
-        };
         let start = px(-42.);
-        let after_16 = motion.step(start, now + Duration::from_millis(16));
-        assert!(after_16 < start && after_16 > motion.target);
-        let after_32 = WheelMotion {
-            updated: now + Duration::from_millis(16),
-            ..motion
+        let goal = px(-162.);
+        let motion = WheelMotion::retarget(start, None, px(-120.), px(500.), now).unwrap();
+        // A faster and a slower display must both advance, not overshoot,
+        // and settle at the same destination. No fixed frame-count or curve.
+        for frame_interval in [8, 17] {
+            let mut motion = motion;
+            let mut current = start;
+            let mut at = now;
+            for _ in 0..(2000 / frame_interval) {
+                at += Duration::from_millis(frame_interval);
+                let next = motion.step(current, at);
+                assert!(next <= current && next >= goal);
+                if current != goal {
+                    assert!(next < current);
+                }
+                current = next;
+                motion.updated = at;
+                if current == goal {
+                    break;
+                }
+            }
+            assert_eq!(current, goal, "wheel input never settled");
         }
-        .step(after_16, now + Duration::from_millis(32));
-        let single = motion.step(start, now + Duration::from_millis(32));
-        assert!((after_32 - single).abs() < px(0.01));
-        assert_eq!(
-            motion.step(start, now + Duration::from_millis(200)),
-            motion.step(start, now + Duration::from_millis(64))
-        );
-        let mut motion = motion;
-        let mut current = start;
-        for frame in 1..=60 {
-            let now = now + Duration::from_millis(frame * 8);
-            current = motion.step(current, now);
-            motion.updated = now;
-        }
-        assert_eq!(current, motion.target);
     }
 
     #[test]

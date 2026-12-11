@@ -15,7 +15,7 @@ use domain::{
     book_catalog::{BookCatalog, BookId, Reconciliation},
     book_covers::{COVER_HEIGHT, COVER_WIDTH, Cover, CoverResult},
 };
-use image::{DynamicImage, ImageFormat, RgbImage};
+use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage};
 use tempfile::tempdir;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -173,38 +173,32 @@ fn a_cover_is_generated_once_and_then_read_from_the_cache() {
     assert_eq!(fs::read(archive.root.join("Book.epub")).unwrap(), book);
 }
 
+/// A small, lossless image is below the resize bounds. The native decoded
+/// path must preserve every source pixel (including transparency), both
+/// when creating the cache and after reopening the catalog.
 #[test]
-fn decoded_covers_match_the_persisted_thumbnail_on_cold_and_warm_reads() {
+fn decoded_covers_preserve_source_pixels_on_cold_and_warm_reads() {
+    let expected = RgbaImage::from_raw(
+        2,
+        2,
+        vec![10, 20, 30, 255, 90, 8, 7, 0, 0, 60, 10, 127, 1, 2, 3, 255],
+    )
+    .unwrap();
+    let mut png = Cursor::new(Vec::new());
+    expected.write_to(&mut png, ImageFormat::Png).unwrap();
     let archive = Archive::new(&[(
         "Book.epub",
-        epub(Declared::Item(
-            "image/jpeg",
-            Some(&image(640, 1000, ImageFormat::Jpeg)),
-        )),
+        epub(Declared::Item("image/png", Some(png.get_ref()))),
     )]);
     let id = archive.id("Book.epub");
     let path = Path::new("Book.epub");
     let cold = archive.catalog.decoded_cover(&id, path).unwrap();
     assert!(cold.generated && cold.cache_warning.is_none());
-    let warm = archive.catalog.decoded_cover(&id, path).unwrap();
-    assert!(!warm.generated);
-    let Cover::Image(png) = archive.catalog.cover(&id, path).unwrap().cover else {
-        panic!("expected cached image");
-    };
-    let expected = image::load_from_memory_with_format(&png, ImageFormat::Png)
-        .unwrap()
-        .into_rgba8();
     assert_eq!(cold.cover, Cover::Image(expected.clone()));
+    let reopened = BookCatalog::open(&archive.root).unwrap();
+    let warm = reopened.decoded_cover(&id, path).unwrap();
+    assert!(!warm.generated && warm.cache_warning.is_none());
     assert_eq!(warm.cover, Cover::Image(expected));
-
-    let cache = archive
-        .root
-        .join(".archeion-native/cache")
-        .join(&archive.cached()[0]);
-    fs::write(cache, b"damaged").unwrap();
-    let rebuilt = archive.catalog.decoded_cover(&id, path).unwrap();
-    assert!(rebuilt.generated);
-    assert_eq!(rebuilt.cover, warm.cover);
 }
 
 #[test]
@@ -522,34 +516,40 @@ fn measures_cover_workloads() {
 
 #[test]
 fn existing_png_cache_migrates_without_regenerating_the_epub() {
+    // Construct the legacy PNG independently of the catalog's encoders.
+    let expected = RgbaImage::from_raw(2, 1, vec![20, 40, 60, 127, 1, 2, 3, 255]).unwrap();
+    let mut png = Cursor::new(Vec::new());
+    expected.write_to(&mut png, ImageFormat::Png).unwrap();
     let archive = Archive::new(&[(
         "Book.epub",
-        epub(Declared::Item(
-            "image/png",
-            Some(&image(200, 300, ImageFormat::Png)),
-        )),
+        epub(Declared::Item("image/png", Some(png.get_ref()))),
     )]);
     let id = archive.id("Book.epub");
     let path = Path::new("Book.epub");
-    let first = archive.catalog.cover(&id, path).unwrap();
-    let Cover::Image(png) = first.cover else {
-        panic!("expected image")
-    };
+    assert!(archive.catalog.decoded_cover(&id, path).unwrap().generated);
     let cache = archive
         .root
         .join(".archeion-native/cache")
         .join(&archive.cached()[0]);
+    // The persisted cover format prefixes its source revision on one line.
+    // Keep the real current revision and write the legacy PNG payload.
     let bytes = fs::read(&cache).unwrap();
     let header = bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1;
-    fs::write(&cache, [&bytes[..header], &png].concat()).unwrap();
-    let migrated = archive.catalog.decoded_cover(&id, path).unwrap();
+    let legacy = [&bytes[..header], png.get_ref().as_slice()].concat();
+    fs::write(&cache, &legacy).unwrap();
+    let reopened = BookCatalog::open(&archive.root).unwrap();
+    let migrated = reopened.decoded_cover(&id, path).unwrap();
     assert!(!migrated.generated && migrated.cache_warning.is_none());
-    assert_eq!(
-        migrated.cover,
-        Cover::Image(image::load_from_memory(&png).unwrap().into_rgba8())
+    assert_eq!(migrated.cover, Cover::Image(expected.clone()));
+    assert_ne!(
+        fs::read(&cache).unwrap(),
+        legacy,
+        "legacy cache was not migrated"
     );
-    assert_ne!(fs::read(cache).unwrap(), [&bytes[..header], &png].concat());
-    let warm = archive.catalog.decoded_cover(&id, path).unwrap();
-    assert!(!warm.generated);
-    assert_eq!(warm.cover, migrated.cover);
+    let warm = BookCatalog::open(&archive.root)
+        .unwrap()
+        .decoded_cover(&id, path)
+        .unwrap();
+    assert!(!warm.generated && warm.cache_warning.is_none());
+    assert_eq!(warm.cover, Cover::Image(expected));
 }

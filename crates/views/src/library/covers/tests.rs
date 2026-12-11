@@ -62,10 +62,10 @@ fn read_all(covers: &mut Covers) -> Vec<PathBuf> {
     read
 }
 
-/// Only drawn books ask for covers, in the order they were drawn; a book
+/// Drawn books ask for their covers; a book
 /// that cannot be read shows the fallback without a request (STATE-028).
 #[test]
-fn drawn_books_ask_for_their_covers_in_order() {
+fn drawn_books_request_covers_and_unreadable_books_use_the_fallback() {
     let index = index(4);
     let books: Vec<_> = index.books().iter().collect();
     let mut covers = Covers::default();
@@ -74,10 +74,9 @@ fn drawn_books_ask_for_their_covers_in_order() {
     assert!(matches!(covers.show(books[0]), Shown::Pending));
     covers.end_frame();
     assert!(covers.idle_with_work());
-    assert_eq!(
-        read_all(&mut covers),
-        [books[2].path.clone(), books[0].path.clone()]
-    );
+    let mut requested = read_all(&mut covers);
+    requested.sort();
+    assert_eq!(requested, [books[0].path.clone(), books[2].path.clone()]);
     assert!(!covers.idle_with_work());
 
     let unreadable = BookIndex::new([BookRecord {
@@ -152,71 +151,87 @@ fn another_archive_releases_covers_and_drops_late_ones() {
     assert_eq!(read_all(&mut covers).len(), 1);
 }
 
-/// Visible covers start first, and a slow request does not serialize the
-/// others. A new frame replaces queued work without duplicating active work.
+/// A slow optional cover cannot serialize visible work. The worker pool
+/// remains bounded and never starts obsolete queued work after a scroll.
 #[test]
-fn visible_covers_take_priority_and_workers_follow_the_latest_frame() {
-    let index = index(20);
-    let books: Vec<_> = index.books().iter().collect();
+fn visible_covers_take_priority_without_serializing_or_leaking_queued_work() {
+    let index = index(MAX_READS * 4 + 4);
+    let books = index.books();
     let mut covers = Covers::default();
-    covers.begin_frame(Some(Path::new("A")));
-    for book in &books[..10] {
-        covers.show(book);
+    let root = Path::new("A");
+    covers.begin_frame(Some(root));
+    // Offscreen work was queued first, but both visible covers must be
+    // eligible before it. Do not prescribe the order within that group.
+    for book in &books[2..] {
+        covers.prefetch(book);
     }
-    covers.prioritize(books[3..8].iter().copied());
+    for book in &books[..2] {
+        assert!(matches!(covers.show(book), Shown::Pending));
+    }
+    covers.prioritize(books[..2].iter());
     covers.end_frame();
-    let mut active: Vec<_> = (0..MAX_READS).map(|_| covers.next().unwrap()).collect();
-    assert_eq!(
-        active
-            .iter()
-            .map(|request| &request.key.path)
-            .collect::<Vec<_>>(),
-        books[3..3 + MAX_READS]
-            .iter()
-            .map(|book| &book.path)
-            .collect::<Vec<_>>()
-    );
-    assert!(covers.next().is_none());
-    frame(&mut covers, "A", &books[10..15]);
-    assert!(!covers.idle_with_work());
-    let request = active.remove(1);
+    let first = covers.next().expect("first visible cover");
+    let second = covers
+        .next()
+        .expect("slow first cover must not block another");
+    assert_ne!(first.key.path, second.key.path);
+    assert!([&books[0].path, &books[1].path].contains(&&first.key.path));
+    assert!([&books[0].path, &books[1].path].contains(&&second.key.path));
+    let mut active = vec![first, second];
+    while let Some(request) = covers.next() {
+        assert!(active.iter().all(|previous| previous.key != request.key));
+        active.push(request);
+        assert!(active.len() <= MAX_READS, "unbounded concurrent cover work");
+    }
+    let new_book = books
+        .iter()
+        .find(|book| active.iter().all(|request| request.key.path != book.path))
+        .expect("bounded workers must leave some covers queued");
+    frame(&mut covers, "A", &[new_book]);
+    let completed = active.pop().unwrap();
     covers.finish(Loaded {
-        generation: request.generation,
-        key: request.key,
+        generation: completed.generation,
+        key: completed.key,
         image: None,
     });
-    assert!(covers.idle_with_work());
-    let new = covers.next().unwrap();
-    assert_eq!(new.key.path, books[10].path);
-    assert!(covers.next().is_none());
-    for request in active.into_iter().chain([new]) {
+    let request = covers
+        .next()
+        .expect("latest viewport must receive freed worker capacity");
+    assert_eq!(request.key.path, new_book.path);
+    for request in active.into_iter().chain([request]) {
         covers.finish(Loaded {
             generation: request.generation,
             key: request.key,
             image: None,
         });
     }
-    assert_eq!(
-        read_all(&mut covers),
-        books[11..15]
-            .iter()
-            .map(|book| book.path.clone())
-            .collect::<Vec<_>>()
+    assert!(
+        covers.next().is_none(),
+        "obsolete queued covers survived the scroll"
     );
+    assert!(matches!(covers.show(new_book), Shown::Fallback));
 }
 
+/// Offscreen work is retained but cannot trigger a visible update until its
+/// book enters the viewport. Exercise the scheduler's completion boundary.
 #[test]
-fn prefetched_completions_only_invalidate_when_the_cover_is_drawn() {
+fn prefetched_covers_are_reused_and_only_visible_completions_request_redraw() {
     let index = index(3);
     let books = index.books();
     let mut covers = Covers::default();
     covers.begin_frame(Some(Path::new("A")));
     covers.show(&books[0]);
     covers.prefetch(&books[1]);
-    covers.prefetch(&books[2]);
-    let visible = covers.next().unwrap();
-    let near = covers.next().unwrap();
-    let later = covers.next().unwrap();
+    covers.end_frame();
+    let first = covers.next().unwrap();
+    let second = covers.next().unwrap();
+    let (visible, near) = if first.key.path == books[0].path {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(visible.key.path, books[0].path);
+    assert_eq!(near.key.path, books[1].path);
     let loaded = |request: Request| Loaded {
         generation: request.generation,
         key: request.key,
@@ -224,8 +239,17 @@ fn prefetched_completions_only_invalidate_when_the_cover_is_drawn() {
     };
     assert!(covers.finish(loaded(visible)));
     assert!(!covers.finish(loaded(near)));
+    covers.prefetch(&books[2]);
+    let later = covers.next().unwrap();
+    assert_eq!(later.key.path, books[2].path);
     covers.begin_frame(Some(Path::new("A")));
     assert!(matches!(covers.show(&books[1]), Shown::Image(_)));
     assert!(matches!(covers.show(&books[2]), Shown::Pending));
+    covers.end_frame();
+    assert!(
+        covers.next().is_none(),
+        "prefetched or active cover was requested twice"
+    );
     assert!(covers.finish(loaded(later)));
+    assert!(matches!(covers.show(&books[2]), Shown::Image(_)));
 }

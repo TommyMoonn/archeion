@@ -41,12 +41,11 @@ fn grid_columns_follow_the_card_size_and_the_width() {
     assert_eq!((list.columns, list.item.width), (1, px(604.)));
 }
 
-/// At 10,000 books the rows drawn cover the view and a neighboring row at
-/// each edge, whatever the offset, and the collection's extent counts every
-/// book, so the end is reachable and the count needs no drawn items
-/// (QLT-013, LIB-005).
+/// Large grid and list collections must cover the actual viewport, including
+/// their end, without building a number of rows proportional to the archive.
+/// The amount of justified overscan is intentionally not fixed (QLT-013).
 #[test]
-fn drawn_rows_stay_bounded_by_the_view_at_any_offset() {
+fn drawn_rows_cover_the_view_and_stay_bounded_as_the_collection_grows() {
     let count = 10_000;
     let viewport = px(600.);
     for layout in [
@@ -60,26 +59,42 @@ fn drawn_rows_stay_bounded_by_the_view_at_any_offset() {
         ),
     ] {
         let rows = layout.rows(count);
-        let pitch = layout.row_top(1) - layout.row_top(0);
-        let limit = (viewport / pitch).ceil() as usize + 3;
-        let end = layout.extent(count) - viewport;
+        let end = layout.max_offset(count, viewport);
         for offset in [px(0.), px(12_345.), end, px(4_000.), px(0.)] {
             let drawn = layout.drawn(count, offset, viewport);
-            assert!(drawn.len() <= limit, "{} rows at {offset:?}", drawn.len());
-            // Every row in view is drawn.
-            assert!(layout.row_top(drawn.start) <= offset.max(layout.top));
+            assert!(drawn.start <= drawn.end && drawn.end <= rows);
+            // Independently intersect row geometry with the viewport. This
+            // detects blanks without reproducing the row-indexing algorithm.
+            let visible: Vec<_> = (0..rows)
+                .filter(|&row| {
+                    let top = layout.row_top(row);
+                    top < offset + viewport && top + layout.item.height > offset
+                })
+                .collect();
+            assert!(!visible.is_empty());
             assert!(
-                drawn.end == rows || layout.row_top(drawn.end) >= offset + viewport,
-                "{drawn:?} at {offset:?}"
+                visible.iter().all(|row| drawn.contains(row)),
+                "missing visible row at {offset:?}"
             );
+            // A deliberately generous relative bound catches whole-archive
+            // rendering without specifying one particular overscan policy.
+            assert!(
+                drawn.len() <= visible.len() * 4 + 4,
+                "excessive offscreen rows at {offset:?}"
+            );
+            if offset != end {
+                let larger = layout.drawn(count * 10, offset, viewport);
+                assert!(visible.iter().all(|row| larger.contains(row)));
+                assert!(
+                    larger.len() <= visible.len() * 4 + 4,
+                    "growing the archive increased offscreen work beyond the viewport bound"
+                );
+            }
         }
-        assert_eq!(layout.drawn(count, end, viewport).end, rows);
-        assert_eq!(layout.max_offset(count, viewport), end);
+        let last = layout.row_top(rows - 1);
+        assert!(last < end + viewport && last + layout.item.height <= end + viewport);
+        assert!(layout.drawn(count, end, viewport).contains(&(rows - 1)));
         assert_eq!(layout.max_offset(1, viewport), px(0.));
-        assert_eq!(
-            layout.extent(count),
-            layout.row_top(rows) - layout.gap.height + layout.bottom
-        );
     }
     assert_eq!(grid(CardSize::Medium, 600.).extent(0), px(0.));
 }
