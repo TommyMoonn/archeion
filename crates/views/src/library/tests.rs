@@ -1,12 +1,14 @@
 use std::{fs, path::Path, sync::atomic::AtomicBool};
 
 use domain::{
-    archive_registry::ArchiveRegistry, book_catalog::BookCatalog, preferences::Installation,
+    archive_registry::ArchiveRegistry,
+    book_catalog::BookCatalog,
+    preferences::{Installation, ShortcutOverrides},
 };
 use gpui::{Bounds, Global, TestAppContext, VisualTestContext, WindowHandle, px, size};
 
 use super::*;
-use crate::{HostWindow, WindowContent};
+use crate::{HostWindow, Shortcuts, WindowContent};
 
 fn fixture(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,11 +35,11 @@ fn reconcile(root: &Path) -> Arc<Reconciliation> {
     Arc::new(catalog.publish(since, scan, 1).unwrap())
 }
 
-/// The list names each known book once, present or not, by title with the
-/// file's name standing in for a missing one, and says which cannot be used
-/// (LIB-001, LAY-016).
+/// The index names each known book once, present or not, by title with
+/// the file's name standing in for a missing one, and says which cannot be
+/// used (LIB-001, LIB-004, LAY-016).
 #[test]
-fn the_books_list_orders_present_and_absent_books_by_title_with_their_state() {
+fn the_index_lists_present_and_absent_books_by_title_with_their_presence() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     add(root, "b.epub", Some("original.epub"));
@@ -46,25 +48,32 @@ fn the_books_list_orders_present_and_absent_books_by_title_with_their_state() {
     add(root, "aardvark.epub", None);
     reconcile(root);
     fs::remove_file(root.join("gone.epub")).unwrap();
-    let rows = book_rows(&reconcile(root));
-    let seen: Vec<_> = rows
+    let index = BookIndex::of_snapshot(&reconcile(root), |_| BookFacts::default());
+    let result = index.query(&BookQuery {
+        collection: Collection::Library,
+        text: String::new(),
+        filters: BookFilters::default(),
+        sort: BookSort::Title,
+    });
+    let books: Vec<_> = result.books.iter().map(|&at| &index.books()[at]).collect();
+    let seen: Vec<_> = books
         .iter()
-        .map(|row| (row.title.as_ref(), row.state))
+        .map(|book| (book.title.as_str(), book.presence))
         .collect();
     assert_eq!(
         seen,
         [
-            ("aardvark", BookState::Unreadable),
-            ("Original", BookState::Available),
-            ("Original", BookState::Missing),
-            ("Replacement", BookState::Available),
+            ("aardvark", Presence::Unreadable),
+            ("Original", Presence::Available),
+            ("Original", Presence::Missing),
+            ("Replacement", Presence::Available),
         ]
     );
     // Equal titles keep a stable order by file.
-    assert_eq!(rows[1].file.as_ref(), "b.epub");
-    assert_eq!(rows[2].file.as_ref(), "gone.epub");
-    assert!(rows[3].file.ends_with("c.epub") && rows[3].file.starts_with("Fiction"));
-    assert!(rows.iter().all(|row| row.author.is_none()));
+    assert_eq!(books[1].path, Path::new("b.epub"));
+    assert_eq!(books[2].path, Path::new("gone.epub"));
+    assert_eq!(books[3].path, Path::new("Fiction/c.epub"));
+    assert!(books.iter().all(|book| book.author.is_none()));
 }
 
 #[derive(Default)]
@@ -290,4 +299,314 @@ fn sidebar_and_empty_actions_open_their_windows(cx: &mut TestAppContext) {
             ]
         );
     });
+}
+
+/// The presented Library view and the count of the books it shows.
+fn shown(window: WindowHandle<HostWindow>, input: &mut VisualTestContext) -> Option<usize> {
+    window
+        .update(input, |host, _, cx| {
+            host.library()
+                .unwrap()
+                .read(cx)
+                .shown_books()
+                .map(|books| books.result.books.len())
+        })
+        .unwrap()
+}
+
+fn titles_shown(window: WindowHandle<HostWindow>, input: &mut VisualTestContext) -> Vec<String> {
+    window
+        .update(input, |host, _, cx| {
+            let books = host.library().unwrap().read(cx).shown_books().unwrap();
+            books
+                .result
+                .books
+                .iter()
+                .map(|&at| books.index.books()[at].title.clone())
+                .collect()
+        })
+        .unwrap()
+}
+
+fn search_text(window: WindowHandle<HostWindow>, input: &mut VisualTestContext) -> String {
+    window
+        .update(input, |host, _, cx| {
+            host.library()
+                .unwrap()
+                .read(cx)
+                .search
+                .read(cx)
+                .text()
+                .to_owned()
+        })
+        .unwrap()
+}
+
+/// Searching narrows the Books list and its count together, a search
+/// without matches says so instead of claiming an empty archive, and
+/// clearing restores the whole collection. The header, search field and
+/// actions stay where they are throughout (LIB-007, LIB-010, CMP-013,
+/// DLIB-004, DLIB-009, STATE-033).
+#[gpui::test]
+fn search_narrows_the_books_and_their_count_together(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "Shelf/b.epub", Some("original.epub"));
+    add(&archive.root, "c.epub", Some("other-publication.epub"));
+    add(&archive.root, "Les Misérables.epub", None);
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (window, mut input) = library(cx, Some((archive, ready)));
+    input.simulate_resize(size(px(1100.), px(700.)));
+    input.run_until_parked();
+    assert_eq!(shown(window, &mut input), Some(3));
+    // The count's width follows its text; its place does not move.
+    let geometry = |input: &mut VisualTestContext| {
+        (
+            bounds(input, "library-header"),
+            bounds(input, "library-search"),
+            bounds(input, "rescan-library"),
+            bounds(input, "library-count").origin,
+        )
+    };
+    let settled = geometry(&mut input);
+
+    let field = bounds(&mut input, "library-search");
+    input.simulate_click(field.center(), gpui::Modifiers::none());
+    for (typed, expected) in [
+        ("miserables", vec!["Les Misérables"]),
+        // A folder name matches as well; the query is now "miserables shelf".
+        (" shelf", vec![]),
+    ] {
+        input.simulate_input(typed);
+        input.run_until_parked();
+        assert_eq!(titles_shown(window, &mut input), expected, "{typed:?}");
+        assert_eq!(geometry(&mut input), settled);
+    }
+    // No matches is its own state with a way back, not an empty archive.
+    assert!(input.debug_bounds("library-no-matches").is_some());
+    assert!(input.debug_bounds("library-empty").is_none());
+    assert_eq!(shown(window, &mut input), Some(0));
+
+    let clear = bounds(&mut input, "clear-library-search");
+    input.simulate_click(clear.center(), gpui::Modifiers::none());
+    input.run_until_parked();
+    assert_eq!(search_text(window, &mut input), "");
+    assert_eq!(shown(window, &mut input), Some(3));
+    assert!(input.debug_bounds("library-no-matches").is_none());
+    assert_eq!(geometry(&mut input), settled);
+    // Clearing leaves focus in the field, so typing starts the next query.
+    input.simulate_input("orig");
+    input.run_until_parked();
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+
+    // Escape empties the field.
+    crate::tests::press(&mut input, "escape");
+    assert_eq!(search_text(window, &mut input), "");
+    assert_eq!(shown(window, &mut input), Some(3));
+}
+
+/// A query that has not resolved keeps the previous result and its count
+/// in place, and only the latest query publishes (STATE-027).
+#[gpui::test]
+fn a_held_query_keeps_the_last_result_until_the_latest_one_publishes(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "b.epub", Some("original.epub"));
+    add(&archive.root, "c.epub", Some("other-publication.epub"));
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (window, mut input) = library(cx, Some((archive, ready)));
+    input.run_until_parked();
+    let header = bounds(&mut input, "library-header");
+    let before = window
+        .update(&mut input, |host, window, cx| {
+            let library = host.library().unwrap().clone();
+            let search = library.read(cx).search.clone();
+            let before = library.read(cx).shown_books().unwrap();
+            // Two queries in a row, neither resolved yet.
+            search.update(cx, |search, cx| search.set_text("orig", window, cx));
+            library.update(cx, |library, cx| library.request_books(cx));
+            search.update(cx, |search, cx| search.set_text("repl", window, cx));
+            library.update(cx, |library, cx| library.request_books(cx));
+            let held = library.read(cx).shown_books().unwrap();
+            assert!(Arc::ptr_eq(&before, &held), "the last result stays");
+            assert!(matches!(
+                library.read(cx).books.readiness(),
+                Readiness::Pending
+            ));
+            before.result.books.len()
+        })
+        .unwrap();
+    assert_eq!(before, 2);
+    input.run_until_parked();
+    assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    assert_eq!(bounds(&mut input, "library-header"), header);
+}
+
+/// An empty archive is empty whatever the search, and the count appears
+/// only with a result (LIB-005, LIB-010, STATE-020).
+#[gpui::test]
+fn an_empty_archive_is_not_a_search_without_matches(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    let (window, mut input) = library(cx, Some((archive.clone(), Library::Pending)));
+    input.run_until_parked();
+    assert_eq!(shown(window, &mut input), None);
+    let field = bounds(&mut input, "library-search");
+    input.simulate_click(field.center(), gpui::Modifiers::none());
+    input.simulate_input("anything");
+    window
+        .update(&mut input, |view, _, cx| {
+            let ready = Library::Ready(reconcile(&archive.root));
+            view.set_archive(Some((archive.clone(), ready)), Freshness::Current, cx)
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_eq!(shown(window, &mut input), Some(0));
+    assert!(input.debug_bounds("library-empty").is_some());
+    assert!(input.debug_bounds("library-no-matches").is_none());
+}
+
+/// Focus search moves keyboard focus to the search field with a visible
+/// indicator, and typing then searches (CMD-005, A11Y-003).
+#[gpui::test]
+fn focus_search_moves_focus_to_the_search_field(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "b.epub", Some("original.epub"));
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (window, mut input) = library(cx, Some((archive, ready)));
+    cx.set_global(Shortcuts(ShortcutOverrides::default()));
+    input.run_until_parked();
+    crate::tests::press(&mut input, "ctrl-f");
+    window
+        .update(&mut input, |host, window, cx| {
+            let library = host.library().unwrap().read(cx);
+            let field = library.search.read(cx).focus_handle();
+            assert!(field.is_focused(window));
+            assert!(library.modality.indicates(field, window));
+        })
+        .unwrap();
+    input.simulate_input("zzz");
+    input.run_until_parked();
+    assert_eq!(shown(window, &mut input), Some(0));
+}
+
+/// The search field's context menu offers the standard edit commands, each
+/// only when it would act, from Shift+F10 as from the pointer (A11Y-006).
+#[gpui::test]
+fn the_search_field_context_menu_edits_the_query(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "b.epub", Some("original.epub"));
+    add(&archive.root, "c.epub", Some("other-publication.epub"));
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (window, mut input) = library(cx, Some((archive, ready)));
+    input.run_until_parked();
+    let field = bounds(&mut input, "library-search");
+    input.simulate_click(field.center(), gpui::Modifiers::none());
+    input.simulate_input("orig");
+    input.run_until_parked();
+
+    // Nothing is selected, so the menu opens on Paste; Select all follows.
+    crate::tests::press(&mut input, "shift-f10 down enter");
+    // With the query selected it opens on Cut.
+    crate::tests::press(&mut input, "shift-f10 enter");
+    assert_eq!(search_text(window, &mut input), "");
+    assert_eq!(shown(window, &mut input), Some(2));
+    assert_eq!(
+        cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("orig".to_owned())
+    );
+    // An empty field opens on Paste, which brings the query back.
+    crate::tests::press(&mut input, "shift-f10 enter");
+    assert_eq!(search_text(window, &mut input), "orig");
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    // Escape closes the menu alone; the query stays and typing continues.
+    crate::tests::press(&mut input, "shift-f10 escape");
+    input.simulate_input("inal");
+    assert_eq!(search_text(window, &mut input), "original");
+}
+
+/// Before the new result publishes, a refresh of the same archive keeps the
+/// last result in place, while another archive, or the same one at another
+/// folder, shows nothing of the previous books: no rows, count or name
+/// (ST-002, STATE-023, STATE-025, STATE-053).
+#[gpui::test]
+fn a_switch_retains_nothing_and_a_refresh_keeps_the_last_result(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let alpha = active(root.path());
+    add(&alpha.root, "b.epub", Some("original.epub"));
+    add(&alpha.root, "c.epub", Some("other-publication.epub"));
+    let ready = Library::Ready(reconcile(&alpha.root));
+    let (window, mut input) = library(cx, Some((alpha.clone(), ready)));
+    let field = bounds(&mut input, "library-search");
+    input.simulate_click(field.center(), gpui::Modifiers::none());
+    input.simulate_input("orig");
+    input.run_until_parked();
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+
+    let present = |window: WindowHandle<HostWindow>,
+                   archive: &ActiveArchive,
+                   input: &mut VisualTestContext| {
+        let ready = Library::Ready(reconcile(&archive.root));
+        window
+            .update(input, |host, _, cx| {
+                host.set_archive(Some((archive.clone(), ready)), Freshness::Current, cx);
+                let library = host.library().unwrap().read(cx);
+                let shown = library.shown_books();
+                let pending = match library
+                    .presented
+                    .as_ref()
+                    .map(|presented| &presented.library)
+                {
+                    Some(Library::Ready(_)) => shown.is_none(),
+                    _ => true,
+                };
+                (shown, pending)
+            })
+            .unwrap()
+    };
+
+    // A refresh of the same archive keeps the last result, not a loader.
+    let before = window
+        .update(&mut input, |host, _, cx| {
+            host.library().unwrap().read(cx).shown_books()
+        })
+        .unwrap()
+        .unwrap();
+    let (held, pending) = present(window, &alpha, &mut input);
+    assert!(Arc::ptr_eq(&before, &held.unwrap()));
+    assert!(!pending);
+    input.run_until_parked();
+    let after = window
+        .update(&mut input, |host, _, cx| {
+            host.library().unwrap().read(cx).shown_books()
+        })
+        .unwrap()
+        .unwrap();
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+
+    // Another archive and the same archive at another folder start afresh.
+    let beta = named_archive(root.path(), "Beta");
+    add(&beta.root, "d.epub", Some("original.epub"));
+    let moved = ActiveArchive {
+        root: root.path().join("Moved"),
+        path: root.path().join("Moved"),
+        ..alpha.clone()
+    };
+    fs::create_dir_all(&moved.root).unwrap();
+    add(&moved.root, "e.epub", Some("original.epub"));
+    for (next, previous) in [(&beta, &alpha), (&moved, &beta), (&alpha, &moved)] {
+        let (shown, pending) = present(window, next, &mut input);
+        assert!(
+            shown.is_none(),
+            "nothing of {} under {}",
+            previous.name,
+            next.name
+        );
+        assert!(pending);
+        input.run_until_parked();
+        assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    }
 }

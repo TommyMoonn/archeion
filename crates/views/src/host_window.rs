@@ -116,7 +116,7 @@ impl HostWindow {
                 freshness,
                 actions,
             } => Body::Library(
-                cx.new(|cx| LibraryView::new(archive, freshness, actions, &modality, cx)),
+                cx.new(|cx| LibraryView::new(archive, freshness, actions, &modality, window, cx)),
             ),
             WindowContent::StartupFailed => Body::StartupFailed,
             WindowContent::ArchiveManager(store) => {
@@ -141,6 +141,14 @@ impl HostWindow {
     pub fn archive_manager(&self) -> Option<&Entity<ArchiveManager>> {
         match &self.body {
             Body::ArchiveManager(manager) => Some(manager),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn library(&self) -> Option<&Entity<LibraryView>> {
+        match &self.body {
+            Body::Library(library) => Some(library),
             _ => None,
         }
     }
@@ -183,8 +191,14 @@ impl HostWindow {
                 _ if (self.open)(WindowKind::Settings, window, cx) => Dispatch::Ran,
                 _ => Dispatch::Refused,
             },
+            ShortcutCommand::FocusSearch => match &self.body {
+                Body::Library(library) => {
+                    library.update(cx, |library, cx| library.focus_search(window, cx));
+                    Dispatch::Ran
+                }
+                _ => Dispatch::Unhandled,
+            },
             ShortcutCommand::OpenQuickActions
-            | ShortcutCommand::FocusSearch
             | ShortcutCommand::ToggleSidebar
             | ShortcutCommand::ToggleBookNavigation
             | ShortcutCommand::ToggleAnnotations

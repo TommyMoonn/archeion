@@ -12,7 +12,8 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    Availability, Control, ControlSize, FocusModality, IconRole, Theme, TypeRole, Typography,
+    Availability, Control, ControlSize, FocusModality, IconRole, Menu, MenuItem, Theme, TypeRole,
+    Typography,
     controls::{faded, transparent},
     icon, icon_button,
     layout::{BORDER, radius},
@@ -347,6 +348,59 @@ impl TextInput {
         }
     }
 
+    /// The field's context menu: the standard edit commands, each available
+    /// only when it would do something (A11Y-006).
+    fn edit_menu(&self, cx: &mut Context<Self>) -> Menu {
+        let entity = cx.entity().downgrade();
+        let item =
+            |id, label, availability, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                let entity = entity.clone();
+                MenuItem::new(id, label, move |window, cx| {
+                    entity.update(cx, |input, cx| run(input, window, cx)).ok();
+                })
+                .availability(availability)
+            };
+        let when = |condition: bool, reason| {
+            if condition {
+                Availability::Available
+            } else {
+                Availability::Unavailable(reason)
+            }
+        };
+        let editable = when(self.editable(), "This field can't be changed now.");
+        let selected = when(
+            !self.selection.is_empty() && self.marked.is_none(),
+            "Select text first.",
+        );
+        let cut = if editable == Availability::Available {
+            selected
+        } else {
+            editable
+        };
+        Menu {
+            label: "Edit".into(),
+            groups: vec![
+                vec![
+                    item("cut", "Cut", cut, |input, window, cx| {
+                        input.cut(&Cut, window, cx)
+                    }),
+                    item("copy", "Copy", selected, |input, window, cx| {
+                        input.copy(&Copy, window, cx)
+                    }),
+                    item("paste", "Paste", editable, |input, window, cx| {
+                        input.paste(&Paste, window, cx)
+                    }),
+                ],
+                vec![item(
+                    "select-all",
+                    "Select all",
+                    when(!self.content.is_empty(), "The field is empty."),
+                    |input, window, cx| input.select_all(&SelectAll, window, cx),
+                )],
+            ],
+        }
+    }
+
     fn editable(&self) -> bool {
         self.availability == Availability::Available
     }
@@ -594,9 +648,10 @@ impl TextInput {
         cx.propagate();
     }
 
-    /// Empties a search field and keeps focus in it, so typing continues the
-    /// next query. Undo restores the cleared query.
-    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Empties the field and keeps focus in it, so typing continues the
+    /// next query. It reports `Changed` when there was text, and undo
+    /// restores it.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.replace(Some(0..self.content.len()), "", window, cx);
         window.focus(&self.focus, cx);
     }
@@ -1234,6 +1289,7 @@ impl Render for TextInput {
                 .size(ControlSize::Compact.height())
             });
         let field = div()
+            .id("field")
             .relative()
             .flex()
             .items_center()
@@ -1269,6 +1325,14 @@ impl Render for TextInput {
                 )
             })
             .children(indicator);
+        // The menu wraps the whole field, outside the text's key context,
+        // so its own keys reach it rather than the field's editing keys.
+        let field = if unavailable {
+            field
+        } else {
+            let menu = self.edit_menu(cx);
+            crate::context_menu(field, &self.focus, menu, &theme, &self.modality, window, cx)
+        };
         let caption = TypeRole::Caption.style();
         div()
             .flex()

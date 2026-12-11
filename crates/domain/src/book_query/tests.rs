@@ -1,0 +1,459 @@
+use std::time::Instant;
+
+use super::*;
+use crate::reading_records::BookProgress;
+
+fn id(n: usize) -> BookId {
+    BookId::try_from(format!("book-{n:032x}")).unwrap()
+}
+
+/// A present book at `path` with `title` and `author`.
+fn book(n: usize, path: &str, title: Option<&str>, author: Option<&str>) -> BookRecord {
+    BookRecord {
+        id: id(n),
+        path: PathBuf::from(path),
+        presence: Presence::Available,
+        metadata: SourceMetadata {
+            title: title.map(str::to_owned),
+            author: author.map(str::to_owned),
+            ..SourceMetadata::default()
+        },
+        added_at_ms: 0,
+        facts: BookFacts::default(),
+    }
+}
+
+fn query(text: &str) -> BookQuery {
+    BookQuery {
+        collection: Collection::Library,
+        text: text.to_owned(),
+        filters: BookFilters::default(),
+        sort: BookSort::Title,
+    }
+}
+
+/// The titles a query returns, in order.
+fn titles(index: &BookIndex, query: &BookQuery) -> Vec<String> {
+    let result = index.query(query);
+    result
+        .books
+        .iter()
+        .map(|&at| index.books()[at].title.clone())
+        .collect()
+}
+
+#[test]
+fn folding_ignores_case_accents_punctuation_and_width() {
+    for (text, folded) in [
+        ("  Les Misérables ", "les miserables"),
+        ("Don’t Panic", "dont panic"),
+        ("e-Book: The  Guide!", "e book the guide"),
+        ("ＡＢＣ　１２３", "abc 123"),
+        ("Ærø ﬁsh", "ærø fish"),
+        ("Ẓ̌a^b`c", "zabc"),
+        ("東京 物語", "東京 物語"),
+        ("…", ""),
+    ] {
+        assert_eq!(text::normalize(text), folded, "{text:?}");
+    }
+}
+
+/// Every term must match some field, in any order and across fields; a
+/// blank query is no search (LIB-007).
+#[test]
+fn search_matches_every_term_in_any_field() {
+    let index = BookIndex::new([
+        book(
+            1,
+            "Tolkien/hobbit.epub",
+            Some("The Hobbit"),
+            Some("J. R. R. Tolkien"),
+        ),
+        book(
+            2,
+            "misc/les-mis.epub",
+            Some("Les Misérables"),
+            Some("Victor Hugo"),
+        ),
+        book(3, "misc/ebook.epub", Some("An E-Book Primer"), None),
+        book(4, "misc/dont.epub", Some("Don't Look Back"), Some("Anon")),
+    ]);
+    for (text, expected) in [
+        ("hobbit tolkien", vec!["The Hobbit"]),
+        ("TOLKIEN the", vec!["The Hobbit"]),
+        ("miserables", vec!["Les Misérables"]),
+        ("hugo les", vec!["Les Misérables"]),
+        ("ebook", vec!["An E-Book Primer"]),
+        ("e book", vec!["An E-Book Primer"]),
+        ("dont", vec!["Don't Look Back"]),
+        // A folder name and a file name match too.
+        ("misc les", vec!["Les Misérables"]),
+        ("hobbit.epub", vec!["The Hobbit"]),
+        ("hobbit dragon", vec![]),
+    ] {
+        assert_eq!(titles(&index, &query(text)), expected, "{text:?}");
+    }
+    for blank in ["", "   ", "--"] {
+        assert_eq!(titles(&index, &query(blank)).len(), 4, "{blank:?}");
+    }
+}
+
+/// A title match ranks above an incidental folder or path match; equal
+/// relevance follows the sort.
+#[test]
+fn relevance_prefers_titles_and_the_sort_orders_ties() {
+    let index = BookIndex::new([
+        book(1, "Dune/notes.epub", Some("Field Notes"), Some("Someone")),
+        book(2, "a.epub", Some("Children of Dune"), Some("Frank Herbert")),
+        book(3, "b.epub", Some("Dune"), Some("Frank Herbert")),
+        book(5, "d.epub", Some("Dune"), Some("Another Author")),
+    ]);
+    assert_eq!(
+        titles(&index, &query("dune")),
+        ["Dune", "Dune", "Children of Dune", "Field Notes"]
+    );
+    // The two exact titles tie and keep the Title sort: author next.
+    let result = index.query(&query("dune"));
+    assert_eq!(
+        index.books()[result.books[0]].author.as_deref(),
+        Some("Another Author")
+    );
+}
+
+/// Identifiers are searched only once the query has four characters
+/// besides spaces.
+#[test]
+fn identifiers_need_a_four_character_query() {
+    let mut isbn = book(1, "a.epub", Some("Alpha"), Some("Author"));
+    isbn.metadata.identifier = Some("urn:isbn:9780261102217".to_owned());
+    let index = BookIndex::new([isbn]);
+    assert!(titles(&index, &query("978")).is_empty());
+    assert_eq!(titles(&index, &query("9780")), ["Alpha"]);
+    assert_eq!(titles(&index, &query("97 80")), ["Alpha"]);
+}
+
+/// Each sort is deterministic with equal keys and absent values, and
+/// numbers in titles compare by value. Equal titles fall back to author,
+/// then recency, then path (LIB-009).
+#[test]
+fn sorts_are_deterministic_with_equal_and_absent_keys() {
+    let mut books = vec![
+        book(1, "z/b10.epub", Some("Book 10"), Some("Émile")),
+        book(2, "z/b2.epub", Some("book 2"), None),
+        book(3, "y/same.epub", Some("Same"), Some("Bea")),
+        book(4, "x/same.epub", Some("Same"), Some("Bea")),
+        book(5, "untitled.epub", None, Some("adam")),
+    ];
+    books[0].facts.last_opened_at_ms = Some(20);
+    books[2].facts.last_opened_at_ms = Some(30);
+    books[0].added_at_ms = 5;
+    books[1].added_at_ms = 9;
+    books[4].added_at_ms = 9;
+    let index = BookIndex::new(books);
+    let order = |sort| {
+        let mut query = query("");
+        query.sort = sort;
+        index
+            .query(&query)
+            .books
+            .iter()
+            .map(|&at| index.books()[at].path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(BookSort::Title),
+        [
+            "z/b2.epub",
+            "z/b10.epub",
+            "y/same.epub",
+            "x/same.epub",
+            "untitled.epub"
+        ]
+    );
+    assert_eq!(
+        order(BookSort::Author),
+        [
+            "untitled.epub",
+            "y/same.epub",
+            "x/same.epub",
+            "z/b10.epub",
+            "z/b2.epub"
+        ]
+    );
+    assert_eq!(
+        order(BookSort::RecentlyOpened),
+        [
+            "y/same.epub",
+            "z/b10.epub",
+            "z/b2.epub",
+            "x/same.epub",
+            "untitled.epub"
+        ]
+    );
+    assert_eq!(
+        order(BookSort::RecentlyAdded),
+        [
+            "z/b2.epub",
+            "untitled.epub",
+            "z/b10.epub",
+            "x/same.epub",
+            "y/same.epub"
+        ]
+    );
+}
+
+/// Recently added breaks a tie in time and title by the path as written,
+/// as the reference does.
+#[test]
+fn recently_added_ties_follow_the_written_path() {
+    let index = BookIndex::new([
+        book(1, "a/y.epub", Some("Same"), None),
+        book(2, "Z/x.epub", Some("Same"), None),
+    ]);
+    let mut added = query("");
+    added.sort = BookSort::RecentlyAdded;
+    let paths: Vec<_> = index
+        .query(&added)
+        .books
+        .iter()
+        .map(|&at| index.books()[at].path.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        [PathBuf::from("Z/x.epub"), PathBuf::from("a/y.epub")]
+    );
+    // Title sort collates the path instead.
+    let paths: Vec<_> = index
+        .query(&query(""))
+        .books
+        .iter()
+        .map(|&at| index.books()[at].path.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        [PathBuf::from("a/y.epub"), PathBuf::from("Z/x.epub")]
+    );
+}
+
+/// Values within a category match any; categories combine; options and
+/// pruning use the archive's values (LIB-008).
+#[test]
+fn filters_combine_and_options_come_from_the_archive() {
+    let mut books = vec![
+        book(1, "a.epub", Some("A"), Some("X")),
+        book(2, "b.epub", Some("B"), Some("X")),
+        book(3, "c.epub", Some("C"), None),
+        book(4, "d.epub", Some("D"), Some("X")),
+    ];
+    books[0].metadata.language = Some("en".to_owned());
+    books[0].metadata.series = Some("The  Expanse".to_owned());
+    books[0].metadata.subjects = vec!["Fiction".to_owned(), "Space".to_owned()];
+    books[1].metadata.language = Some("EN ".to_owned());
+    books[1].metadata.subjects = vec!["fiction".to_owned()];
+    books[1].facts.favorite = true;
+    books[1].facts.status = ReadingStatus::InProgress(BookProgress::try_from(500).unwrap());
+    books[2].metadata.language = Some("fr".to_owned());
+    books[2].facts.missing_cover = true;
+    books[3].metadata.publisher = Some("Orbit".to_owned());
+    books[3].facts.status = ReadingStatus::Completed;
+    let index = BookIndex::new(books);
+    let filtered = |filters: BookFilters| {
+        let mut query = query("");
+        query.filters = filters;
+        titles(&index, &query)
+    };
+    let cases = [
+        (
+            BookFilters {
+                languages: vec!["en".into()],
+                ..Default::default()
+            },
+            vec!["A", "B"],
+        ),
+        (
+            BookFilters {
+                languages: vec!["en".into(), "FR".into()],
+                ..Default::default()
+            },
+            vec!["A", "B", "C"],
+        ),
+        (
+            BookFilters {
+                languages: vec!["en".into()],
+                favorites_only: true,
+                ..Default::default()
+            },
+            vec!["B"],
+        ),
+        (
+            BookFilters {
+                subjects: vec!["FICTION".into()],
+                ..Default::default()
+            },
+            vec!["A", "B"],
+        ),
+        (
+            BookFilters {
+                series: vec!["the expanse".into()],
+                ..Default::default()
+            },
+            vec!["A"],
+        ),
+        (
+            BookFilters {
+                publishers: vec!["orbit".into()],
+                ..Default::default()
+            },
+            vec!["D"],
+        ),
+        (
+            BookFilters {
+                statuses: vec![StatusFilter::InProgress, StatusFilter::Completed],
+                ..Default::default()
+            },
+            vec!["B", "D"],
+        ),
+        (
+            BookFilters {
+                statuses: vec![StatusFilter::Unread],
+                ..Default::default()
+            },
+            vec!["A", "C"],
+        ),
+        (
+            BookFilters {
+                missing_metadata: true,
+                ..Default::default()
+            },
+            vec!["C"],
+        ),
+        (
+            BookFilters {
+                missing_cover: true,
+                ..Default::default()
+            },
+            vec!["C"],
+        ),
+    ];
+    for (filters, expected) in cases {
+        assert!(filters.is_active());
+        assert_eq!(filtered(filters.clone()), expected, "{filters:?}");
+    }
+    assert!(!BookFilters::default().is_active());
+
+    let options = index.filter_options();
+    assert_eq!(options.languages, ["en", "fr"]);
+    assert_eq!(options.subjects, ["Fiction", "Space"]);
+    assert_eq!(options.series, ["The  Expanse"]);
+    assert_eq!(options.publishers, ["Orbit"]);
+    let mut chosen = BookFilters {
+        languages: vec!["EN".into(), "de".into()],
+        series: vec!["the expanse".into()],
+        favorites_only: true,
+        ..Default::default()
+    };
+    assert!(chosen.retain_options(&options));
+    assert_eq!(chosen.languages, ["EN"]);
+    assert_eq!(chosen.series, ["the expanse"]);
+    assert!(chosen.favorites_only);
+    assert!(!chosen.retain_options(&options));
+}
+
+/// A title shown from the file's name is not source metadata.
+#[test]
+fn a_display_fallback_is_still_missing_metadata() {
+    let index = BookIndex::new([
+        book(1, "Shelf/untitled.epub", None, Some("Author")),
+        book(2, "named.epub", Some("Named"), Some("Author")),
+    ]);
+    assert_eq!(index.books()[0].title, "untitled");
+    let mut missing = query("");
+    missing.filters.missing_metadata = true;
+    assert_eq!(titles(&index, &missing), ["untitled"]);
+    // The fallback title is still searchable.
+    assert_eq!(titles(&index, &query("untitled")), ["untitled"]);
+}
+
+/// An empty collection, no filter matches and no search matches are
+/// distinct outcomes, and the count is the result's length (LIB-005,
+/// LIB-010).
+#[test]
+fn empty_results_say_why() {
+    let empty = BookIndex::new([]);
+    assert_eq!(empty.query(&query("")).outcome, Outcome::Empty);
+    assert_eq!(empty.query(&query("anything")).outcome, Outcome::Empty);
+
+    let mut books = vec![book(1, "a.epub", Some("Alpha"), Some("X"))];
+    books.push(book(2, "b.epub", Some("Beta"), Some("Y")));
+    let index = BookIndex::new(books);
+    let mut favorites = query("");
+    favorites.collection = Collection::Favorites;
+    assert_eq!(index.query(&favorites).outcome, Outcome::Empty);
+
+    let mut filtered = query("alpha");
+    filtered.filters.favorites_only = true;
+    assert_eq!(
+        index.query(&filtered),
+        QueryResult {
+            books: vec![],
+            outcome: Outcome::NoFilterMatches
+        }
+    );
+    assert_eq!(
+        index.query(&query("gamma")),
+        QueryResult {
+            books: vec![],
+            outcome: Outcome::NoSearchMatches
+        }
+    );
+    let found = index.query(&query("a"));
+    assert_eq!(found.outcome, Outcome::Found);
+    assert_eq!(found.books.len(), 2);
+}
+
+/// Reference workload: the same fixture and query as the Tauri
+/// `libraryPerformanceEvidence` measurement. Run with
+/// `cargo test --locked -p domain --release measures_library_query_workloads -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement; reports timings without enforcing them"]
+fn measures_library_query_workloads() {
+    fn samples(mut work: impl FnMut()) -> Vec<f64> {
+        work();
+        (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                work();
+                start.elapsed().as_secs_f64() * 1000.
+            })
+            .collect()
+    }
+    fn summary(mut samples: Vec<f64>) -> String {
+        samples.sort_by(f64::total_cmp);
+        format!(
+            "median {:.3} ms, range {:.3}–{:.3}, samples {:.3?}",
+            samples[2], samples[0], samples[4], samples
+        )
+    }
+    for count in [50, 500, 2_000, 10_000] {
+        let records: Vec<BookRecord> = (0..count)
+            .map(|n| {
+                let title = format!("Book {n}");
+                let author = format!("Author {}", n % 37);
+                book(n, &format!("{title}.epub"), Some(&title), Some(&author))
+            })
+            .collect();
+        let creation = samples(|| {
+            BookIndex::new(records.clone());
+        });
+        let index = BookIndex::new(records.clone());
+        let search = samples(|| {
+            index.query(&query("Book 4"));
+        });
+        let sort = samples(|| {
+            index.query(&query(""));
+        });
+        println!("{count} books: index {}", summary(creation));
+        println!("{count} books: search \"Book 4\" {}", summary(search));
+        println!("{count} books: unsearched Title sort {}", summary(sort));
+    }
+}

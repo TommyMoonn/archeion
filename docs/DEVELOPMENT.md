@@ -647,6 +647,17 @@ Measure time to usable data (open to accepted reconciliation) for 50, 500 and
 cargo test --locked --release -p domain --test book_catalog measures_time_to_usable_data -- --ignored --nocapture
 ```
 
+The Library indexes an accepted snapshot once, off the UI thread, and derives
+each Books query from that index (`domain::book_query`): search, filters, sort,
+count and the reason for an empty result. Only the latest query publishes, and
+the previous result stays shown until it does. Measure index creation and
+queries for 50, 500, 2,000 and 10,000 books with the fixture and query of the
+Tauri `libraryPerformanceEvidence` test:
+
+```powershell
+cargo test --locked --release -p domain --lib measures_library_query_workloads -- --ignored --nocapture
+```
+
 In host tests, `ARCHEION_HOST_TEST_ROOT` scripts the Windows picker for
 archive operations and the interim file input: `pick-folder` holds the path to
 return, `pick-cancel` dismisses it and `pick-fail` fails it.
