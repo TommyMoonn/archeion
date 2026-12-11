@@ -175,7 +175,7 @@ pub fn title_bar(
     let hit_height = if split { height } else { height - BORDER };
     let buttons = caption_commands(caption.maximizable, window.is_maximized())
         .into_iter()
-        .map(|command| caption_button(command, caption.command, hit_height, theme));
+        .map(|command| caption_button(command, caption.command, hit_height, split, theme));
     div()
         .id("title-bar")
         .debug_selector(|| "title-bar".into())
@@ -225,6 +225,7 @@ fn caption_button(
     command: CaptionCommand,
     run: fn(CaptionCommand, &mut Window, &mut App),
     height: Pixels,
+    split: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
     let c = &theme.colors;
@@ -250,6 +251,9 @@ fn caption_button(
         .justify_center()
         .w(BUTTON_WIDTH)
         .h(height)
+        // Align the glyphs with the inset Library wordmark without changing
+        // the native caption hit rectangles.
+        .when(split, |button| button.pt(px(4.)))
         .hover(move |style| style.bg(hover))
         .child(
             svg()

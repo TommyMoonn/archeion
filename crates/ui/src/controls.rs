@@ -171,7 +171,7 @@ pub fn icon_button(
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     square(icon_action(
-        control, role, theme, modality, window, activate,
+        control, role, None, theme, modality, window, activate,
     ))
 }
 
@@ -187,23 +187,21 @@ pub fn compact_icon_label_button(
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    icon_action(control, role, theme, modality, window, activate)
-        .min_w_0()
-        .gap_1()
-        .px_2()
-        .typography(TypeRole::Meta.style(), theme)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(gpui::Text::new_inaccessible(label)),
-        )
+    icon_action(
+        control,
+        role,
+        Some(label),
+        theme,
+        modality,
+        window,
+        activate,
+    )
 }
 
 fn icon_action(
     control: Control,
     role: IconRole,
+    label: Option<SharedString>,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
@@ -211,12 +209,23 @@ fn icon_action(
 ) -> Stateful<Div> {
     let c = &theme.colors;
     let unavailable = control.availability.reason().is_some();
-    let look = Look {
-        rest: Paint::new(transparent(), c.quiet_line, c.muted),
-        hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
-        pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
+    let labelled = label.is_some();
+    // Labelled shell actions use the quiet archive-switcher treatment.
+    let (hover, pressed, line) = if labelled && !c.contrast {
+        (c.chrome_hover, c.chrome_hover, c.line)
+    } else {
+        (c.hover, c.pressed, c.quiet_line)
     };
-    interactive(
+    let look = Look {
+        rest: Paint::new(
+            transparent(),
+            c.quiet_line,
+            if labelled { c.text } else { c.muted },
+        ),
+        hover: Paint::new(hover, line, c.text_strong),
+        pressed: Paint::new(pressed, line, c.text_strong),
+    };
+    let button = interactive(
         control,
         Role::Button,
         Hint::Name,
@@ -226,8 +235,34 @@ fn icon_action(
         modality,
         window,
         activate,
-    )
-    .child(glyph(role, look, unavailable, theme))
+    );
+    let glyph = glyph(role, look, unavailable, theme);
+    if let Some(label) = label {
+        button
+            .min_w_0()
+            .gap(reference(7.))
+            .px_2()
+            .typography(TypeRole::Meta.style(), theme)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(ControlSize::Compact.icon_slot())
+                    .child(glyph.size(ControlSize::Compact.glyph())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(gpui::Text::new_inaccessible(label)),
+            )
+    } else {
+        button.child(glyph)
+    }
 }
 
 /// An icon action with an on and off state, such as Favorite or a panel
@@ -579,6 +614,13 @@ pub fn nav_item(
             pressed: Paint::new(c.pressed, transparent(), c.text),
         }
     };
+    // Selection remains a neutral full row; only its glyph takes the
+    // interactive accent, as in the Library's reference navigation.
+    let icon_look = if current && !c.contrast {
+        Look::fixed(Paint::new(c.raised, transparent(), c.accent))
+    } else {
+        look
+    };
     let base = base(
         control,
         Role::Button,
@@ -596,15 +638,16 @@ pub fn nav_item(
     activatable(base, look, Ring::Inside, theme, open)
         .w_full()
         .gap(theme.density.control_gap())
-        .px_3()
+        .px(reference(11.))
         .typography(TypeRole::Body.style(), theme)
         .child(
             div()
                 .flex()
                 .flex_none()
+                .items_center()
                 .justify_center()
-                .size(reference(18.))
-                .child(glyph(icon, look, unavailable, theme)),
+                .size(ControlSize::Standard.icon_slot())
+                .child(glyph(icon, icon_look, unavailable, theme)),
         )
         .child(div().min_w_0().child(label))
 }

@@ -121,9 +121,8 @@ pub fn empty_state(
         mark,
         actions,
         Scale::Region,
-        scroll,
+        Some((scroll, modality)),
         theme,
-        modality,
     )
 }
 
@@ -146,9 +145,51 @@ pub fn failure_state(
         guidance,
         actions,
         Scale::Region,
-        scroll,
+        Some((scroll, modality)),
         theme,
-        modality,
+    )
+}
+
+/// A confirmed empty state within a page that already owns scrolling.
+/// Unlike `empty_state`, this content grows to fit its actions without
+/// introducing another scroll region.
+pub fn page_empty_state(
+    id: &'static str,
+    heading: impl Into<SharedString>,
+    guidance: Option<SharedString>,
+    glyph: Option<IconRole>,
+    actions: Vec<AnyElement>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let mark = glyph.map(|glyph| icon(glyph, theme).text_color(theme.colors.muted));
+    centered(
+        div().id(id).role(Role::Group),
+        heading.into(),
+        guidance,
+        mark,
+        actions,
+        Scale::Region,
+        None,
+        theme,
+    )
+}
+
+/// A failed result in a page that already owns scrolling.
+pub fn page_failure_state(
+    id: &'static str,
+    heading: impl Into<SharedString>,
+    guidance: Option<SharedString>,
+    actions: Vec<AnyElement>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    failure(
+        id,
+        heading.into(),
+        guidance,
+        actions,
+        Scale::Region,
+        None,
+        theme,
     )
 }
 
@@ -170,9 +211,8 @@ pub fn panel_empty_state(
         None,
         Vec::new(),
         Scale::Panel,
-        scroll,
+        Some((scroll, modality)),
         theme,
-        modality,
     )
 }
 
@@ -195,9 +235,8 @@ pub fn panel_failure_state(
         guidance,
         actions,
         Scale::Panel,
-        scroll,
+        Some((scroll, modality)),
         theme,
-        modality,
     )
 }
 
@@ -208,16 +247,14 @@ enum Scale {
     Panel,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn failure(
     id: &'static str,
     heading: SharedString,
     guidance: Option<SharedString>,
     actions: Vec<AnyElement>,
     scale: Scale,
-    scroll: &Scroll,
+    scroll: Option<(&Scroll, &FocusModality)>,
     theme: &Theme,
-    modality: &FocusModality,
 ) -> Stateful<Div> {
     let mark = icon(Tone::Error.glyph(), theme).text_color(theme.colors.failure.text);
     let element = div()
@@ -233,7 +270,6 @@ fn failure(
         scale,
         scroll,
         theme,
-        modality,
     )
 }
 
@@ -245,9 +281,8 @@ fn centered(
     glyph: Option<gpui::Svg>,
     actions: Vec<AnyElement>,
     scale: Scale,
-    scroll: &Scroll,
+    scroll: Option<(&Scroll, &FocusModality)>,
     theme: &Theme,
-    modality: &FocusModality,
 ) -> Stateful<Div> {
     let c = &theme.colors;
     // The state is named by its heading and described by its guidance, so
@@ -270,8 +305,11 @@ fn centered(
     };
     // The region reserves its scrollbar gutter at the right; the same space
     // at the left keeps the state centered in the whole region.
-    let content =
-        div().min_h_full().flex().pl(GUTTER).child(
+    let content = div()
+        .flex()
+        .when(scroll.is_some(), |content| content.min_h_full().pl(GUTTER))
+        .when(scroll.is_none(), |content| content.flex_1().w_full())
+        .child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -324,7 +362,12 @@ fn centered(
                         }),
                 ),
         );
-    scroll_area(element.size_full(), scroll, theme, modality, content)
+    match scroll {
+        Some((scroll, modality)) => {
+            scroll_area(element.size_full(), scroll, theme, modality, content)
+        }
+        None => element.flex().flex_1().w_full().child(content),
+    }
 }
 
 /// An inline notice near the task it reports on (CMP-031, COPY-014,

@@ -214,13 +214,12 @@ fn the_title_bar_plane_tracks_the_sidebar_width(cx: &mut TestAppContext) {
     );
 }
 
-/// At one viewport, the snapshot arriving and refreshing keeps the header
-/// and its action in place, and a refresh of the same archive keeps the
-/// list where the reader scrolled it, while another archive starts at its
-/// top with its own books. Long titles stay inside the workspace (LAY-006,
-/// LAY-015, LAY-016, STATE-008).
+/// The destination header and books move together in one scroll region,
+/// while the sidebar and title bar stay fixed. Same-archive refresh keeps
+/// the page position; a different archive starts at its top (DLIB-004,
+/// LAY-006, LAY-012, LAY-015, STATE-008).
 #[gpui::test]
-fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppContext) {
+fn snapshot_changes_keep_the_page_scroll_position(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let archive = active(root.path());
     for index in 0..30 {
@@ -265,12 +264,31 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
     // Scroll the list, then identify a book actually visible in the viewport.
     // A particular row is not guaranteed to be drawn after Page Down: the
     // viewport, row height and virtualization overscan determine that.
-    let list = bounds(&mut input, "library-list-region");
+    let list = bounds(&mut input, "library-page-region");
     let view = library_view(window, &mut input);
     let offset =
-        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).books_scroll.offset());
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).page_scroll.offset());
     let before = offset(&mut input);
-    input.simulate_click(first.center(), gpui::Modifiers::none());
+    let sidebar = bounds(&mut input, "library-sidebar");
+    let title_bar = bounds(&mut input, "library-title");
+    // A precise wheel event over the header must move the entire page,
+    // not just the book grid or list. Keep both in view for comparison.
+    input.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
+    input.simulate_event(gpui::ScrollEvent {
+        position: header.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-32.))),
+        ..Default::default()
+    });
+    input.run_until_parked();
+    let moved = offset(&mut input) - before;
+    assert!(moved > px(0.));
+    let shifted_header = bounds(&mut input, "library-header");
+    let shifted_book = bounds(&mut input, "book-0");
+    assert!((header.top() - shifted_header.top() - moved).abs() <= px(1.));
+    assert!((first.top() - shifted_book.top() - moved).abs() <= px(1.));
+    assert_eq!(bounds(&mut input, "library-sidebar"), sidebar);
+    assert_eq!(bounds(&mut input, "library-title"), title_bar);
+    input.simulate_click(shifted_book.center(), gpui::Modifiers::none());
     crate::tests::press(&mut input, "pagedown");
     input.run_until_parked();
     let position = offset(&mut input);
@@ -286,8 +304,13 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
     present(window, &archive, &mut input);
     assert_eq!(bounds(&mut input, selector), scrolled);
     assert_eq!(offset(&mut input), position);
-    assert_eq!(bounds(&mut input, "library-header"), header);
-    assert_eq!(bounds(&mut input, "rescan-library"), rescan);
+    // The header remains offscreen rather than reappearing.
+    assert!(
+        input
+            .debug_bounds("library-header")
+            .is_none_or(|header| header.bottom() <= list.top())
+    );
+    assert_eq!(bounds(&mut input, "library-sidebar"), sidebar);
 
     // A failed refresh keeps the same snapshot where it was and reports the
     // failure in the header's reserved status line (STATE-037).
@@ -302,8 +325,12 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
         );
         assert_eq!(bounds(&mut input, selector), scrolled);
         assert_eq!(offset(&mut input), position);
-        assert_eq!(bounds(&mut input, "library-header"), header);
-        assert_eq!(bounds(&mut input, "rescan-library"), rescan);
+        assert!(
+            input
+                .debug_bounds("library-header")
+                .is_none_or(|header| header.bottom() <= list.top())
+        );
+        assert_eq!(bounds(&mut input, "library-sidebar"), sidebar);
     }
 
     // Another archive starts at the top of its own, shorter list.
@@ -994,11 +1021,11 @@ fn library_view(
 #[gpui::test]
 fn wheel_scroll_glides_with_decorative_animations_disabled(cx: &mut TestAppContext) {
     let (_root, window, mut input) = many_books(cx, 60, LIST);
-    let region = bounds(&mut input, "library-list-region");
+    let region = bounds(&mut input, "library-page-region");
     let view = library_view(window, &mut input);
     input.update(|_, cx| cx.set_reduce_motion(false));
     let offset =
-        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).books_scroll.offset());
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).page_scroll.offset());
     let start = offset(&mut input);
     input.simulate_mouse_move(region.center(), None, gpui::Modifiers::none());
     input.simulate_event(gpui::ScrollEvent {
@@ -1006,7 +1033,7 @@ fn wheel_scroll_glides_with_decorative_animations_disabled(cx: &mut TestAppConte
         delta: gpui::ScrollDelta::Lines(gpui::point(0., -3.)),
         ..Default::default()
     });
-    let target = input.update(|_, cx| view.read(cx).books_scroll.destination());
+    let target = input.update(|_, cx| view.read(cx).page_scroll.destination());
     assert!(target > start, "the wheel must move the collection");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
@@ -1055,14 +1082,22 @@ fn a_large_collection_draws_only_the_books_near_the_view(cx: &mut TestAppContext
         assert_eq!(first.first(), Some(&0));
         assert!(first.len() < 80, "{} drawn", first.len());
 
+        let header = bounds(&mut input, "library-header");
+        let viewport = bounds(&mut input, "library-page-region");
         let book = bounds(&mut input, "book-0");
         input.simulate_click(book.center(), gpui::Modifiers::none());
         crate::tests::press(&mut input, "end");
+        assert!(
+            input
+                .debug_bounds("library-header")
+                .is_none_or(|header| header.bottom() <= viewport.top())
+        );
         let end = drawn(&mut input, count);
         assert_eq!(end.last(), Some(&(count - 1)), "{presentation:?}");
         // The focused first book stays drawn where it is, alone.
         assert!(!end.contains(&1) && end.len() < 80);
         crate::tests::press(&mut input, "home");
+        assert_eq!(bounds(&mut input, "library-header"), header);
         assert_eq!(drawn(&mut input, count).first(), Some(&0));
         let view = library_view(window, &mut input);
         let kept = input.update(|_, cx| view.read(cx).items.len());
@@ -1071,7 +1106,7 @@ fn a_large_collection_draws_only_the_books_near_the_view(cx: &mut TestAppContext
 }
 
 /// Changing between Grid and List, or the card size, keeps the first book
-/// in view in view, and the choice goes to the host to save (LIB-006,
+/// in view, and the choice goes to the host to save (LIB-006,
 /// LAY-015).
 #[gpui::test]
 fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
@@ -1096,7 +1131,10 @@ fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
     };
     let first = anchored(&mut input);
     assert!(first > 0);
-    let region = bounds(&mut input, "library-list-region");
+    let region = bounds(&mut input, "library-page-region");
+    // Layout and scrolling can land on different fractional pixels.
+    // Allow one physical pixel at the clip edge, not a partially hidden row.
+    let device_pixel = input.update(|window, _| px(1. / window.scale_factor()));
     for presentation in [
         LIST,
         Presentation {
@@ -1117,12 +1155,16 @@ fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
         let selector: &'static str = format!("book-{first}").leak();
         let kept = bounds(&mut input, selector);
         assert!(
-            kept.top() >= region.top() && kept.top() < region.top() + px(40.),
+            kept.top() >= region.top() - device_pixel
+                && kept.top() < region.top() + px(40.)
+                && kept.bottom() <= region.bottom() + device_pixel,
             "{presentation:?}: {kept:?} in {region:?}"
         );
     }
 
-    // The view control asks the host, which presents the saved result.
+    // The view control is part of the scrolling page. Return to its top
+    // before activating the control that asks the host to save the choice.
+    crate::tests::press(&mut input, "home");
     let control = bounds(&mut input, "library-view");
     let list = gpui::point(control.right() - px(12.), control.center().y);
     input.simulate_click(list, gpui::Modifiers::none());
@@ -1204,7 +1246,7 @@ fn the_same_archive_at_another_folder_starts_at_its_top(cx: &mut TestAppContext)
     input.simulate_click(book.center(), gpui::Modifiers::none());
     crate::tests::press(&mut input, "pagedown");
     let view = library_view(window, &mut input);
-    assert!(input.update(|_, cx| view.read(cx).books_scroll.offset()) > px(0.));
+    assert!(input.update(|_, cx| view.read(cx).page_scroll.offset()) > px(0.));
     let archive = input.update(|_, cx| view.read(cx).presented.as_ref().unwrap().archive.clone());
     let moved = root.path().join("Moved");
     fs::rename(&archive.root, &moved).unwrap();
@@ -1221,7 +1263,7 @@ fn the_same_archive_at_another_folder_starts_at_its_top(cx: &mut TestAppContext)
         .unwrap();
     input.run_until_parked();
     assert_eq!(
-        input.update(|_, cx| view.read(cx).books_scroll.offset()),
+        input.update(|_, cx| view.read(cx).page_scroll.offset()),
         px(0.)
     );
     assert_eq!(bounds(&mut input, "book-0"), book);
@@ -1237,12 +1279,22 @@ fn a_short_result_deep_in_a_long_collection_is_drawn(cx: &mut TestAppContext) {
     input.simulate_click(book.center(), gpui::Modifiers::none());
     crate::tests::press(&mut input, "end");
     assert!(drawn(&mut input, count).contains(&(count - 1)));
-    let field = bounds(&mut input, "library-search");
-    input.simulate_click(field.center(), gpui::Modifiers::none());
-    input.simulate_input("0397");
+    // Apply the query through the existing owner without focusing the
+    // now-offscreen search field (focus would first reveal the header).
+    window
+        .update(&mut input, |host, window, cx| {
+            let library = host.library().unwrap().clone();
+            let search = library.read(cx).search.clone();
+            search.update(cx, |search, cx| search.set_text("0397", window, cx));
+            library.update(cx, |library, cx| library.request_books(cx));
+        })
+        .unwrap();
     input.run_until_parked();
     assert_eq!(shown(window, &mut input), Some(1));
     assert_eq!(drawn(&mut input, count), [0]);
+    let viewport = bounds(&mut input, "library-page-region");
+    let match_book = bounds(&mut input, "book-0");
+    assert!(match_book.top() < viewport.bottom() && match_book.bottom() > viewport.top());
 }
 
 /// The cost of drawing the collection while it scrolls, at the reference
@@ -1261,7 +1313,7 @@ fn measures_collection_frames(cx: &mut TestAppContext) {
                 .map(|at| {
                     let start = std::time::Instant::now();
                     input.update(|window, cx| {
-                        view.read(cx).books_scroll.scroll_to(step * at as f32);
+                        view.read(cx).page_scroll.scroll_to(step * at as f32);
                         window.refresh();
                     });
                     input.run_until_parked();

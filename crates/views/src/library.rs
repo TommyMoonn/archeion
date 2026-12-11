@@ -10,8 +10,10 @@
 //! together (STATE-027).
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     io,
+    rc::Rc,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -34,8 +36,8 @@ use gpui::{
     rems,
 };
 use ui::{
-    Availability, ButtonVariant, Control, Extent, FocusModality, IconRole, Readiness, Scoped,
-    Scroll, Segment, TextInput, TextInputEvent, Theme, Tone, TypeRole, Typography,
+    Availability, ButtonVariant, Control, DisplayRole, Extent, FocusModality, IconRole, Readiness,
+    Scoped, Scroll, Segment, TextInput, TextInputEvent, Theme, Tone, TypeRole, Typography,
 };
 
 use crate::{WindowKind, archive_manager::ActiveArchive};
@@ -225,8 +227,9 @@ pub struct LibraryView {
     /// Each destination retains its own result within the presented archive.
     books: CollectionResult,
     favorites: CollectionResult,
-    books_scroll: Scroll,
-    state_scroll: Scroll,
+    page_scroll: Scroll,
+    /// Measured page header height, included in the virtual collection coordinates.
+    header_height: Rc<Cell<Pixels>>,
     covers: covers::Covers,
     cover_redraw_pending: bool,
     /// The focus and text measurements of the books drawn, by identity.
@@ -327,8 +330,8 @@ impl LibraryView {
             destination: Collection::Library,
             books: Scoped::default(),
             favorites: Scoped::default(),
-            books_scroll: Scroll::default(),
-            state_scroll: Scroll::default(),
+            page_scroll: Scroll::default(),
+            header_height: Rc::new(Cell::new(Pixels::ZERO)),
             covers: covers::Covers::default(),
             cover_redraw_pending: false,
             items: HashMap::new(),
@@ -376,10 +379,9 @@ impl LibraryView {
             if !same_folder {
                 self.selected.clear();
                 self.continuation_items.clear();
-                self.books_scroll = Scroll::default();
+                self.page_scroll = Scroll::default();
                 self.books = Scoped::default();
                 self.favorites = Scoped::default();
-                self.state_scroll = Scroll::default();
                 self.anchor = None;
             }
             self.present(archive);
@@ -522,8 +524,7 @@ impl LibraryView {
         self.destination = destination;
         self.selected.clear();
         self.continuation_items.clear();
-        self.books_scroll = Scroll::default();
-        self.state_scroll = Scroll::default();
+        self.page_scroll = Scroll::default();
         self.anchor = None;
         self.request_books(cx);
         cx.notify();
@@ -794,7 +795,7 @@ impl LibraryView {
                 availability: Availability::Available,
             },
             label,
-            IconRole::Archive,
+            IconRole::Choose,
             theme,
             m,
             window,
@@ -822,11 +823,16 @@ impl LibraryView {
         // the two utility controls leave in one row. Reflow without reducing
         // their hit areas or losing the full archive name.
         let stacked_footer = width < window.rem_size() * 12.;
+        let sidebar_inset = if theme.density == ui::Density::Compact {
+            rems(10. / 16.)
+        } else {
+            rems(12. / 16.)
+        };
         let utilities = div()
             .flex()
             .flex_none()
             .justify_end()
-            .gap_0p5()
+            .gap(rems(3. / 16.))
             .child(utility(
                 "open-about",
                 "About Archeion",
@@ -864,7 +870,7 @@ impl LibraryView {
                     .flex_col()
                     .gap_0p5()
                     .px(rems(6. / 16.))
-                    .pt(theme.density.control_gap())
+                    .pt(sidebar_inset)
                     .child(library)
                     .child(favorites),
             )
@@ -879,10 +885,14 @@ impl LibraryView {
                     .flex_none()
                     .when(stacked_footer, |footer| footer.flex_col())
                     .when(!stacked_footer, |footer| footer.items_center())
-                    .gap_0p5()
+                    .gap(rems(3. / 16.))
                     .mx(rems(6. / 16.))
-                    .pt_2()
-                    .pb_3()
+                    .pt(rems(10. / 16.))
+                    .pb(if window.viewport_size().height <= px(640.) {
+                        rems(10. / 16.)
+                    } else {
+                        sidebar_inset
+                    })
                     .pr_2()
                     .border_t(ui::layout::BORDER)
                     .border_color(c.quiet_divider)
@@ -1147,7 +1157,8 @@ impl LibraryView {
                     .aria_level(1)
                     .aria_label(self.heading())
                     .truncate()
-                    .typography(TypeRole::PageTitle.style(), theme)
+                    .mt(rems(2. / 16.))
+                    .typography(DisplayRole::Compact.style(window_width), theme)
                     .text_color(c.text_strong)
                     .child(self.heading()),
             );
@@ -1180,7 +1191,7 @@ impl LibraryView {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .h(CONTROL_ROW)
+                    .min_h(CONTROL_ROW)
                     .border_b(ui::layout::BORDER)
                     .border_color(c.divider)
                     .child(
@@ -1205,6 +1216,25 @@ impl LibraryView {
                     .child(self.render_display(theme, window)),
             );
         let body = self.render_books(books, width, window_width, theme, window, cx);
+        let header_height = Rc::clone(&self.header_height);
+        let owner = cx.entity_id();
+        let page = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_h_full()
+            .child(header)
+            .child(body)
+            .on_children_prepainted(move |children, window, cx| {
+                // Use the actual header layout, including wrapped status text and
+                // enlarged typography, rather than duplicating its size rules.
+                if let Some(header) = children.first() {
+                    let height = header.size.height;
+                    if header_height.replace(height) != height {
+                        window.defer(cx, move |_, cx| cx.notify(owner));
+                    }
+                }
+            });
         div()
             .id("library-workspace")
             .debug_selector(|| "library-workspace".into())
@@ -1215,8 +1245,16 @@ impl LibraryView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(header)
-            .child(body)
+            .child(ui::scroll_area(
+                div()
+                    .id("library-page-region")
+                    .debug_selector(|| "library-page-region".into())
+                    .size_full(),
+                &self.page_scroll,
+                theme,
+                &self.modality,
+                page,
+            ))
             .into_any_element()
     }
 
@@ -1284,18 +1322,19 @@ impl LibraryView {
                 window.focus(&self.search.read(cx).focus_handle().clone(), cx);
             }
             self.continuation_items.clear();
+            self.anchor = None;
         }
         let m = &self.modality;
         let region = div()
             .id("library-books")
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0();
+            .flex_auto()
+            .flex_shrink_0();
         let Some(presented) = &self.presented else {
             let open = self.actions.open;
             return region
-                .child(ui::empty_state(
+                .child(ui::page_empty_state(
                     "library-no-archive",
                     "No archive is open",
                     Some("Open or create an archive in Archive Manager.".into()),
@@ -1320,9 +1359,7 @@ impl LibraryView {
                         .debug_selector(|| "choose-archive".into())
                         .into_any_element(),
                     ],
-                    &self.state_scroll,
                     theme,
-                    m,
                 ))
                 .into_any_element();
         };
@@ -1331,21 +1368,19 @@ impl LibraryView {
         if books.is_none() && matches!(self.current_result().readiness(), Readiness::Failed(_)) {
             return region
                 .child(
-                    ui::failure_state(
+                    ui::page_failure_state(
                         "favorites-failure",
                         "Could not load favorites",
                         Some("Rescan the archive to try again.".into()),
                         Vec::new(),
-                        &self.state_scroll,
                         theme,
-                        m,
                     )
                     .debug_selector(|| "favorites-failure".into()),
                 )
                 .into_any_element();
         }
         let region = match (&library, books.as_ref()) {
-            (Library::Failed(problem), _) => region.child(ui::failure_state(
+            (Library::Failed(problem), _) => region.child(ui::page_failure_state(
                 "library-failure",
                 "Could not open this archive",
                 Some(
@@ -1376,9 +1411,7 @@ impl LibraryView {
                     )
                     .into_any_element(),
                 ],
-                &self.state_scroll,
                 theme,
-                m,
             )),
             (Library::Pending, _) | (Library::Ready(_), None) => region,
             (Library::Ready(snapshot), Some(books)) => match books.result.outcome {
@@ -1387,29 +1420,25 @@ impl LibraryView {
                 }
                 // A partial scan can hide books, including favorites or matches.
                 _ if !snapshot.scan.issues.is_empty() => region,
-                Outcome::Empty if self.destination == Collection::Favorites => region.child(ui::empty_state(
+                Outcome::Empty if self.destination == Collection::Favorites => region.child(ui::page_empty_state(
                     "library-no-favorites",
                     "No favorites yet",
                     Some("Mark books as favorites to keep them here.".into()),
                     Some(IconRole::Favorite),
                     Vec::new(),
-                    &self.state_scroll,
                     theme,
-                    m,
                 ).debug_selector(|| "library-no-favorites".into())),
-                Outcome::Empty => region.child(ui::empty_state(
+                Outcome::Empty => region.child(ui::page_empty_state(
                     "library-empty",
                     "No books in this archive",
                     Some("Add EPUB files to the archive's folder.".into()),
                     Some(IconRole::Book),
                     Vec::new(),
-                    &self.state_scroll,
                     theme,
-                    m,
                 ).debug_selector(|| "library-empty".into())),
                 Outcome::NoSearchMatches => {
                     let search = self.search.downgrade();
-                    region.child(ui::empty_state(
+                    region.child(ui::page_empty_state(
                         "library-no-matches",
                         "No search results",
                         Some("Try another title, author, or folder name.".into()),
@@ -1438,20 +1467,16 @@ impl LibraryView {
                             .debug_selector(|| "clear-library-search".into())
                             .into_any_element(),
                         ],
-                        &self.state_scroll,
                         theme,
-                        m,
                     ).debug_selector(|| "library-no-matches".into()))
                 }
-                Outcome::NoFilterMatches => region.child(ui::empty_state(
+                Outcome::NoFilterMatches => region.child(ui::page_empty_state(
                     "library-no-filter-matches",
                     "No matching books",
                     Some("Remove one or more filters to broaden this view.".into()),
                     None,
                     Vec::new(),
-                    &self.state_scroll,
                     theme,
-                    m,
                 ).debug_selector(|| "library-no-filter-matches".into())),
             },
         };

@@ -77,6 +77,7 @@ pub(super) struct Layout {
     pub top: Pixels,
     pub bottom: Pixels,
     section: Pixels,
+    header: Pixels,
 }
 
 impl Layout {
@@ -113,6 +114,7 @@ impl Layout {
                     gap,
                     top,
                     section: Pixels::ZERO,
+                    header: Pixels::ZERO,
                     bottom: reference(if compact { 28. } else { 32. }, rem),
                 }
             }
@@ -126,6 +128,7 @@ impl Layout {
                 gap: size(Pixels::ZERO, Pixels::ZERO),
                 top,
                 section: Pixels::ZERO,
+                header: Pixels::ZERO,
                 bottom: reference(40., rem),
             },
         }
@@ -466,6 +469,11 @@ impl LibraryView {
             &[]
         };
         let preview = ContinueLayout::new(continuation.len(), content_width, rem);
+        // Layout uses page coordinates, while the virtual block is placed
+        // below the actual, normally laid out header.
+        let header = self.header_height.get();
+        layout.header = header;
+        layout.top += header;
         let preview_top = layout.top;
         layout.section = preview.extent;
         layout.top += preview.extent;
@@ -473,22 +481,17 @@ impl LibraryView {
         layout.bottom += bottom;
         let positions = &books.result.books;
         let count = positions.len();
-        let measured = self.books_scroll.viewport().size.height;
-        let viewport = if measured > Pixels::ZERO {
-            measured
-        } else {
-            window.viewport_size().height
-        };
+        let viewport = self.modality.content_size(window).height;
         // Layout clamps the scroll only after this frame draws, so a shorter
         // result or a new layout drawn at the old offset would show nothing.
         let offset = self
             .anchored_offset(books, &layout)
             .min(layout.max_offset(count, viewport));
-        if offset != self.books_scroll.offset() {
-            self.books_scroll.scroll_to(offset);
+        if offset != self.page_scroll.offset() {
+            self.page_scroll.scroll_to(offset);
         }
         let drawn = layout.drawn(count, offset, viewport);
-        let destination = self.books_scroll.destination();
+        let destination = self.page_scroll.destination();
         let backwards = destination < offset
             || (destination == offset
                 && self.anchor.as_ref().is_some_and(|anchor| {
@@ -508,7 +511,7 @@ impl LibraryView {
             })
             .map(|anchor| anchor.first.clone());
         let first = kept.unwrap_or_else(|| {
-            (offset > Pixels::ZERO)
+            (offset >= layout.header && offset > Pixels::ZERO)
                 .then(|| {
                     let at = (layout.row_at(offset) * layout.columns).min(count.saturating_sub(1));
                     positions
@@ -529,7 +532,7 @@ impl LibraryView {
             .map(|section| {
                 div()
                     .absolute()
-                    .top(preview_top)
+                    .top(preview_top - header)
                     .left(inset)
                     .w(content_width)
                     .child(section)
@@ -581,7 +584,7 @@ impl LibraryView {
             let column = (position % layout.columns) as f32;
             div()
                 .absolute()
-                .top(layout.row_top(position / layout.columns))
+                .top(layout.row_top(position / layout.columns) - header)
                 .left(inset + (layout.item.width + layout.gap.width) * column)
                 .child(entry)
         });
@@ -625,7 +628,7 @@ impl LibraryView {
         let block = div()
             .absolute()
             .left(inset)
-            .top(layout.row_top(drawn.start))
+            .top(layout.row_top(drawn.start) - header)
             .w(layout.span())
             .flex()
             .flex_col()
@@ -655,7 +658,7 @@ impl LibraryView {
                         div()
                             .absolute()
                             .left(inset)
-                            .top(layout.top)
+                            .top(layout.top - header)
                             .w(layout.span())
                             .h(ui::layout::BORDER)
                             .bg(c.divider),
@@ -663,23 +666,14 @@ impl LibraryView {
                 },
             )
             .children(away);
-        let content = div()
+        div()
             .relative()
+            .flex_none()
             .w_full()
-            .h(layout.extent(count))
+            .h(layout.extent(count) - header)
             .children(section)
-            .child(list);
-        ui::scroll_area(
-            div()
-                .id("library-list-region")
-                .debug_selector(|| "library-list-region".into())
-                .size_full(),
-            &self.books_scroll,
-            theme,
-            &self.modality,
-            content,
-        )
-        .into_any_element()
+            .child(list)
+            .into_any_element()
     }
 
     /// The card or row of the book at `position`, keyed by the book so its
@@ -711,18 +705,23 @@ impl LibraryView {
     /// same result takes another layout, where its first book in view is now
     /// (LAY-015).
     fn anchored_offset(&self, books: &Arc<Books>, layout: &Layout) -> Pixels {
-        let offset = self.books_scroll.offset();
+        let offset = self.page_scroll.offset();
         let Some(anchor) = self.anchor.as_ref().filter(|anchor| {
             anchor.layout != *layout
-                && (Arc::ptr_eq(&anchor.books, books) || anchor.layout.section != layout.section)
+                && (Arc::ptr_eq(&anchor.books, books)
+                    || anchor.layout.section != layout.section
+                    || anchor.layout.header != layout.header)
         }) else {
             return offset;
         };
         if offset == Pixels::ZERO {
             return offset;
         }
+        if offset < anchor.layout.header {
+            return offset.min(layout.header);
+        }
         if offset < anchor.layout.top && anchor.layout.section > Pixels::ZERO {
-            return offset.min(layout.section);
+            return layout.header + (offset - anchor.layout.header).min(layout.section);
         }
         let at = anchor
             .first
@@ -730,7 +729,7 @@ impl LibraryView {
             .and_then(|first| books.positions.get(first).copied());
         let offset = at.map_or(offset, |at| {
             if anchor.layout.top == layout.top {
-                layout.row_top(at / layout.columns) - layout.top + layout.section
+                layout.row_top(at / layout.columns)
             } else {
                 let old_at = anchor
                     .first
@@ -742,7 +741,7 @@ impl LibraryView {
                 (layout.row_top(at / layout.columns) + relative).max(Pixels::ZERO)
             }
         });
-        self.books_scroll.scroll_to(offset);
+        self.page_scroll.scroll_to(offset);
         offset
     }
 
