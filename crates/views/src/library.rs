@@ -10,16 +10,18 @@
 //! together (STATE-027).
 
 use std::{
+    collections::{HashMap, HashSet},
     convert::Infallible,
     sync::{Arc, OnceLock},
 };
 
 use domain::{
-    book_catalog::Reconciliation,
+    book_catalog::{BookId, Reconciliation},
     book_query::{
-        BookFacts, BookFilters, BookIndex, BookQuery, Collection, Outcome, Presence, QueryResult,
+        BookFacts, BookFilters, BookIndex, BookQuery, Collection, IndexedBook, Outcome, Presence,
+        QueryResult,
     },
-    preferences::BookSort,
+    preferences::{BookSort, BookView, CardSize},
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
@@ -28,12 +30,14 @@ use gpui::{
     rems,
 };
 use ui::{
-    Availability, ButtonVariant, Control, FocusModality, IconRole, Readiness, Scoped, Scroll,
-    TextInput, TextInputEvent, Theme, Tone, TypeRole, Typography,
+    Availability, ButtonVariant, Control, Extent, FocusModality, IconRole, Readiness, Scoped,
+    Scroll, Segment, TextInput, TextInputEvent, Theme, Tone, TypeRole, Typography,
 };
 
 use crate::{WindowKind, archive_manager::ActiveArchive};
 
+mod collection;
+mod covers;
 #[cfg(all(test, windows))]
 mod tests;
 
@@ -79,6 +83,19 @@ pub struct LibraryActions {
     pub retry: fn(&mut Window, &mut App),
     /// Reconciles the archive again and resumes live refresh that stopped.
     pub rescan: fn(&mut Window, &mut App),
+    /// Saves the Books view. The host presents the choice at once and
+    /// reports a failure to save it (SET-002).
+    pub choose_view: fn(BookView, &mut App),
+}
+
+/// How the Books collection is presented: the saved book collection
+/// preferences, which Library, Favorites and folder books share (LIB-006).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presentation {
+    pub view: BookView,
+    pub card_size: CardSize,
+    /// The last view chosen could not be saved; the saved one is shown.
+    pub unsaved: bool,
 }
 
 /// The width of the sidebar and of the title-bar plane above it, for the
@@ -94,11 +111,6 @@ pub fn sidebar_width(content: Pixels) -> Pixels {
 
 /// The reference window width at or below which the sidebar narrows.
 const NARROW_WINDOW: Pixels = px(820.);
-/// Below this workspace width a row drops its file column.
-const FILE_COLUMN_WORKSPACE: Pixels = px(640.);
-/// Room for the longest flag at the Meta size, in rems.
-const FLAG_COLUMN: f32 = 6.;
-const ROW_HEIGHT: f32 = 56.;
 
 /// A book's flag in its row, which is also part of its accessible
 /// description.
@@ -151,6 +163,7 @@ pub(crate) struct Books {
 pub struct LibraryView {
     presented: Option<Presented>,
     freshness: Freshness,
+    presentation: Presentation,
     actions: LibraryActions,
     modality: FocusModality,
     focus: Focus,
@@ -161,6 +174,27 @@ pub struct LibraryView {
     books: Scoped<BooksScope, Arc<Books>, Infallible>,
     books_scroll: Scroll,
     state_scroll: Scroll,
+    covers: covers::Covers,
+    /// The focus and text measurements of the books drawn, by identity.
+    items: HashMap<BookId, Item>,
+    item_frame: u64,
+    /// The selected books by identity, including those out of view
+    /// (LIB-018). Selection controls arrive with selection mode.
+    selected: HashSet<BookId>,
+    /// Where the collection keeps its place across a layout change.
+    anchor: Option<collection::Anchor>,
+}
+
+/// A drawn book's focus and the measured lines that tell whether its text
+/// is clipped.
+#[derive(Clone)]
+struct Item {
+    focus: FocusHandle,
+    title: Extent,
+    detail: Extent,
+    file: Extent,
+    /// The last frame that drew the book.
+    drawn: u64,
 }
 
 struct Focus {
@@ -176,14 +210,15 @@ struct Focus {
     manage: FocusHandle,
     /// Clear the search that matched no books.
     clear_search: FocusHandle,
-    /// The Books list, which takes focus so the keyboard can scroll it.
-    books: FocusHandle,
+    grid_view: FocusHandle,
+    list_view: FocusHandle,
 }
 
 impl LibraryView {
     pub fn new(
         archive: Option<(ActiveArchive, Library)>,
         freshness: Freshness,
+        presentation: Presentation,
         actions: LibraryActions,
         modality: &FocusModality,
         window: &mut Window,
@@ -199,7 +234,8 @@ impl LibraryView {
             retry: stop(),
             manage: stop(),
             clear_search: stop(),
-            books: stop(),
+            grid_view: stop(),
+            list_view: stop(),
             owner: cx.focus_handle(),
         };
         let search = cx.new(|cx| {
@@ -225,6 +261,7 @@ impl LibraryView {
         let mut view = Self {
             presented: None,
             freshness,
+            presentation,
             actions,
             modality: modality.clone(),
             focus,
@@ -233,6 +270,11 @@ impl LibraryView {
             books: Scoped::default(),
             books_scroll: Scroll::default(),
             state_scroll: Scroll::default(),
+            covers: covers::Covers::default(),
+            items: HashMap::new(),
+            item_frame: 0,
+            selected: HashSet::new(),
+            anchor: None,
         };
         view.present(archive);
         view.request_books(cx);
@@ -267,10 +309,14 @@ impl LibraryView {
         self.freshness = freshness;
         if !unchanged {
             if !same {
-                self.books_scroll = Scroll::default();
+                self.selected.clear();
             }
+            // The same archive found at another folder is another
+            // collection: it starts at its top too.
             if !same_folder {
+                self.books_scroll = Scroll::default();
                 self.books = Scoped::default();
+                self.anchor = None;
             }
             self.present(archive);
             self.request_books(cx);
@@ -296,6 +342,56 @@ impl LibraryView {
                 index,
             }
         });
+    }
+
+    /// Presents the Books collection as the saved preferences say.
+    pub fn set_presentation(&mut self, presentation: Presentation, cx: &mut Context<Self>) {
+        if self.presentation != presentation {
+            self.presentation = presentation;
+            cx.notify();
+        }
+    }
+
+    /// The drawn state of `book`, created when it is first drawn.
+    fn item(&mut self, book: &IndexedBook, cx: &mut Context<Self>) -> Item {
+        let frame = self.item_frame;
+        let item = self.items.entry(book.id.clone()).or_insert_with(|| Item {
+            focus: cx.focus_handle().tab_stop(true),
+            title: Extent::default(),
+            detail: Extent::default(),
+            file: Extent::default(),
+            drawn: frame,
+        });
+        item.drawn = frame;
+        item.clone()
+    }
+
+    /// Reads the covers the last frame wanted, one at a time and nearest
+    /// first, until it wants none.
+    fn read_covers(&mut self, cx: &mut Context<Self>) {
+        let Some(first) = self.covers.next() else {
+            return;
+        };
+        cx.spawn(async move |view, cx| {
+            let mut request = first;
+            let mut catalog = None;
+            loop {
+                let (open, loaded) = cx
+                    .background_spawn(async move { covers::read(request, catalog) })
+                    .await;
+                catalog = open;
+                let next = view.update(cx, |view, cx| {
+                    view.covers.finish(loaded);
+                    cx.notify();
+                    view.covers.next()
+                });
+                match next {
+                    Ok(Some(next)) => request = next,
+                    _ => break,
+                }
+            }
+        })
+        .detach();
     }
 
     /// Moves keyboard focus to the search field (Focus search, CMD-005).
@@ -575,19 +671,28 @@ impl Render for LibraryView {
                 .presented
                 .as_ref()
                 .is_some_and(|presented| matches!(presented.library, Library::Failed(_)));
+        let root = self
+            .presented
+            .as_ref()
+            .map(|presented| presented.archive.root.clone());
+        for image in self.covers.begin_frame(root.as_deref()) {
+            cx.drop_image(image, Some(window));
+        }
+        let sidebar = self.render_sidebar(sidebar, revealed, &theme, window);
+        let workspace = self.render_workspace(workspace, content.width, books, &theme, window, cx);
+        for image in self.covers.end_frame() {
+            cx.drop_image(image, Some(window));
+        }
+        if self.covers.idle_with_work() {
+            self.read_covers(cx);
+        }
         div()
             .id("library")
             .flex()
             .size_full()
             .bg(theme.colors.canvas)
-            .child(self.render_sidebar(sidebar, revealed, &theme, window))
-            .child(self.render_workspace(
-                workspace,
-                content.width,
-                books.as_deref(),
-                &theme,
-                window,
-            ))
+            .child(sidebar)
+            .child(workspace)
     }
 }
 
@@ -600,6 +705,7 @@ const STACKED_WINDOW: Pixels = px(1100.);
 const STACKED_HEADER: Pixels = px(900.);
 const HEADER_TITLE_MIN: Pixels = px(180.);
 const HEADER_GAP: Pixels = px(24.);
+/// The workspace's inline inset, which the header and the collection share.
 const HEADER_INSET: Pixels = px(24.);
 /// The control row under the title, which holds the count.
 const CONTROL_ROW: Pixels = px(48.);
@@ -610,12 +716,13 @@ impl LibraryView {
     /// header keeps its geometry in every state and for every query
     /// (DLIB-004, DLIB-009, LAY-006).
     fn render_workspace(
-        &self,
+        &mut self,
         width: Pixels,
         window_width: Pixels,
-        books: Option<&Books>,
+        books: Option<Arc<Books>>,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = &theme.colors;
         let m = &self.modality;
@@ -626,7 +733,9 @@ impl LibraryView {
                 Library::Ready(snapshot) => Some(snapshot),
                 _ => None,
             });
-        let count = books.map(|books| counted(books.result.books.len()));
+        let count = books
+            .as_ref()
+            .map(|books| counted(books.result.books.len()));
         let freshness = match self.freshness {
             _ if ready.is_none() => None,
             Freshness::Current => None,
@@ -642,8 +751,14 @@ impl LibraryView {
                 Some("Refresh failed because the archive's list of books could not be updated.")
             }
         };
+        // Whether the books shown are current outranks a view choice.
         let status = if let Some(message) = freshness {
             Some((Tone::Warning, message.into()))
+        } else if self.presentation.unsaved {
+            Some((
+                Tone::Warning,
+                "Could not save the Library view. Choose it again to retry.".into(),
+            ))
         } else if ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
             Some((
                 Tone::Warning,
@@ -750,6 +865,8 @@ impl LibraryView {
                     .id("library-controls")
                     .flex()
                     .items_center()
+                    .justify_between()
+                    .gap_2()
                     .h(CONTROL_ROW)
                     .border_b(ui::layout::BORDER)
                     .border_color(c.divider)
@@ -766,9 +883,10 @@ impl LibraryView {
                             .when_some(count, |slot, count| {
                                 slot.aria_label(format!("{count} shown")).child(count)
                             }),
-                    ),
+                    )
+                    .child(self.render_display(theme, window)),
             );
-        let body = self.render_books(books, width, theme, window);
+        let body = self.render_books(books, width, window_width, theme, window, cx);
         div()
             .id("library-workspace")
             .debug_selector(|| "library-workspace".into())
@@ -784,15 +902,57 @@ impl LibraryView {
             .into_any_element()
     }
 
-    /// The list, or the empty, no-match, pending or failed state in its
-    /// place. The workspace's one wait is its loading owner (STATE-008,
+    /// The presentation controls at the trailing end of the control row:
+    /// Grid or List (LIB-006, DLIB-009).
+    fn render_display(&self, theme: &Theme, window: &Window) -> AnyElement {
+        let choose = self.actions.choose_view;
+        ui::icon_segmented(
+            "library-view",
+            "Library view",
+            vec![
+                (
+                    IconRole::GridView,
+                    Segment {
+                        id: "library-view-grid",
+                        value: BookView::Grid,
+                        label: "Grid".into(),
+                        focus: &self.focus.grid_view,
+                        unavailable: None,
+                    },
+                ),
+                (
+                    IconRole::ListView,
+                    Segment {
+                        id: "library-view-list",
+                        value: BookView::List,
+                        label: "List".into(),
+                        focus: &self.focus.list_view,
+                        unavailable: None,
+                    },
+                ),
+            ],
+            self.presentation.view,
+            theme,
+            &self.modality,
+            window,
+            move |view, _, cx| choose(view, cx),
+        )
+        .debug_selector(|| "library-view".into())
+        .flex_none()
+        .into_any_element()
+    }
+
+    /// The collection, or the empty, no-match, pending or failed state in
+    /// its place. The workspace's one wait is its loading owner (STATE-008,
     /// STATE-012, STATE-033, STATE-038).
     fn render_books(
-        &self,
-        books: Option<&Books>,
+        &mut self,
+        books: Option<Arc<Books>>,
         width: Pixels,
+        window_width: Pixels,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let m = &self.modality;
         let region = div()
@@ -835,7 +995,9 @@ impl LibraryView {
                 ))
                 .into_any_element();
         };
-        let region = match (&presented.library, books) {
+        let library = presented.library.clone();
+        let name = presented.archive.name.clone();
+        let region = match (&library, books.as_ref()) {
             (Library::Failed(problem), _) => region.child(ui::failure_state(
                 "library-failure",
                 "Could not open this archive",
@@ -873,7 +1035,9 @@ impl LibraryView {
             )),
             (Library::Pending, _) | (Library::Ready(_), None) => region,
             (Library::Ready(snapshot), Some(books)) => match books.result.outcome {
-                Outcome::Found => region.child(self.render_list(books, width, theme, window)),
+                Outcome::Found => {
+                    region.child(self.render_collection(books, width, window_width, theme, window, cx))
+                }
                 // A listing with unread folders may hide books, so it is
                 // not confirmed empty; the status line says so.
                 Outcome::Empty if !snapshot.scan.issues.is_empty() => region,
@@ -935,7 +1099,7 @@ impl LibraryView {
                 ).debug_selector(|| "library-no-filter-matches".into())),
             },
         };
-        let pending = match presented.library {
+        let pending = match library {
             Library::Pending => true,
             Library::Ready(_) => books.is_none(),
             Library::Failed(_) => false,
@@ -944,134 +1108,9 @@ impl LibraryView {
             region,
             &self.focus.owner,
             pending,
-            presented.archive.name.clone(),
+            name,
             theme,
-            m,
-        )
-        .into_any_element()
-    }
-
-    fn render_list(
-        &self,
-        books: &Books,
-        width: Pixels,
-        theme: &Theme,
-        window: &Window,
-    ) -> AnyElement {
-        let c = &theme.colors;
-        let m = &self.modality;
-        let file_column = width >= FILE_COLUMN_WORKSPACE;
-        let rows: Vec<_> = books
-            .result
-            .books
-            .iter()
-            .map(|&at| &books.index.books()[at])
-            .collect();
-        // Every row reserves the flag column when any row has a flag, so
-        // the file column stays aligned down the list.
-        let flagged = rows.iter().any(|book| flag(book.presence).is_some());
-        let title = TypeRole::Body.style();
-        let detail = TypeRole::Meta.style();
-        let items = rows.into_iter().enumerate().map(|(index, book)| {
-            let flag = flag(book.presence);
-            let file = SharedString::from(book.path.display().to_string());
-            let description: SharedString = [book.author.as_deref(), Some(&*file), flag]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(". ")
-                .into();
-            let author: SharedString = book
-                .author
-                .clone()
-                .map_or_else(|| "Unknown author".into(), SharedString::from);
-            div()
-                .id(("book", index))
-                .debug_selector(move || format!("book-{index}"))
-                .role(Role::ListItem)
-                .aria_label(SharedString::from(book.title.clone()))
-                .aria_description(description)
-                .flex()
-                .items_center()
-                .gap_4()
-                .h(rems(ROW_HEIGHT / 16.))
-                .px_6()
-                .border_b(ui::layout::BORDER)
-                .border_color(c.quiet_divider)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .typography(title, theme)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(if book.presence == Presence::Available {
-                                    c.text_strong
-                                } else {
-                                    c.muted
-                                })
-                                .child(SharedString::from(book.title.clone())),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .typography(detail, theme)
-                                .text_color(c.muted)
-                                .child(author),
-                        ),
-                )
-                .when(file_column, |row| {
-                    row.child(
-                        div()
-                            .flex_none()
-                            .w(rems(14.))
-                            .truncate()
-                            .typography(detail, theme)
-                            .text_color(c.muted)
-                            .child(file.clone()),
-                    )
-                })
-                .when(flagged, |row| {
-                    row.child(
-                        div()
-                            .flex_none()
-                            .w(rems(FLAG_COLUMN))
-                            .flex()
-                            .justify_end()
-                            .typography(detail, theme)
-                            .text_color(c.failure.text)
-                            .children(flag),
-                    )
-                })
-        });
-        let indicated = m.indicates(&self.focus.books, window);
-        ui::scroll_area(
-            div()
-                .id("library-list-region")
-                .debug_selector(|| "library-list-region".into())
-                .size_full()
-                .track_focus(&self.focus.books)
-                .border_1()
-                .border_color(if indicated {
-                    c.focus
-                } else {
-                    gpui::transparent_black()
-                }),
-            &self.books_scroll,
-            theme,
-            m,
-            div()
-                .id("library-list")
-                .role(Role::List)
-                .aria_label("Books")
-                .flex()
-                .flex_col()
-                .w_full()
-                .children(items),
+            &self.modality,
         )
         .into_any_element()
     }

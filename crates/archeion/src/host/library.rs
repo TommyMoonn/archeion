@@ -38,14 +38,16 @@ use domain::{
     archive_watch::ArchiveWatch,
     book_catalog::{BookCatalog, PublishError, Reconciliation},
     operation_targets::ArchiveTargets,
+    preferences::{BookView, PreferenceChange},
 };
 use gpui::{App, AppContext};
 use views::{
+    WindowKind,
     archive_manager::ActiveArchive,
-    library::{Freshness, Library, LibraryProblem},
+    library::{Freshness, Library, LibraryProblem, Presentation},
 };
 
-use super::{Host, archives::publish_active, quit_if_settled};
+use super::{Host, Services, archives::publish_active, quit_if_settled};
 
 #[cfg(test)]
 mod tests;
@@ -120,6 +122,94 @@ pub(super) struct Watching {
     /// The watch reported a change while the archive was not presented, so
     /// the snapshot a holder received may predate it.
     behind: bool,
+}
+
+/// The Books view the Library shows while it is being saved (SET-002).
+#[derive(Default)]
+pub(super) struct ViewChoice {
+    /// The latest choice, until it is saved or fails.
+    chosen: Option<BookView>,
+    /// A save is running; the latest choice is saved after it.
+    saving: bool,
+    /// The latest choice could not be saved.
+    unsaved: bool,
+}
+
+/// How the Library presents its books: the latest choice of view, else the
+/// saved one, at the saved card size.
+pub(super) fn presentation(services: &Services) -> Presentation {
+    Presentation {
+        view: services
+            .books_view
+            .chosen
+            .unwrap_or(services.preferences.books_view),
+        card_size: services.preferences.books_card_size,
+        unsaved: services.books_view.unsaved,
+    }
+}
+
+/// Shows `view` at once and saves it. Saves run one at a time, so the
+/// latest choice is the one saved last.
+pub(super) fn choose_view(view: BookView, cx: &mut App) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    services.books_view.chosen = Some(view);
+    services.books_view.unsaved = false;
+    publish_presentation(cx);
+    save_view(cx);
+}
+
+fn save_view(cx: &mut App) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    if services.books_view.saving {
+        return;
+    }
+    let saved = services.preferences.books_view;
+    let Some(view) = services.books_view.chosen.filter(|&view| view != saved) else {
+        services.books_view.chosen = None;
+        return;
+    };
+    services.books_view.saving = true;
+    let store = Arc::clone(&services.store);
+    let save = cx.background_spawn(async move { store.update(PreferenceChange::BooksView(view)) });
+    cx.spawn(async move |cx| {
+        let result = save.await;
+        cx.update(|cx| {
+            let Ok(services) = &mut cx.global_mut::<Host>().services else {
+                return;
+            };
+            let choice = &mut services.books_view;
+            choice.saving = false;
+            match result {
+                Ok(_) => services.preferences.books_view = view,
+                // The saved view returns, unless a later choice is waiting.
+                Err(error) => {
+                    eprintln!("Could not save the Library view: {error}");
+                    if choice.chosen == Some(view) {
+                        choice.chosen = None;
+                        choice.unsaved = true;
+                    }
+                }
+            }
+            save_view(cx);
+            publish_presentation(cx);
+        });
+    })
+    .detach();
+}
+
+fn publish_presentation(cx: &mut App) {
+    let host = cx.global::<Host>();
+    let Ok(services) = &host.services else {
+        return;
+    };
+    let presentation = presentation(services);
+    if let Some(main) = host.windows.get(&WindowKind::Main).copied() {
+        let _ = main.update(cx, |view, _, cx| view.set_presentation(presentation, cx));
+    }
 }
 
 /// Whether the presented snapshot still follows the archive's folder

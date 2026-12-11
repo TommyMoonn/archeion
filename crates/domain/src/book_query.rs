@@ -28,6 +28,7 @@ mod text;
 #[cfg(test)]
 mod tests;
 
+pub use text::local_date;
 use text::{Folded, sort_key};
 
 /// Whether a book's file can be used now.
@@ -77,7 +78,18 @@ pub struct BookRecord {
     /// When the archive first listed the book, as UTC Unix epoch
     /// milliseconds.
     pub added_at_ms: u64,
+    /// The file as the snapshot found it; `None` for an absent book.
+    pub source: Option<SourceFile>,
     pub facts: BookFacts,
+}
+
+/// The revision of a book's file that a snapshot found, which derived data
+/// such as its cover follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SourceFile {
+    pub bytes: u64,
+    /// Last write time as a Windows FILETIME.
+    pub modified: i64,
 }
 
 /// A book as a collection presents it.
@@ -92,6 +104,7 @@ pub struct IndexedBook {
     pub author: Option<String>,
     pub metadata: SourceMetadata,
     pub added_at_ms: u64,
+    pub source: Option<SourceFile>,
     pub facts: BookFacts,
     search: SearchFields,
     title_key: Box<[u8]>,
@@ -182,6 +195,7 @@ impl IndexedBook {
             presence: book.presence,
             metadata: book.metadata,
             added_at_ms: book.added_at_ms,
+            source: book.source,
             facts: book.facts,
         }
     }
@@ -362,6 +376,10 @@ impl BookIndex {
                     presence,
                     metadata,
                     added_at_ms: book.added_at_ms,
+                    source: Some(SourceFile {
+                        bytes: scanned.bytes,
+                        modified: scanned.modified,
+                    }),
                 }
             });
         let absent = snapshot.absent.iter().map(|absent| BookRecord {
@@ -378,6 +396,7 @@ impl BookIndex {
                 ..SourceMetadata::default()
             },
             added_at_ms: absent.book.added_at_ms,
+            source: None,
         });
         Self::new(present.chain(absent))
     }

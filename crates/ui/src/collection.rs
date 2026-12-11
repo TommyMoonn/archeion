@@ -1,0 +1,104 @@
+//! Items of a collection, such as books in a grid or list (CMP-036,
+//! A11Y-012), with the shared selection mark and cover artwork decoding.
+
+use gpui::{
+    Div, ParentElement, Pixels, RenderImage, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+};
+use image::{Frame, ImageFormat};
+
+use crate::{
+    Control, FocusModality, IconRole, Theme,
+    controls::{Ring, base, focus_ring},
+    icon,
+    layout::{BORDER, radius, reference},
+    tooltip::Hint,
+};
+
+/// One item of a collection: a single focus target for the whole item, so
+/// the keyboard reaches each one, with its name and description for
+/// assistive technology. The caller composes its content; an interactive
+/// child keeps its own target. `clipped` is the full text the item shows
+/// clipped, which becomes its tooltip (CMP-023); pass none while everything
+/// fits. `description` is the item's own, such as its author and status.
+/// Selection is exposed as a state and shown by the caller with
+/// [`selection_mark`], so it never changes the item's geometry.
+#[allow(clippy::too_many_arguments)]
+pub fn collection_item(
+    control: Control,
+    description: Option<SharedString>,
+    selected: bool,
+    clipped: Vec<SharedString>,
+    ring: Pixels,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+) -> Stateful<Div> {
+    let hint = if clipped.is_empty() {
+        Hint::Reason
+    } else {
+        Hint::Clipped(clipped)
+    };
+    let base = base(
+        control,
+        Role::ListItem,
+        true,
+        hint,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    base.element
+        .when_some(description, |item, description| {
+            item.aria_description(description)
+        })
+        .aria_selected(selected)
+        .when(base.indicated, |item| {
+            item.child(focus_ring(Ring::Outside, theme.colors.focus).rounded(ring))
+        })
+}
+
+/// The shared mark of a selected item, in the item's top-leading corner or
+/// at the trailing edge of a row. It is decorative: the item exposes its
+/// selection.
+pub fn selection_mark(selected: bool, theme: &Theme) -> Div {
+    let c = &theme.colors;
+    let (line, fill) = if selected {
+        (c.accent, c.accent)
+    } else {
+        (c.box_line, c.box_fill)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(reference(30.))
+        .rounded(radius::CONTROL)
+        .border(BORDER)
+        .border_color(line)
+        .bg(fill)
+        .when(selected, |mark| {
+            mark.child(
+                icon(IconRole::Check, theme)
+                    .size(reference(14.))
+                    .text_color(c.on_accent),
+            )
+        })
+}
+
+/// Decodes PNG artwork, such as a cover thumbnail, into the BGRA frame GPUI
+/// draws. Run it away from the UI thread. `None` when it does not decode.
+pub fn png_image(bytes: &[u8]) -> Option<RenderImage> {
+    let mut rgba = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(RenderImage::new(vec![Frame::new(rgba)]))
+}
+
+#[cfg(test)]
+mod tests;

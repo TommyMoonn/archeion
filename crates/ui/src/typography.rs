@@ -97,6 +97,50 @@ impl Extent {
         width > available + px(0.5)
     }
 
+    /// Whether `text` in `style`, wrapped to the width the text was last laid
+    /// out at, needs more than `lines` lines, as for a title clamped to two.
+    /// Before the first layout nothing counts as clipped.
+    pub fn clips_lines(
+        &self,
+        text: &str,
+        lines: usize,
+        style: TypeStyle,
+        theme: &Theme,
+        window: &Window,
+    ) -> bool {
+        let available = self.0.get();
+        if available <= Pixels::ZERO {
+            return false;
+        }
+        let mut font = gpui::font(style.font.family(theme));
+        font.weight = style.weight;
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let size = style.size.to_pixels(window.rem_size());
+        window
+            .text_system()
+            .shape_text(
+                SharedString::from(text.to_owned()),
+                size,
+                &[run],
+                Some(available),
+                None,
+            )
+            .is_ok_and(|shaped| {
+                shaped
+                    .iter()
+                    .map(|line| line.wrap_boundaries().len() + 1)
+                    .sum::<usize>()
+                    > lines
+            })
+    }
+
     /// Records the width `line` is laid out at, and draws the window again
     /// when it changes, so [`Self::clips`] follows resizing and text scaling.
     pub fn track<E: ParentElement + Styled>(&self, line: E) -> E {

@@ -19,6 +19,7 @@ fn book(n: usize, path: &str, title: Option<&str>, author: Option<&str>) -> Book
             ..SourceMetadata::default()
         },
         added_at_ms: 0,
+        source: None,
         facts: BookFacts::default(),
     }
 }
@@ -40,6 +41,14 @@ fn titles(index: &BookIndex, query: &BookQuery) -> Vec<String> {
         .iter()
         .map(|&at| index.books()[at].title.clone())
         .collect()
+}
+
+#[test]
+fn added_dates_use_the_local_calendar_and_reject_out_of_range_times() {
+    // 1971-07-01 12:00 UTC is the same date in every time zone's year.
+    let date = super::local_date(46_872_000_000).unwrap();
+    assert!(date.contains("71"), "{date}");
+    assert_eq!(super::local_date(u64::MAX), None);
 }
 
 #[test]

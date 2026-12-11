@@ -44,6 +44,7 @@ struct Services {
     store: Arc<PreferencesStore>,
     preferences: Preferences,
     archives: archives::Archives,
+    books_view: library::ViewChoice,
 }
 
 struct Host {
@@ -132,6 +133,7 @@ pub(crate) fn run(
                 store: Arc::new(store),
                 preferences,
                 archives,
+                books_view: library::ViewChoice::default(),
             })
         });
         cx.on_window_closed(window_closed).detach();
@@ -740,10 +742,12 @@ fn window_content(kind: WindowKind, host: &Host) -> WindowContent {
         WindowKind::Main => WindowContent::Library {
             archive: archives::presented(&services.archives),
             freshness: library::freshness(&services.archives),
+            presentation: library::presentation(services),
             actions: LibraryActions {
                 open: request_window,
                 retry: library::retry,
                 rescan: library::rescan,
+                choose_view: library::choose_view,
             },
         },
         WindowKind::Settings => WindowContent::Settings(SettingsContent {

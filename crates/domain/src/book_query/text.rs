@@ -196,3 +196,54 @@ pub(super) fn sort_key(value: &str) -> Box<[u8]> {
 fn ordinal_key(value: &str) -> Box<[u8]> {
     value.to_lowercase().into_bytes().into_boxed_slice()
 }
+
+/// `epoch_ms`, UTC Unix epoch milliseconds, as a date in the user's time
+/// zone and short date format. `None` when Windows cannot convert it.
+pub fn local_date(epoch_ms: u64) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::{FILETIME, SYSTEMTIME},
+        Globalization::{DATE_SHORTDATE, GetDateFormatEx},
+        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+    };
+    /// 100-nanosecond intervals from 1601 to the Unix epoch.
+    const UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+    let ticks = epoch_ms.checked_mul(10_000)?.checked_add(UNIX_EPOCH)?;
+    let file_time = FILETIME {
+        // The low and high halves of the 64-bit tick count.
+        #[allow(clippy::cast_possible_truncation)]
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: u32::try_from(ticks >> 32).ok()?,
+    };
+    // SAFETY: Each pointer refers to a live local of the documented type.
+    let local = unsafe {
+        let mut utc = std::mem::zeroed::<SYSTEMTIME>();
+        let mut local = std::mem::zeroed::<SYSTEMTIME>();
+        if FileTimeToSystemTime(&file_time, &mut utc) == 0
+            || SystemTimeToTzSpecificLocalTime(ptr::null(), &utc, &mut local) == 0
+        {
+            return None;
+        }
+        local
+    };
+    let format = |buffer: *mut u16, length: i32| {
+        // SAFETY: `local` is a valid date and `buffer` holds `length` units,
+        // or is null with a zero length to ask for the length.
+        unsafe {
+            GetDateFormatEx(
+                ptr::null(),
+                DATE_SHORTDATE,
+                &local,
+                ptr::null(),
+                buffer,
+                length,
+                ptr::null(),
+            )
+        }
+    };
+    let length = format(ptr::null_mut(), 0);
+    let mut wide = vec![0u16; usize::try_from(length).ok().filter(|&length| length > 0)?];
+    let written = usize::try_from(format(wide.as_mut_ptr(), length)).ok()?;
+    // The count includes the terminating null.
+    wide.truncate(written.checked_sub(1)?);
+    String::from_utf16(&wide).ok()
+}

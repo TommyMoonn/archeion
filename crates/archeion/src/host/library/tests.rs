@@ -33,6 +33,7 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             preferences: store.read().unwrap(),
             store,
             archives,
+            books_view: ViewChoice::default(),
         }),
         windows: HashMap::new(),
         opening: HashSet::new(),
@@ -165,10 +166,12 @@ fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowH
             WindowContent::Library {
                 archive: Some((active.clone(), Library::Pending)),
                 freshness: Freshness::Current,
+                presentation: presentation(cx.global::<Host>().services.as_ref().unwrap()),
                 actions: views::library::LibraryActions {
                     open: |_, _, _| false,
                     retry,
                     rescan,
+                    choose_view,
                 },
             },
             |_, _, _| false,
@@ -500,4 +503,63 @@ fn a_pending_library_window_is_reused_and_keeps_archeion_open(cx: &mut TestAppCo
         assert!(host.windows.contains_key(&WindowKind::Main));
         assert!(!host.exiting);
     });
+}
+
+fn shown_view(cx: &TestAppContext) -> Presentation {
+    cx.read_global(|host: &Host, _| presentation(host.services.as_ref().unwrap()))
+}
+
+/// A chosen view shows at once and the latest of several quick choices is
+/// the one saved. A save that fails brings back the saved view and says so
+/// until the next choice (LIB-006, SET-002, ST-014).
+#[gpui::test]
+fn the_books_view_shows_at_once_saves_the_latest_choice_and_reports_a_failure(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    archive(cx, root.path());
+    let saved = |cx: &TestAppContext| {
+        cx.read_global(|host: &Host, _| {
+            host.services
+                .as_ref()
+                .unwrap()
+                .store
+                .read()
+                .unwrap()
+                .books_view
+        })
+    };
+    assert_eq!(shown_view(cx).view, BookView::Grid);
+    cx.update(|cx| {
+        choose_view(BookView::List, cx);
+        choose_view(BookView::Grid, cx);
+    });
+    // List is being written when Grid is chosen; Grid is written after it.
+    assert_eq!(shown_view(cx).view, BookView::Grid);
+    cx.run_until_parked();
+    assert_eq!(saved(cx), BookView::Grid);
+    assert!(!shown_view(cx).unsaved);
+
+    let file = root
+        .path()
+        .join(Installation::Development.identity())
+        .join("data/records/preferences.json");
+    let mut permissions = fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions.clone()).unwrap();
+    cx.update(|cx| choose_view(BookView::List, cx));
+    assert_eq!(shown_view(cx).view, BookView::List);
+    cx.run_until_parked();
+    let failed = shown_view(cx);
+    assert_eq!((failed.view, failed.unsaved), (BookView::Grid, true));
+    assert_eq!(saved(cx), BookView::Grid);
+
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&file, permissions).unwrap();
+    cx.update(|cx| choose_view(BookView::List, cx));
+    cx.run_until_parked();
+    let retried = shown_view(cx);
+    assert_eq!((retried.view, retried.unsaved), (BookView::List, false));
+    assert_eq!(saved(cx), BookView::List);
 }

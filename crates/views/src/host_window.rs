@@ -8,7 +8,7 @@ use ui::{FocusModality, Scroll, Typography};
 use crate::{
     archive_manager::{ActiveArchive, ArchiveManager, ArchiveStore},
     commands::{Dispatch, dispatch_commands},
-    library::{Freshness, Library, LibraryActions, LibraryView},
+    library::{Freshness, Library, LibraryActions, LibraryView, Presentation},
 };
 
 mod about;
@@ -42,6 +42,7 @@ pub enum WindowContent {
     Library {
         archive: Option<(ActiveArchive, Library)>,
         freshness: Freshness,
+        presentation: Presentation,
         actions: LibraryActions,
     },
     /// Main when the preferences could not be loaded.
@@ -114,10 +115,19 @@ impl HostWindow {
             WindowContent::Library {
                 archive,
                 freshness,
+                presentation,
                 actions,
-            } => Body::Library(
-                cx.new(|cx| LibraryView::new(archive, freshness, actions, &modality, window, cx)),
-            ),
+            } => Body::Library(cx.new(|cx| {
+                LibraryView::new(
+                    archive,
+                    freshness,
+                    presentation,
+                    actions,
+                    &modality,
+                    window,
+                    cx,
+                )
+            })),
             WindowContent::StartupFailed => Body::StartupFailed,
             WindowContent::ArchiveManager(store) => {
                 Body::ArchiveManager(cx.new(|cx| ArchiveManager::new(store, &modality, window, cx)))
@@ -164,6 +174,13 @@ impl HostWindow {
             library.update(cx, |library, cx| {
                 library.set_archive(presented, freshness, cx)
             });
+        }
+    }
+
+    /// Presents the Books collection as the saved preferences say.
+    pub fn set_presentation(&mut self, presentation: Presentation, cx: &mut Context<Self>) {
+        if let Body::Library(library) = &self.body {
+            library.update(cx, |library, cx| library.set_presentation(presentation, cx));
         }
     }
 

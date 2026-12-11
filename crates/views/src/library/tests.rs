@@ -81,6 +81,23 @@ struct Opened(Vec<WindowKind>);
 
 impl Global for Opened {}
 
+/// The views chosen in the Library, in order.
+#[derive(Default)]
+struct Chosen(Vec<BookView>);
+
+impl Global for Chosen {}
+
+const GRID: Presentation = Presentation {
+    view: BookView::Grid,
+    card_size: CardSize::Medium,
+    unsaved: false,
+};
+
+const LIST: Presentation = Presentation {
+    view: BookView::List,
+    ..GRID
+};
+
 const ACTIONS: LibraryActions = LibraryActions {
     open: |kind, _, cx| {
         cx.global_mut::<Opened>().0.push(kind);
@@ -88,6 +105,7 @@ const ACTIONS: LibraryActions = LibraryActions {
     },
     retry: |_, _| {},
     rescan: |_, _| {},
+    choose_view: |view, cx| cx.global_mut::<Chosen>().0.push(view),
 };
 
 const MAIN: ui::Caption = ui::Caption {
@@ -116,13 +134,23 @@ fn library(
     cx: &mut TestAppContext,
     archive: Option<(ActiveArchive, Library)>,
 ) -> (WindowHandle<HostWindow>, VisualTestContext) {
+    presented_library(cx, archive, GRID)
+}
+
+fn presented_library(
+    cx: &mut TestAppContext,
+    archive: Option<(ActiveArchive, Library)>,
+    presentation: Presentation,
+) -> (WindowHandle<HostWindow>, VisualTestContext) {
     crate::tests::prepare(cx);
     cx.set_global(Opened::default());
+    cx.set_global(Chosen::default());
     let window = cx.add_window(|window, cx| {
         HostWindow::new(
             WindowContent::Library {
                 archive,
                 freshness: Freshness::Current,
+                presentation,
                 actions: ACTIONS,
             },
             |_, _, _| false,
@@ -182,7 +210,8 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
             None,
         );
     }
-    let (window, mut input) = library(cx, Some((archive.clone(), Library::Pending)));
+    let (window, mut input) =
+        presented_library(cx, Some((archive.clone(), Library::Pending)), LIST);
     input.simulate_resize(size(px(900.), px(600.)));
     let header = bounds(&mut input, "library-header");
     let rescan = bounds(&mut input, "rescan-library");
@@ -214,12 +243,13 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
     );
 
     // Scroll the list, then refresh the same archive.
+    let pitch = bounds(&mut input, "book-1").top() - first.top();
     let list = bounds(&mut input, "library-list-region");
     input.simulate_click(list.center(), gpui::Modifiers::none());
     crate::tests::press(&mut input, "pagedown");
     let scrolled = bounds(&mut input, "book-10");
     assert!(
-        scrolled.top() < first.top() + px(10. * ROW_HEIGHT),
+        scrolled.top() < first.top() + pitch * 10.,
         "the list scrolled"
     );
     present(window, &archive, &mut input);
@@ -608,5 +638,300 @@ fn a_switch_retains_nothing_and_a_refresh_keeps_the_last_result(cx: &mut TestApp
         assert!(pending);
         input.run_until_parked();
         assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    }
+}
+
+/// Presents an archive of `count` unreadable books with long file names.
+fn many_books(
+    cx: &mut TestAppContext,
+    count: usize,
+    presentation: Presentation,
+) -> (
+    tempfile::TempDir,
+    WindowHandle<HostWindow>,
+    VisualTestContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    for index in 0..count {
+        add(
+            &archive.root,
+            &format!("{index:04} {}.epub", "Long title ".repeat(index % 4 * 3)),
+            None,
+        );
+    }
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (window, input) = presented_library(cx, Some((archive, ready)), presentation);
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.run_until_parked();
+    (root, window, input)
+}
+
+fn drawn(input: &mut VisualTestContext, count: usize) -> Vec<usize> {
+    input.run_until_parked();
+    (0..count)
+        .filter(|at| {
+            let selector: &'static str = format!("book-{at}").leak();
+            input.debug_bounds(selector).is_some()
+        })
+        .collect()
+}
+
+fn library_view(
+    window: WindowHandle<HostWindow>,
+    input: &mut VisualTestContext,
+) -> Entity<LibraryView> {
+    window
+        .update(input, |host, _, _| host.library().unwrap().clone())
+        .unwrap()
+}
+
+/// A large collection draws only the books in and near the view, in Grid
+/// and List, while its count names every book. Moving to the end and back
+/// draws the books there, and the items kept for focus and measurement
+/// stay bounded (DLIB-008, LIB-005, QLT-013, FE-008).
+#[gpui::test]
+fn a_large_collection_draws_only_the_books_near_the_view(cx: &mut TestAppContext) {
+    let count = 400;
+    for presentation in [GRID, LIST] {
+        let (_root, window, mut input) = many_books(cx, count, presentation);
+        assert_eq!(shown(window, &mut input), Some(count));
+        let label = window
+            .update(&mut input, |host, _, cx| {
+                host.library()
+                    .unwrap()
+                    .read(cx)
+                    .shown_books()
+                    .map(|books| counted(books.result.books.len()))
+            })
+            .unwrap();
+        assert_eq!(label.as_deref(), Some("400 books"));
+        let first = drawn(&mut input, count);
+        assert_eq!(first.first(), Some(&0));
+        assert!(first.len() < 80, "{} drawn", first.len());
+
+        let book = bounds(&mut input, "book-0");
+        input.simulate_click(book.center(), gpui::Modifiers::none());
+        crate::tests::press(&mut input, "end");
+        let end = drawn(&mut input, count);
+        assert_eq!(end.last(), Some(&(count - 1)), "{presentation:?}");
+        // The focused first book stays drawn where it is, alone.
+        assert!(!end.contains(&1) && end.len() < 80);
+        crate::tests::press(&mut input, "home");
+        assert_eq!(drawn(&mut input, count).first(), Some(&0));
+        let view = library_view(window, &mut input);
+        let kept = input.update(|_, cx| view.read(cx).items.len());
+        assert!(kept < 80, "{kept} items kept");
+    }
+}
+
+/// Changing between Grid and List, or the card size, keeps the first book
+/// in view in view, and the choice goes to the host to save (LIB-006,
+/// LAY-015).
+#[gpui::test]
+fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
+    let count = 400;
+    let (_root, window, mut input) = many_books(cx, count, GRID);
+    let book = bounds(&mut input, "book-0");
+    input.simulate_click(book.center(), gpui::Modifiers::none());
+    crate::tests::press(&mut input, "pagedown pagedown pagedown");
+    let view = library_view(window, &mut input);
+    let anchored = |input: &mut VisualTestContext| {
+        input.update(|_, cx| {
+            let view = view.read(cx);
+            let books = view.shown_books().unwrap();
+            let first = view.anchor.as_ref().unwrap().first.clone().unwrap();
+            books
+                .result
+                .books
+                .iter()
+                .position(|&at| books.index.books()[at].id == first)
+                .unwrap()
+        })
+    };
+    let first = anchored(&mut input);
+    assert!(first > 0);
+    let region = bounds(&mut input, "library-list-region");
+    for presentation in [
+        LIST,
+        Presentation {
+            card_size: CardSize::Small,
+            ..GRID
+        },
+        Presentation {
+            card_size: CardSize::Large,
+            ..GRID
+        },
+    ] {
+        window
+            .update(&mut input, |host, _, cx| {
+                host.set_presentation(presentation, cx)
+            })
+            .unwrap();
+        input.run_until_parked();
+        let selector: &'static str = format!("book-{first}").leak();
+        let kept = bounds(&mut input, selector);
+        assert!(
+            kept.top() >= region.top() && kept.top() < region.top() + px(40.),
+            "{presentation:?}: {kept:?} in {region:?}"
+        );
+    }
+
+    // The view control asks the host, which presents the saved result.
+    let control = bounds(&mut input, "library-view");
+    let list = gpui::point(control.right() - px(12.), control.center().y);
+    input.simulate_click(list, gpui::Modifiers::none());
+    input.run_until_parked();
+    assert_eq!(
+        input.update(|_, cx| cx.global::<Chosen>().0.clone()),
+        [BookView::List]
+    );
+}
+
+/// At every card size and in List, books with long or short titles keep one
+/// item geometry, and selecting a book moves no item (DLIB-007, DLIB-012,
+/// DSN-004).
+#[gpui::test]
+fn items_keep_one_geometry_whatever_their_content_or_selection(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = many_books(cx, 12, GRID);
+    let view = library_view(window, &mut input);
+    for presentation in [
+        GRID,
+        Presentation {
+            card_size: CardSize::Small,
+            ..GRID
+        },
+        Presentation {
+            card_size: CardSize::Large,
+            ..GRID
+        },
+        LIST,
+    ] {
+        window
+            .update(&mut input, |host, _, cx| {
+                host.set_presentation(presentation, cx)
+            })
+            .unwrap();
+        let items = |input: &mut VisualTestContext| {
+            drawn(input, 12)
+                .into_iter()
+                .map(|at| bounds(input, format!("book-{at}").leak()))
+                .collect::<Vec<_>>()
+        };
+        let before = items(&mut input);
+        assert!(before.len() >= 3);
+        assert!(
+            before
+                .iter()
+                .all(|item| item.size.height == before[0].size.height)
+        );
+        assert!(
+            before
+                .iter()
+                .all(|item| item.size.width == before[0].size.width)
+        );
+        let first_id = input.update(|_, cx| {
+            let books = view.read(cx).shown_books().unwrap();
+            books.index.books()[books.result.books[0]].id.clone()
+        });
+        input.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.selected.insert(first_id.clone());
+                cx.notify();
+            })
+        });
+        assert_eq!(items(&mut input), before, "{presentation:?}");
+        input.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.selected.clear();
+                cx.notify();
+            })
+        });
+    }
+}
+
+/// The same archive found at another folder is another collection: it
+/// starts at its top (G.14 F8).
+#[gpui::test]
+fn the_same_archive_at_another_folder_starts_at_its_top(cx: &mut TestAppContext) {
+    let (root, window, mut input) = many_books(cx, 60, LIST);
+    let book = bounds(&mut input, "book-0");
+    input.simulate_click(book.center(), gpui::Modifiers::none());
+    crate::tests::press(&mut input, "pagedown");
+    let view = library_view(window, &mut input);
+    assert!(input.update(|_, cx| view.read(cx).books_scroll.offset()) > px(0.));
+    let archive = input.update(|_, cx| view.read(cx).presented.as_ref().unwrap().archive.clone());
+    let moved = root.path().join("Moved");
+    fs::rename(&archive.root, &moved).unwrap();
+    let relocated = ActiveArchive {
+        root: moved.clone(),
+        path: moved.clone(),
+        ..archive
+    };
+    let ready = Library::Ready(reconcile(&moved));
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_archive(Some((relocated, ready)), Freshness::Current, cx)
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_eq!(
+        input.update(|_, cx| view.read(cx).books_scroll.offset()),
+        px(0.)
+    );
+    assert_eq!(bounds(&mut input, "book-0"), book);
+}
+
+/// A narrower result found deep in a long collection shows at once: it is
+/// drawn at its own top, not left blank below its end until the next input.
+#[gpui::test]
+fn a_short_result_deep_in_a_long_collection_is_drawn(cx: &mut TestAppContext) {
+    let count = 400;
+    let (_root, window, mut input) = many_books(cx, count, GRID);
+    let book = bounds(&mut input, "book-0");
+    input.simulate_click(book.center(), gpui::Modifiers::none());
+    crate::tests::press(&mut input, "end");
+    assert!(drawn(&mut input, count).contains(&(count - 1)));
+    let field = bounds(&mut input, "library-search");
+    input.simulate_click(field.center(), gpui::Modifiers::none());
+    input.simulate_input("0397");
+    input.run_until_parked();
+    assert_eq!(shown(window, &mut input), Some(1));
+    assert_eq!(drawn(&mut input, count), [0]);
+}
+
+/// The cost of drawing the collection while it scrolls, at the reference
+/// collection sizes, in Grid and List: each sample scrolls a third of a
+/// view and draws one frame. Run with
+/// `cargo test --locked -p views --release --lib measures_collection_frames -- --ignored --nocapture`.
+#[gpui::test]
+#[ignore = "measurement; reports timings without enforcing them"]
+fn measures_collection_frames(cx: &mut TestAppContext) {
+    for count in [500, 2_000, 10_000] {
+        for presentation in [GRID, LIST] {
+            let (_root, window, mut input) = many_books(cx, count, presentation);
+            let view = library_view(window, &mut input);
+            let step = px(800. / 3.);
+            let mut frames: Vec<f64> = (1..=120)
+                .map(|at| {
+                    let start = std::time::Instant::now();
+                    input.update(|window, cx| {
+                        view.read(cx).books_scroll.scroll_to(step * at as f32);
+                        window.refresh();
+                    });
+                    input.run_until_parked();
+                    start.elapsed().as_secs_f64() * 1000.
+                })
+                .collect();
+            frames.sort_by(f64::total_cmp);
+            let kept = input.update(|_, cx| view.read(cx).items.len());
+            eprintln!(
+                "{count} books, {:?}: frame median {:.2} ms, p95 {:.2} ms, max {:.2} ms; items kept {kept}",
+                presentation.view,
+                frames[frames.len() / 2],
+                frames[frames.len() * 95 / 100],
+                frames[frames.len() - 1],
+            );
+        }
     }
 }

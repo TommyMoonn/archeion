@@ -1,0 +1,855 @@
+//! The Books collection in Grid and List: stable identity cards and rows,
+//! drawn only for the part of the collection in and near view (LIB-004,
+//! LIB-006, DLIB-007, DLIB-008, QLT-013).
+//!
+//! Every item of one layout has the same size, so the collection's extent,
+//! the rows in view and the position of any book follow from the layout and
+//! the scroll offset alone. The count and the scroll extent describe the
+//! whole result; only the drawn rows exist as elements. Items keep their
+//! focus and text measurements by book identity, never by position.
+
+use std::{ops::Range, sync::Arc};
+
+use domain::{
+    book_query::{IndexedBook, Presence, local_date},
+    preferences::{BookView, CardSize},
+};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, Pixels, Role, SharedString, Size, StatefulInteractiveElement, Styled,
+    StyledImage, Window, div, img, prelude::FluentBuilder, px, relative, rems, size,
+};
+use ui::{
+    Availability, Control, IconRole, Theme, TypeRole, TypeStyle, Typography, layout::Density,
+};
+
+use super::{Books, LibraryView, covers::Shown, flag};
+
+/// The reference minimum width of a grid card at each size.
+fn card_min(size: CardSize) -> f32 {
+    match size {
+        CardSize::Small => 120.,
+        CardSize::Medium => 150.,
+        CardSize::Large => 190.,
+    }
+}
+
+/// The text block under a card's cover: two title lines and an author line.
+const CARD_COPY: f32 = 78.;
+const CARD_COPY_TOP: f32 = 13.;
+/// Space between a card's title and author, and a row's title and author.
+const COPY_GAP: f32 = 5.;
+/// Collection text uses a tighter line than ordinary body text.
+const COPY_LINE: f32 = 1.4;
+const ROW_COVER: f32 = 42.;
+const ROW_INSET_BLOCK: f32 = 9.;
+const ROW_INSET_INLINE: f32 = 10.;
+const ROW_GAP: f32 = 16.;
+/// The trailing area of a row that holds its selection mark.
+const ROW_ACTIONS: f32 = 30.;
+const ROW_TITLE_MIN: f32 = 180.;
+const ROW_FILE_MIN: f32 = 150.;
+/// The added-date column, wide and when the row drops its file column.
+const ROW_DATE: f32 = 120.;
+const ROW_DATE_STACKED: f32 = 110.;
+/// The inset of a card's overlays from its cover edge.
+const OVERLAY_INSET: f32 = 8.;
+const PROGRESS_HEIGHT: f32 = 22.;
+/// The window widths at or below which a row drops its file column, then
+/// its date (the reference's stacked and narrow viewports).
+pub(super) const STACKED_ROWS: Pixels = px(1100.);
+pub(super) const NARROW_ROWS: Pixels = px(820.);
+
+fn reference(pixels: f32, rem: Pixels) -> Pixels {
+    rems(pixels / 16.).to_pixels(rem)
+}
+
+/// How the collection lays out at its width, presentation and density.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Layout {
+    pub mode: BookView,
+    /// Items in each row: one in List.
+    pub columns: usize,
+    pub item: Size<Pixels>,
+    /// The space between columns and between rows.
+    pub gap: Size<Pixels>,
+    /// The space above the first row and below the last.
+    pub top: Pixels,
+    pub bottom: Pixels,
+}
+
+impl Layout {
+    /// The layout of items across `width`, at the root text size `rem`. A
+    /// grid fits as many columns of at least the card size as the width
+    /// holds, and shares the rest among them, so cards stay proportional
+    /// and never narrower than their size (LAY-014, DLIB-008).
+    pub fn new(
+        mode: BookView,
+        card_size: CardSize,
+        width: Pixels,
+        density: Density,
+        rem: Pixels,
+    ) -> Self {
+        let compact = density == Density::Compact;
+        let top = density.content_inset().to_pixels(rem);
+        match mode {
+            BookView::Grid => {
+                let gap = size(
+                    reference(if compact { 18. } else { 20. }, rem),
+                    reference(if compact { 22. } else { 28. }, rem),
+                );
+                let min = reference(card_min(card_size), rem);
+                let fits = ((width + gap.width) / (min + gap.width)).floor();
+                // At least one column; the count is small and non-negative.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let columns = fits.max(1.) as usize;
+                #[allow(clippy::cast_precision_loss)]
+                let card = ((width - gap.width * (columns as f32 - 1.)) / columns as f32).max(min);
+                Self {
+                    mode,
+                    columns,
+                    item: size(card, card * 1.5 + reference(CARD_COPY, rem)),
+                    gap,
+                    top,
+                    bottom: reference(if compact { 28. } else { 32. }, rem),
+                }
+            }
+            BookView::List => Self {
+                mode,
+                columns: 1,
+                item: size(
+                    width,
+                    reference(ROW_COVER * 1.5 + ROW_INSET_BLOCK * 2., rem) + ui::layout::BORDER,
+                ),
+                gap: size(Pixels::ZERO, Pixels::ZERO),
+                top,
+                bottom: reference(40., rem),
+            },
+        }
+    }
+
+    /// The distance from one row's top to the next.
+    fn pitch(&self) -> Pixels {
+        self.item.height + self.gap.height
+    }
+
+    /// The width of a full row of items.
+    pub fn span(&self) -> Pixels {
+        #[allow(clippy::cast_precision_loss)]
+        let columns = self.columns as f32;
+        self.item.width * columns + self.gap.width * (columns - 1.)
+    }
+
+    pub fn rows(&self, count: usize) -> usize {
+        count.div_ceil(self.columns)
+    }
+
+    /// The top of `row` within the collection.
+    pub fn row_top(&self, row: usize) -> Pixels {
+        #[allow(clippy::cast_precision_loss)]
+        let row = row as f32;
+        self.top + self.pitch() * row
+    }
+
+    /// The height of the whole collection of `count` items.
+    pub fn extent(&self, count: usize) -> Pixels {
+        match self.rows(count) {
+            0 => Pixels::ZERO,
+            rows => self.row_top(rows) - self.gap.height + self.bottom,
+        }
+    }
+
+    /// The row at `offset` below the collection's top.
+    pub fn row_at(&self, offset: Pixels) -> usize {
+        // Non-negative and within the collection's row count by the clamp.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let row = ((offset - self.top) / self.pitch()).floor().max(0.) as usize;
+        row
+    }
+
+    /// The furthest the collection of `count` items scrolls in a `viewport`
+    /// that high.
+    pub fn max_offset(&self, count: usize, viewport: Pixels) -> Pixels {
+        (self.extent(count) - viewport).max(Pixels::ZERO)
+    }
+
+    /// The rows to draw for a `viewport` high scrolled to `offset`: those in
+    /// view and half a view beyond each edge, so a scroll or a keyboard
+    /// focus move finds its neighbors drawn (QLT-013).
+    pub fn drawn(&self, count: usize, offset: Pixels, viewport: Pixels) -> Range<usize> {
+        let rows = self.rows(count);
+        let overscan = viewport / 2.;
+        let first = self.row_at(offset - overscan).min(rows);
+        let last = (self.row_at(offset + viewport + overscan) + 1).min(rows);
+        first..last
+    }
+}
+
+/// Where the collection keeps its place when its layout changes: the first
+/// book in view, by identity, or the top.
+pub(super) struct Anchor {
+    books: Arc<Books>,
+    layout: Layout,
+    /// Where the collection was scrolled when the anchor was taken.
+    offset: Pixels,
+    pub(super) first: Option<domain::book_catalog::BookId>,
+}
+
+/// The reading progress a book shows, as a whole percent: none for an
+/// unread book, never a fabricated zero, and at least 1 once started
+/// (LIB-016).
+pub(super) fn progress_percent(book: &IndexedBook) -> Option<u16> {
+    let basis_points = book.facts.status.displayed_progress()?.basis_points();
+    Some(basis_points.div_ceil(100).clamp(1, 100))
+}
+
+impl LibraryView {
+    /// The collection of `books`, laid out across `width`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_collection(
+        &mut self,
+        books: &Arc<Books>,
+        width: Pixels,
+        window_width: Pixels,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rem = window.rem_size();
+        let inset = super::HEADER_INSET;
+        let layout = Layout::new(
+            self.presentation.view,
+            self.presentation.card_size,
+            (width - inset * 2.).max(px(1.)),
+            theme.density,
+            rem,
+        );
+        let positions = &books.result.books;
+        let count = positions.len();
+        let measured = self.books_scroll.viewport().size.height;
+        let viewport = if measured > Pixels::ZERO {
+            measured
+        } else {
+            window.viewport_size().height
+        };
+        // Layout clamps the scroll only after this frame draws, so a shorter
+        // result or a new layout drawn at the old offset would show nothing.
+        let offset = self
+            .anchored_offset(books, &layout)
+            .min(layout.max_offset(count, viewport));
+        if offset != self.books_scroll.offset() {
+            self.books_scroll.scroll_to(offset);
+        }
+        let drawn = layout.drawn(count, offset, viewport);
+        // The anchor holds until the collection scrolls, so a series of
+        // layouts keeps the same book in view rather than drifting to the
+        // start of its row each time.
+        let kept = self
+            .anchor
+            .as_ref()
+            .filter(|anchor| {
+                Arc::ptr_eq(&anchor.books, books)
+                    && (anchor.layout != layout || anchor.offset == offset)
+            })
+            .map(|anchor| anchor.first.clone());
+        let first = kept.unwrap_or_else(|| {
+            (offset > Pixels::ZERO)
+                .then(|| {
+                    let at = (layout.row_at(offset) * layout.columns).min(count.saturating_sub(1));
+                    positions
+                        .get(at)
+                        .map(|&at| books.index.books()[at].id.clone())
+                })
+                .flatten()
+        });
+        self.anchor = Some(Anchor {
+            books: Arc::clone(books),
+            layout,
+            offset,
+            first,
+        });
+
+        let items = drawn.start * layout.columns..(drawn.end * layout.columns).min(count);
+        // A focused book scrolled out of the drawn rows stays drawn where it
+        // is, so keys still reach the collection through it.
+        let focused = self
+            .items
+            .iter()
+            .find(|(_, item)| item.focus.is_focused(window))
+            .map(|(id, _)| id.clone())
+            .map(|id| {
+                positions
+                    .iter()
+                    .position(|&at| books.index.books()[at].id == id)
+            });
+        // A focused book the result no longer holds passes focus to the
+        // first book in view, so the keyboard stays in the collection and
+        // the view does not move.
+        let stranded = matches!(focused, Some(None));
+        let focused = focused
+            .flatten()
+            .filter(|position| !items.contains(position));
+        let first_in_view = Some((layout.row_at(offset) * layout.columns).max(items.start))
+            .filter(|position| items.contains(position))
+            .map(|position| books.index.books()[positions[position]].id.clone());
+        let mut rows = Vec::with_capacity(drawn.len());
+        let mut row = Vec::with_capacity(layout.columns);
+        for position in items {
+            row.push(self.collection_entry(
+                position,
+                books,
+                &layout,
+                window_width,
+                theme,
+                window,
+                cx,
+            ));
+            if row.len() == layout.columns {
+                rows.push(std::mem::take(&mut row));
+            }
+        }
+        if !row.is_empty() {
+            rows.push(row);
+        }
+        if stranded && let Some(item) = first_in_view.and_then(|id| self.items.get(&id)) {
+            window.focus(&item.focus.clone(), cx);
+        }
+        self.retain_items(window);
+        let away = focused.map(|position| {
+            let entry =
+                self.collection_entry(position, books, &layout, window_width, theme, window, cx);
+            let column = (position % layout.columns) as f32;
+            div()
+                .absolute()
+                .top(layout.row_top(position / layout.columns))
+                .left(inset + (layout.item.width + layout.gap.width) * column)
+                .child(entry)
+        });
+        let c = &theme.colors;
+        let block = div()
+            .absolute()
+            .left(inset)
+            .top(layout.row_top(drawn.start))
+            .w(layout.span())
+            .flex()
+            .flex_col()
+            .gap(layout.gap.height)
+            .when(layout.mode == BookView::List && drawn.start == 0, |list| {
+                list.border_t(ui::layout::BORDER).border_color(c.divider)
+            })
+            .children(rows.into_iter().map(|row| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(layout.gap.width)
+                    .h(layout.item.height)
+                    .children(row)
+            }));
+        let content = div()
+            .id("library-list")
+            .role(Role::List)
+            .aria_label("Books")
+            .relative()
+            .w_full()
+            .h(layout.extent(count))
+            .child(block)
+            .children(away);
+        ui::scroll_area(
+            div()
+                .id("library-list-region")
+                .debug_selector(|| "library-list-region".into())
+                .size_full(),
+            &self.books_scroll,
+            theme,
+            &self.modality,
+            content,
+        )
+        .into_any_element()
+    }
+
+    /// The card or row of the book at `position`, keyed by the book so its
+    /// element state follows the book, not its position.
+    #[allow(clippy::too_many_arguments)]
+    fn collection_entry(
+        &mut self,
+        position: usize,
+        books: &Books,
+        layout: &Layout,
+        window_width: Pixels,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let book = &books.index.books()[books.result.books[position]];
+        let item = match layout.mode {
+            BookView::Grid => self.card(position, book, layout, theme, window, cx),
+            BookView::List => self.row(position, book, layout, window_width, theme, window, cx),
+        };
+        div()
+            .id(SharedString::from(format!("book:{}", book.id.as_str())))
+            .flex_none()
+            .child(item)
+            .into_any_element()
+    }
+
+    /// The offset to draw at: where the collection is scrolled, or, when the
+    /// same result takes another layout, where its first book in view is now
+    /// (LAY-015).
+    fn anchored_offset(&self, books: &Arc<Books>, layout: &Layout) -> Pixels {
+        let offset = self.books_scroll.offset();
+        let Some(anchor) = self
+            .anchor
+            .as_ref()
+            .filter(|anchor| Arc::ptr_eq(&anchor.books, books) && anchor.layout != *layout)
+        else {
+            return offset;
+        };
+        let at = anchor.first.as_ref().and_then(|first| {
+            books
+                .result
+                .books
+                .iter()
+                .position(|&at| books.index.books()[at].id == *first)
+        });
+        let offset = at.map_or(Pixels::ZERO, |at| {
+            layout.row_top(at / layout.columns) - layout.top
+        });
+        self.books_scroll.scroll_to(offset);
+        offset
+    }
+
+    /// Keeps the focus and text measurements of the items this frame drew,
+    /// and of a focused item scrolled out of view.
+    fn retain_items(&mut self, window: &Window) {
+        let frame = self.item_frame;
+        self.items
+            .retain(|_, item| item.drawn == frame || item.focus.is_focused(window));
+        self.item_frame += 1;
+    }
+
+    /// The accessible name, description and clipped text of `book`.
+    fn identity(&self, book: &IndexedBook) -> (SharedString, Option<SharedString>) {
+        let progress =
+            progress_percent(book).map(|percent| format!("Reading progress {percent} percent"));
+        let description: Vec<String> = [
+            book.author.clone(),
+            progress,
+            flag(book.presence).map(str::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (
+            SharedString::from(book.title.clone()),
+            (!description.is_empty()).then(|| description.join(". ").into()),
+        )
+    }
+
+    /// A grid card: the cover in its reserved portrait bounds with its
+    /// overlays, then the title on up to two lines and the author.
+    fn card(
+        &mut self,
+        position: usize,
+        book: &IndexedBook,
+        layout: &Layout,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = &theme.colors;
+        let rem = window.rem_size();
+        let shown = self.covers.show(book);
+        let selected = self.selected.contains(&book.id);
+        let item = self.item(book, cx);
+        let title_style = TypeStyle {
+            weight: FontWeight::SEMIBOLD,
+            ..TypeRole::Body.style()
+        };
+        let detail = TypeRole::Meta.style();
+        let mut clipped = Vec::new();
+        if item
+            .title
+            .clips_lines(&book.title, 2, title_style, theme, window)
+        {
+            clipped.push(SharedString::from(book.title.clone()));
+        }
+        if let Some(author) = &book.author
+            && item.detail.clips(author, detail, theme, window)
+        {
+            clipped.push(SharedString::from(author.clone()));
+        }
+        let (label, description) = self.identity(book);
+        let width = layout.item.width;
+        let cover_height = width * 1.5;
+        let available = book.presence == Presence::Available;
+        let line = |pixels: f32, style: TypeStyle| style.size.to_pixels(rem) * pixels;
+        let title = item.title.track(
+            div()
+                .h(line(COPY_LINE * 2., title_style))
+                .line_clamp(2)
+                .text_ellipsis()
+                .typography(title_style, theme)
+                .line_height(relative(COPY_LINE))
+                .text_color(if available { c.text } else { c.muted })
+                .child(label.clone()),
+        );
+        let meta = self.meta_line(book, &item.detail, theme);
+        ui::collection_item(
+            Control {
+                id: "book",
+                label,
+                description: None,
+                focus: &item.focus,
+                availability: Availability::Available,
+            },
+            description,
+            selected,
+            clipped,
+            rems(12. / 16.).to_pixels(rem),
+            theme,
+            &self.modality,
+            window,
+        )
+        .debug_selector(move || format!("book-{position}"))
+        .group("book-card")
+        .flex_none()
+        .flex()
+        .flex_col()
+        .w(width)
+        .h(layout.item.height)
+        .child(cover(
+            shown,
+            size(width, cover_height),
+            ui::layout::radius::MENU,
+            reference(30., rem),
+            progress_percent(book),
+            selected,
+            theme,
+        ))
+        .when(selected, |card| {
+            card.child(
+                div()
+                    .absolute()
+                    .top(reference(OVERLAY_INSET, rem))
+                    .left(reference(OVERLAY_INSET, rem))
+                    .child(ui::selection_mark(true, theme)),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(reference(COPY_GAP, rem))
+                .h(reference(CARD_COPY, rem))
+                .pt(reference(CARD_COPY_TOP, rem))
+                .px(px(2.))
+                .overflow_hidden()
+                .child(title)
+                .child(meta),
+        )
+        .into_any_element()
+    }
+
+    /// A list row: a compact cover, the title over the author, the file and
+    /// the date added, at the reference's columns for the window's width.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        position: usize,
+        book: &IndexedBook,
+        layout: &Layout,
+        window_width: Pixels,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = &theme.colors;
+        let rem = window.rem_size();
+        let shown = self.covers.show(book);
+        let selected = self.selected.contains(&book.id);
+        let item = self.item(book, cx);
+        let title_style = TypeStyle {
+            weight: FontWeight::SEMIBOLD,
+            ..TypeRole::Body.style()
+        };
+        let detail = TypeRole::Meta.style();
+        let stacked = window_width <= STACKED_ROWS;
+        let narrow = window_width <= NARROW_ROWS;
+        let file = book
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut clipped = Vec::new();
+        if item.title.clips(&book.title, title_style, theme, window) {
+            clipped.push(SharedString::from(book.title.clone()));
+        }
+        if let Some(author) = &book.author
+            && item.detail.clips(author, detail, theme, window)
+        {
+            clipped.push(SharedString::from(author.clone()));
+        }
+        if !stacked && item.file.clips(&file, detail, theme, window) {
+            clipped.push(SharedString::from(file.clone()));
+        }
+        let added = local_date(book.added_at_ms);
+        let (label, description) = self.identity(book);
+        // The row's columns are part of what it says.
+        let description = Some(SharedString::from(
+            description
+                .into_iter()
+                .map(String::from)
+                .chain(Some(file.clone()))
+                .chain(added.as_ref().map(|date| format!("Added {date}")))
+                .collect::<Vec<_>>()
+                .join(". "),
+        ));
+        let available = book.presence == Presence::Available;
+        let muted = |text: SharedString| {
+            div()
+                .min_w_0()
+                .truncate()
+                .typography(detail, theme)
+                .line_height(relative(COPY_LINE))
+                .text_color(c.muted)
+                .child(text)
+        };
+        let title = item.title.track(
+            div()
+                .min_w_0()
+                .truncate()
+                .typography(title_style, theme)
+                .line_height(relative(COPY_LINE))
+                .text_color(if available { c.text } else { c.muted })
+                .child(label.clone()),
+        );
+        let mut identity = div()
+            .flex()
+            .flex_col()
+            .gap(reference(COPY_GAP, rem))
+            .min_w(reference(ROW_TITLE_MIN, rem))
+            .flex_basis(px(0.))
+            .child(title)
+            .child(self.meta_line(book, &item.detail, theme));
+        identity.style().flex_grow = Some(1.2);
+        identity.style().flex_shrink = Some(1.);
+        ui::collection_item(
+            Control {
+                id: "book",
+                label,
+                description: None,
+                focus: &item.focus,
+                availability: Availability::Available,
+            },
+            description,
+            selected,
+            clipped,
+            ui::layout::radius::CONTROL.to_pixels(rem),
+            theme,
+            &self.modality,
+            window,
+        )
+        .debug_selector(move || format!("book-{position}"))
+        .flex()
+        .items_center()
+        .gap(reference(ROW_GAP, rem))
+        .w(layout.item.width)
+        .h(layout.item.height)
+        .pl(reference(ROW_INSET_INLINE, rem))
+        // The trailing actions keep their place whether shown or not, so
+        // selecting a row moves none of its columns.
+        .pr(reference(ROW_INSET_INLINE + ROW_ACTIONS + ROW_GAP, rem))
+        .border_b(ui::layout::BORDER)
+        .border_color(c.divider)
+        .hover(|row| row.bg(c.hover))
+        .when(selected, |row| {
+            row.bg(c.accent_soft).child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(3.))
+                    .bg(c.accent),
+            )
+        })
+        .child(cover(
+            shown,
+            size(reference(ROW_COVER, rem), reference(ROW_COVER * 1.5, rem)),
+            ui::layout::radius::SMALL,
+            reference(18., rem),
+            None,
+            false,
+            theme,
+        ))
+        .child(identity)
+        .when(!stacked, |row| {
+            let mut column = item
+                .file
+                .track(muted(file.into()))
+                .min_w(reference(ROW_FILE_MIN, rem))
+                .flex_basis(px(0.));
+            column.style().flex_grow = Some(1.);
+            column.style().flex_shrink = Some(1.);
+            row.child(column)
+        })
+        .when(!narrow, |row| {
+            row.child(
+                muted(added.unwrap_or_else(|| "—".to_owned()).into())
+                    .flex_none()
+                    .w(reference(
+                        if stacked { ROW_DATE_STACKED } else { ROW_DATE },
+                        rem,
+                    )),
+            )
+        })
+        .when(selected, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(reference(ROW_INSET_INLINE, rem))
+                    .flex()
+                    .items_center()
+                    .child(ui::selection_mark(true, theme)),
+            )
+        })
+        .into_any_element()
+    }
+
+    /// The line under a title: a book that cannot be used says so first,
+    /// beside its author, so the cue reads with the book's identity.
+    fn meta_line(&self, book: &IndexedBook, extent: &ui::Extent, theme: &Theme) -> Div {
+        let c = &theme.colors;
+        let detail = TypeRole::Meta.style();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .typography(detail, theme)
+            .line_height(relative(COPY_LINE))
+            .when_some(flag(book.presence), |line, flag| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .text_color(c.failure.text)
+                        .child(gpui::Text::new_inaccessible(flag.into())),
+                )
+            })
+            .when_some(book.author.clone(), |line, author| {
+                line.child(
+                    extent.track(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(c.muted)
+                            .child(SharedString::from(author)),
+                    ),
+                )
+            })
+    }
+}
+
+/// A cover in its reserved bounds: the artwork, a static placeholder until
+/// it arrives, or the fallback when there is none. Overlays never change
+/// the bounds (STATE-028, DLIB-007).
+fn cover(
+    shown: Shown,
+    bounds: Size<Pixels>,
+    radius: gpui::Rems,
+    glyph: Pixels,
+    progress: Option<u16>,
+    selected: bool,
+    theme: &Theme,
+) -> Div {
+    let c = &theme.colors;
+    let fallback = matches!(shown, Shown::Fallback);
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(bounds.width)
+        .h(bounds.height)
+        .overflow_hidden()
+        .rounded(radius)
+        .border(ui::layout::BORDER)
+        .border_color(c.line)
+        .group_hover("book-card", |cover| cover.border_color(c.box_line))
+        .bg(c.panel)
+        .map(|cover| match shown {
+            Shown::Image(image) => cover.child(
+                img(image)
+                    .size_full()
+                    .rounded(radius)
+                    .object_fit(ObjectFit::Cover),
+            ),
+            Shown::Pending | Shown::Fallback => cover.child(
+                // The spine line of the plain artwork.
+                div()
+                    .absolute()
+                    .top(relative(0.09))
+                    .bottom(relative(0.09))
+                    .left(relative(0.11))
+                    .w(ui::layout::BORDER)
+                    .bg(c.line),
+            ),
+        })
+        .when(fallback, |cover| {
+            cover.child(
+                ui::icon(IconRole::Book, theme)
+                    .size(glyph)
+                    .text_color(c.muted),
+            )
+        })
+        .when_some(progress, |cover, percent| {
+            cover.child(progress_badge(percent, theme))
+        })
+        .when(selected, |cover| {
+            cover.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_2()
+                    .border_color(c.accent),
+            )
+        })
+}
+
+/// A book's reading progress over its cover. Fixed colors keep it legible on
+/// any artwork; a contrast theme uses its own.
+fn progress_badge(percent: u16, theme: &Theme) -> Div {
+    let c = &theme.colors;
+    let (fill, line, text): (Hsla, Hsla, Hsla) = if c.contrast {
+        (c.canvas, c.text, c.text)
+    } else {
+        (
+            gpui::rgba(0x0a0b_0dd6).into(),
+            gpui::rgba(0xffff_ff33).into(),
+            gpui::rgb(0x00f1_f3f5).into(),
+        )
+    };
+    div()
+        .absolute()
+        .right(rems(OVERLAY_INSET / 16.))
+        .bottom(rems(OVERLAY_INSET / 16.))
+        .flex()
+        .items_center()
+        .h(rems(PROGRESS_HEIGHT / 16.))
+        .px(rems(7. / 16.))
+        .rounded_full()
+        .border(ui::layout::BORDER)
+        .border_color(line)
+        .bg(fill)
+        .typography(TypeRole::Caption.style(), theme)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(text)
+        .child(gpui::Text::new_inaccessible(format!("{percent}%").into()))
+}
+
+#[cfg(all(test, windows))]
+mod tests;

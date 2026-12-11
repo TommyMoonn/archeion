@@ -82,6 +82,26 @@ impl Scroll {
     fn move_by(&self, delta: Pixels) -> bool {
         self.move_to(self.handle.offset().y + delta)
     }
+
+    /// How far the content is scrolled below its top.
+    pub fn offset(&self) -> Pixels {
+        -self.handle.offset().y
+    }
+
+    /// The region's bounds, scrollbar included, when it was last laid out;
+    /// empty before its first layout.
+    pub fn viewport(&self) -> Bounds<Pixels> {
+        self.handle.bounds()
+    }
+
+    /// Scrolls the content to `offset` below its top. Layout keeps it within
+    /// the content's extent, so a caller that changes the content in the same
+    /// frame can anchor to the new geometry.
+    pub fn scroll_to(&self, offset: Pixels) {
+        let current = self.handle.offset();
+        self.handle
+            .set_offset(point(current.x, -offset.max(Pixels::ZERO)));
+    }
 }
 
 /// Makes `element` a vertical scroll region showing `content`, with the
