@@ -130,7 +130,12 @@ pub(crate) fn open_marked_directory(
     initial_bytes: &[u8],
 ) -> io::Result<File> {
     // Concurrent initializers share one stage, so all but one can fail.
-    // A loser opens the directory the winner completed, or tries again.
+    // A loser opens the directory the winner completed, or tries again. The
+    // winner holds the stage exclusively while it flushes the marker, which a
+    // slow disk can stretch well past a few retries, so a sharing violation
+    // waits up to a bounded time. Other contention, which a lasting denial
+    // also produces, keeps the short attempt limit.
+    let deadline = std::time::Instant::now() + SHARED_STAGE_WAIT;
     let mut attempts = 0;
     loop {
         let result = match open_relative(parent, OsStr::new(name), OpenMode::Directory) {
@@ -142,6 +147,12 @@ pub(crate) fn open_marked_directory(
         };
         match result {
             Ok(directory) => return Ok(directory),
+            Err(error)
+                if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             Err(error) if attempts < INITIALIZE_ATTEMPTS && contended(&error) => {
                 attempts += 1;
                 std::thread::sleep(std::time::Duration::from_millis(5));
@@ -152,6 +163,7 @@ pub(crate) fn open_marked_directory(
 }
 
 const INITIALIZE_ATTEMPTS: usize = 10;
+const SHARED_STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const ERROR_SHARING_VIOLATION: i32 = 32;
 
 /// An error another initializer can cause while it holds or renames the
