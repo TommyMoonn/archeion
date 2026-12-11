@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-11
+
+### Changed
+
+- Migrated desktop styling to Tailwind CSS and shared shadcn/ui components across Settings, Library, Reader, management windows, and the desktop shell, preserving existing themes, layouts, and EPUB rendering.
+- Consolidated controls, menus, tooltips, dialog presentation, and loading and feedback states around shared semantic design tokens. Refined keyboard navigation, focus management, and responsive layouts.
+- Refined duplicate and EPUB issue diagnostics with compact rows, full-row interactions, and contextual actions.
+- Removed superseded desktop stylesheets and tokens, retaining specialized styles for runtime geometry, native window integration, and publication rendering.
+
+### Fixed
+
+- Stabilized dialog entrance animations and preserved native window geometry during WebView reloads.
+- Kept Series header controls within their container bounds and restored Reader panel recovery sizing.
+- Restored dictionary feedback in forced-colors mode.
+
 ## [1.9.0] - 2026-11-24
 
 ### Added
@@ -728,7 +743,8 @@ Archeion's navigate-and-continue release for long EPUBs and multi-volume series.
 - Expanded regression coverage across EPUB navigation, reader lifecycle stability, table-of-contents interactions, chapter-aware controls, series derivation, natural volume ordering, continuation actions, metadata filters, Smart Views, archive switching, and progress clearing.
 - Added performance-focused coverage for lazy reader and Series surfaces, stable reader sessions, memoized derivations, and filter changes that do not rescan the archive.
 
-[Unreleased]: https://github.com/TommyMoonn/archeion/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/TommyMoonn/archeion/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/TommyMoonn/archeion/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/TommyMoonn/archeion/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/TommyMoonn/archeion/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/TommyMoonn/archeion/compare/v1.6.0...v1.7.0

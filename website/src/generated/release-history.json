@@ -2,6 +2,12 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "1.9.1",
+      "date": "2026-12-11",
+      "sourcePath": "release-notes/v1.9.1.md",
+      "changes": "- Controls, menus, tooltips, dialogs, and loading states are more consistent across the Library, Reader, and Settings, with improvements to keyboard navigation and focus handling. The existing appearance and themes remain intact.\n- Duplicate detection and EPUB issue results use more compact rows, full-row interactions, and contextual actions.\n- Dialogs have more consistent entrance animations, and windows retain their size and position when the interface reloads.\n- Fixed Series header alignment, Reader panel sizing during recovery, and dictionary feedback in Windows high-contrast mode."
+    },
+    {
       "version": "1.9.0",
       "date": "2026-11-24",
       "sourcePath": "release-notes/v1.9.0.md",
