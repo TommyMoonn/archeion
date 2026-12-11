@@ -6,7 +6,14 @@
 //! thread and are owned by the host, not by the window that asked for them,
 //! so closing Archive Manager never abandons a durable commit (DAM-010).
 
-use std::{io, path::PathBuf, sync::Arc};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use domain::archive_registry::{
     ArchiveError, ArchiveId, ArchiveRegistry, Availability, RegisteredArchive,
@@ -20,7 +27,7 @@ use views::{
         ActiveArchive, ArchiveDone, ArchiveFailure, ArchiveManager, ArchiveRequest, ArchiveResult,
         ArchiveStore, Unreadable,
     },
-    library::Library,
+    library::{Library, LibraryProblem},
 };
 
 use crate::native_input;
@@ -41,11 +48,37 @@ pub(super) struct Archives {
     /// The presented archive's Library. It belongs to `active` and changes
     /// with it.
     pub(super) library: Library,
+    /// The last refresh of a ready Library failed, so its snapshot may be
+    /// out of date. Cleared with the next accepted snapshot or archive.
+    pub(super) refresh_failed: Option<LibraryProblem>,
     pub(super) scans: Scans,
     /// Live refresh of the presented archive.
     pub(super) watching: Option<Watching>,
+    switch: Arc<Switch>,
     local_app_data: PathBuf,
     installation: Installation,
+}
+
+/// Orders archive selections, so an older open never replaces a newer one
+/// (ARC-007). A request takes a ticket when the user selects its archive and
+/// makes the archive active only if no later request has taken one since.
+#[derive(Default)]
+struct Switch {
+    latest: AtomicU64,
+    /// Held while a selection is checked and committed, and while an
+    /// archive's folder changes, so neither interleaves with the other.
+    commit: Mutex<()>,
+}
+
+impl Switch {
+    fn ticket(&self) -> u64 {
+        self.latest.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        // The guarded unit holds no state for a panic to corrupt.
+        self.commit.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Archives {
@@ -64,8 +97,10 @@ impl Archives {
             store,
             active,
             library: Library::Pending,
+            refresh_failed: None,
             scans: Scans::default(),
             watching: None,
+            switch: Arc::default(),
             local_app_data,
             installation,
         }
@@ -159,9 +194,10 @@ fn request_operation(
         return;
     }
     let anchor = (archives.local_app_data.clone(), archives.installation);
+    let switch = Arc::clone(&archives.switch);
     cx.global_mut::<Host>().archive_work += 1;
     cx.spawn(async move |cx| {
-        let (result, effect) = perform(request, registry, anchor, owner, cx).await;
+        let (result, effect) = perform(request, registry, switch, anchor, owner, cx).await;
         cx.update(|cx| {
             cx.global_mut::<Host>().archive_work -= 1;
             settle(owner, &manager, result, effect, cx);
@@ -174,6 +210,7 @@ fn request_operation(
 async fn perform(
     request: ArchiveRequest,
     registry: Option<Arc<ArchiveRegistry>>,
+    switch: Arc<Switch>,
     (local_app_data, installation): (PathBuf, Installation),
     owner: WindowHandle<HostWindow>,
     cx: &mut AsyncApp,
@@ -207,25 +244,30 @@ async fn perform(
     };
     match request {
         ArchiveRequest::Open(id) => {
-            open_archive(registry, "archive-open", move |_| Ok((id, false)), cx).await
+            let ticket = switch.ticket();
+            let open = move |_: &ArchiveRegistry| Ok((id, false));
+            open_archive(registry, switch, ticket, "archive-open", open, cx).await
         }
         ArchiveRequest::OpenFolder => match pick_folder(owner, None, cx).await {
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
             Ok(Some(folder)) => {
+                // The folder is selected when the picker returns it.
+                let ticket = switch.ticket();
                 let add = move |registry: &ArchiveRegistry| {
                     let registration = registry.register(&folder)?;
                     Ok((registration.id, registration.added))
                 };
-                open_archive(registry, "archive-open", add, cx).await
+                open_archive(registry, switch, ticket, "archive-open", add, cx).await
             }
             Err(_) => (Err(ArchiveFailure::Picker), Effect::None),
         },
         ArchiveRequest::Create { parent, name } => {
+            let ticket = switch.ticket();
             let add = move |registry: &ArchiveRegistry| {
                 let registration = registry.create(&parent, &name)?;
                 Ok((registration.id, registration.added))
             };
-            open_archive(registry, "archive-create", add, cx).await
+            open_archive(registry, switch, ticket, "archive-create", add, cx).await
         }
         ArchiveRequest::ChooseParent(initial) => match pick_folder(owner, initial, cx).await {
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
@@ -236,6 +278,8 @@ async fn perform(
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
             Ok(Some(folder)) => {
                 let changed = background(cx, "archive-change", move || {
+                    // An open of this archive never commits its old folder.
+                    let _commit = switch.lock();
                     registry.reconnect(id, &folder)?;
                     Ok(registry_active(&registry))
                 })
@@ -306,8 +350,14 @@ fn refused(error: ArchiveError) -> (ArchiveResult, Effect) {
 /// it presents and a failure leaves the registry's active archive as it was.
 /// An archive that `add` newly registered stays in the list whatever
 /// happens next, to be opened from there.
+///
+/// `ticket` was taken when the user made the selection. A later selection,
+/// or a new folder for this archive, supersedes the request: it settles as
+/// cancelled without changing the active archive (ARC-007, ARC-014).
 async fn open_archive(
     registry: Arc<ArchiveRegistry>,
+    switch: Arc<Switch>,
+    ticket: u64,
     stage: &'static str,
     add: impl FnOnce(&ArchiveRegistry) -> Result<(ArchiveId, bool), ArchiveError> + Send + 'static,
     cx: &mut AsyncApp,
@@ -348,15 +398,40 @@ async fn open_archive(
             return (Ok(ArchiveDone::Cancelled), effect(added));
         }
     };
-    let id = archive.id;
-    match background(cx, "archive-commit", move || registry.activate(id)).await {
-        Ok(_) => (Ok(ArchiveDone::Opened), Effect::Opened(archive, snapshot)),
+    let commit = background(cx, "archive-commit", move || {
+        commit_selection(&registry, &switch, ticket, &archive)
+    })
+    .await;
+    match commit {
+        Ok(Some(archive)) => (Ok(ArchiveDone::Opened), Effect::Opened(archive, snapshot)),
+        Ok(None) => (Ok(ArchiveDone::Cancelled), effect(added)),
         Err(error) if added => {
             eprintln!("A new archive was registered but could not be opened: {error:?}");
             (Err(ArchiveFailure::Added(error)), Effect::Refresh)
         }
         Err(error) => refused(error),
     }
+}
+
+/// Makes `prepared` the active archive unless a later selection took a
+/// ticket or the archive's folder changed since it was prepared. Returns the
+/// archive with its current name, or `None` when superseded.
+fn commit_selection(
+    registry: &ArchiveRegistry,
+    switch: &Switch,
+    ticket: u64,
+    prepared: &ActiveArchive,
+) -> Result<Option<ActiveArchive>, ArchiveError> {
+    let _commit = switch.lock();
+    if switch.latest.load(Ordering::SeqCst) != ticket {
+        return Ok(None);
+    }
+    let current = usable(registry, prepared.id)?;
+    if current.root != prepared.root {
+        return Ok(None);
+    }
+    registry.activate(prepared.id)?;
+    Ok(Some(current))
 }
 
 /// The effect of a committed change. If the registry cannot be read back,
@@ -499,8 +574,18 @@ fn apply(
         }
         Effect::Opened(active, snapshot) => {
             if let Ok(services) = &mut cx.global_mut::<Host>().services {
-                services.archives.active = Some(active);
-                services.archives.library = Library::Ready(snapshot);
+                let archives = &mut services.archives;
+                // A Library already showing this archive at this folder is
+                // at least as new as the snapshot the request prepared.
+                let shown =
+                    archives.active.as_ref().is_some_and(|current| {
+                        current.id == active.id && current.root == active.root
+                    }) && matches!(archives.library, Library::Ready(_));
+                if !shown {
+                    archives.library = Library::Ready(snapshot);
+                    archives.refresh_failed = None;
+                }
+                archives.active = Some(active);
             }
             let display = owner
                 .update(cx, |_, window, cx| {
@@ -580,6 +665,7 @@ fn present(archives: &mut Archives, active: Option<ActiveArchive>) {
     };
     if !archives.active.as_ref().is_some_and(same) {
         archives.library = Library::Pending;
+        archives.refresh_failed = None;
     }
     archives.active = active;
 }
@@ -599,9 +685,9 @@ pub(super) fn publish_active(cx: &mut App) {
         return;
     };
     let presented = presented(&services.archives);
-    let paused = library::paused(&services.archives);
+    let freshness = library::freshness(&services.archives);
     if let Some(main) = host.windows.get(&WindowKind::Main).copied() {
-        let _ = main.update(cx, |view, _, cx| view.set_archive(presented, paused, cx));
+        let _ = main.update(cx, |view, _, cx| view.set_archive(presented, freshness, cx));
     }
 }
 
@@ -611,5 +697,72 @@ pub(super) fn release_picker(owner: gpui::WindowId, cx: &mut App) {
     let host = cx.global_mut::<Host>();
     if host.picker_owner == Some(owner) {
         host.picker_owner = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn registered(registry: &ArchiveRegistry, root: &std::path::Path, name: &str) -> ActiveArchive {
+        let folder = root.join(name);
+        fs::create_dir(&folder).unwrap();
+        let id = registry.register(&folder).unwrap().id;
+        usable(registry, id).unwrap()
+    }
+
+    fn active(registry: &ArchiveRegistry) -> Option<ArchiveId> {
+        registry.read().unwrap().active().map(|archive| archive.id)
+    }
+
+    #[test]
+    fn an_older_selection_never_replaces_a_newer_one() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ArchiveRegistry::open(root.path(), Installation::Development).unwrap();
+        let first = registered(&registry, root.path(), "First");
+        let second = registered(&registry, root.path(), "Second");
+        let switch = Switch::default();
+        let older = switch.ticket();
+        let newer = switch.ticket();
+
+        let committed = commit_selection(&registry, &switch, newer, &second).unwrap();
+        assert_eq!(committed.map(|archive| archive.id), Some(second.id));
+        // The older request finishes preparing last and is refused.
+        assert!(
+            commit_selection(&registry, &switch, older, &first)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(active(&registry), Some(second.id));
+    }
+
+    #[test]
+    fn a_selection_commits_the_current_name_only_at_the_prepared_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ArchiveRegistry::open(root.path(), Installation::Development).unwrap();
+        let archive = registered(&registry, root.path(), "Books");
+        let switch = Switch::default();
+
+        // The snapshot describes another folder than the one registered now.
+        let elsewhere = ActiveArchive {
+            root: root.path().join("Elsewhere"),
+            ..archive.clone()
+        };
+        let ticket = switch.ticket();
+        assert!(
+            commit_selection(&registry, &switch, ticket, &elsewhere)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(active(&registry), None);
+
+        registry.rename(archive.id, "Renamed").unwrap();
+        let committed = commit_selection(&registry, &switch, ticket, &archive)
+            .unwrap()
+            .unwrap();
+        assert_eq!(committed.name, "Renamed");
+        assert_eq!(active(&registry), Some(archive.id));
     }
 }

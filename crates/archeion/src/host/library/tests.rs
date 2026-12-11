@@ -115,9 +115,10 @@ fn changes_during_a_scan_are_reconciled_after_its_snapshot_is_delivered(cx: &mut
             cancel: Arc::clone(&cancel),
             waiters: Vec::new(),
             again: false,
+            followers: Vec::new(),
         });
-        refresh(scope.clone(), cx);
-        refresh(scope, cx);
+        refresh(scope.clone(), None, cx);
+        refresh(scope, None, cx);
         settle(&cancel, Ok(Arc::clone(&first)), None, cx);
         let (_, Library::Ready(snapshot)) =
             presented(&cx.global::<Host>().services.as_ref().unwrap().archives).unwrap()
@@ -142,11 +143,8 @@ fn changes_during_a_scan_are_reconciled_after_its_snapshot_is_delivered(cx: &mut
     );
 }
 
-#[gpui::test]
-fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppContext) {
-    let root = tempfile::tempdir().unwrap();
-    let active = archive(cx, root.path());
-    add_book(&active.root, "One.epub");
+/// Opens a Main window that presents `active`, as the host does.
+fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowHandle<HostWindow> {
     cx.update(|cx| {
         let services = cx.global::<Host>().services.as_ref().unwrap();
         let preferences = services.preferences.clone();
@@ -166,7 +164,7 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
         HostWindow::new(
             WindowContent::Library {
                 archive: Some((active.clone(), Library::Pending)),
-                live_refresh_paused: false,
+                freshness: Freshness::Current,
                 actions: views::library::LibraryActions {
                     open: |_, _, _| false,
                     retry,
@@ -179,6 +177,228 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
             cx,
         )
     });
+    cx.update(|cx| {
+        cx.global_mut::<Host>()
+            .windows
+            .insert(WindowKind::Main, main);
+    });
+    main
+}
+
+fn archives(cx: &TestAppContext) -> (Library, Freshness) {
+    cx.read_global(|host: &Host, _| {
+        let archives = &host.services.as_ref().unwrap().archives;
+        (archives.library.clone(), freshness(archives))
+    })
+}
+
+fn ready(library: Library) -> Arc<Reconciliation> {
+    match library {
+        Library::Ready(snapshot) => snapshot,
+        other => panic!("the Library is not ready: {other:?}"),
+    }
+}
+
+#[gpui::test]
+fn a_change_made_during_a_scan_publishes_with_the_follow_up_scan(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    add_book(&active.root, "One.epub");
+    main_window(cx, &active);
+    let scope = Scope::of(&active);
+    let cancel = Arc::new(AtomicBool::new(false));
+    // A scan has listed the folder but its result has not reached the owner.
+    let listed = reconcile_catalog(&active.root, &cancel).unwrap();
+    cx.update(|cx| {
+        let host = cx.global_mut::<Host>();
+        host.archive_work = 1;
+        host.services.as_mut().unwrap().archives.scans.0.push(Scan {
+            scope,
+            cancel: Arc::clone(&cancel),
+            waiters: Vec::new(),
+            again: false,
+            followers: Vec::new(),
+        });
+    });
+    // An app-initiated move commits, then asks for publication.
+    let catalog = BookCatalog::open(&active.root).unwrap();
+    catalog
+        .expect_move(Path::new("One.epub"), Path::new("Moved.epub"))
+        .unwrap();
+    fs::rename(active.root.join("One.epub"), active.root.join("Moved.epub")).unwrap();
+    let published = cx.update(|cx| {
+        let published = reconcile_again(&active, cx).unwrap();
+        settle(&cancel, Ok(Arc::clone(&listed)), None, cx);
+        // The older scan's result is not the change's publication.
+        assert!(published.try_recv().is_err());
+        published
+    });
+    cx.run_until_parked();
+    let moved = published.try_recv().unwrap().unwrap();
+    let (library, freshness) = archives(cx);
+    assert!(Arc::ptr_eq(&ready(library), &moved));
+    assert_eq!(freshness, Freshness::Current);
+    // One book, moved with its identity: coherent topology and count.
+    assert_eq!(moved.present.len(), 1);
+    assert!(moved.absent.is_empty());
+    assert_eq!(moved.present[0].id, listed.present[0].id);
+    assert_eq!(moved.scan.books[0].path, Path::new("Moved.epub"));
+}
+
+#[gpui::test]
+fn a_failed_refresh_keeps_the_snapshot_and_reports_it_until_one_succeeds(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    add_book(&active.root, "One.epub");
+    main_window(cx, &active);
+    cx.update(sync);
+    cx.run_until_parked();
+    let accepted = ready(archives(cx).0);
+
+    // The folder disappears after the change it was asked to publish.
+    let away = root.path().join("Away");
+    fs::rename(&active.root, &away).unwrap();
+    let refreshed = cx.update(|cx| reconcile_again(&active, cx).unwrap());
+    cx.run_until_parked();
+    assert!(matches!(
+        refreshed.try_recv().unwrap(),
+        Err(Unready::Problem(LibraryProblem::Folder))
+    ));
+    let (library, freshness) = archives(cx);
+    assert!(Arc::ptr_eq(&ready(library), &accepted));
+    assert_eq!(freshness, Freshness::RefreshFailed(LibraryProblem::Folder));
+
+    fs::rename(&away, &active.root).unwrap();
+    let retried = cx.update(|cx| reconcile_again(&active, cx).unwrap());
+    cx.run_until_parked();
+    assert!(retried.try_recv().unwrap().is_ok());
+    let (library, freshness) = archives(cx);
+    assert_eq!(ready(library).present.len(), 1);
+    assert_eq!(freshness, Freshness::Current);
+}
+
+#[gpui::test]
+fn a_change_to_a_retired_archive_settles_as_cancelled_without_a_rescan(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    main_window(cx, &active);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let listed = reconcile_catalog(&active.root, &cancel).unwrap();
+    cx.update(|cx| {
+        let host = cx.global_mut::<Host>();
+        host.archive_work = 1;
+        host.services.as_mut().unwrap().archives.scans.0.push(Scan {
+            scope: Scope::of(&active),
+            cancel: Arc::clone(&cancel),
+            waiters: Vec::new(),
+            again: false,
+            followers: Vec::new(),
+        });
+        let published = reconcile_again(&active, cx).unwrap();
+        // Another selection retires the archive before the scan settles.
+        cx.global_mut::<Host>()
+            .services
+            .as_mut()
+            .unwrap()
+            .archives
+            .active = None;
+        settle(&cancel, Ok(listed), None, cx);
+        assert!(matches!(published.try_recv(), Ok(Err(Unready::Cancelled))));
+        let archives = &cx.global::<Host>().services.as_ref().unwrap().archives;
+        assert!(archives.scans.0.is_empty());
+    });
+}
+
+#[gpui::test]
+fn only_the_presented_archive_accepts_a_change_to_publish(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    let elsewhere = ActiveArchive {
+        root: root.path().join("Elsewhere"),
+        ..active.clone()
+    };
+    cx.update(|cx| {
+        assert!(reconcile_again(&elsewhere, cx).is_none());
+        assert!(reconcile_again(&active, cx).is_some());
+    });
+}
+
+#[gpui::test]
+fn a_change_reported_while_an_archive_opens_is_reconciled_once_presented(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    add_book(&active.root, "One.epub");
+    let opened = cx.update(|cx| {
+        // Another archive is presented while this one is being opened.
+        cx.global_mut::<Host>()
+            .services
+            .as_mut()
+            .unwrap()
+            .archives
+            .active = None;
+        reconcile(&active, cx)
+    });
+    cx.run_until_parked();
+    let prepared = opened.try_recv().unwrap().unwrap();
+
+    let (wake, woken) = async_channel::bounded::<()>(1);
+    let targets = ArchiveTargets::open(&active.root).unwrap();
+    let watch = ArchiveWatch::start(&targets, move || {
+        let _ = wake.try_send(());
+    })
+    .unwrap();
+    add_book(&active.root, "Two.epub");
+    // The native watch thread reports the copy; never wait for it unbounded.
+    let reported = std::time::Instant::now();
+    while woken.is_empty() {
+        assert!(
+            reported.elapsed() < Duration::from_secs(10),
+            "the watch reported the new book"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (holder, _held) = async_channel::bounded(1);
+    cx.update(|cx| {
+        let services = cx.global_mut::<Host>().services.as_mut().unwrap();
+        services
+            .store
+            .update(PreferenceChange::LiveWatcher(true))
+            .unwrap();
+        services.preferences = services.store.read().unwrap();
+        services.archives.watching = Some(Watching {
+            scope: Scope::of(&active),
+            live: Some((watch, woken.clone())),
+            holders: vec![holder],
+            behind: false,
+        });
+        observe(&Scope::of(&active), &woken, cx);
+        let archives = &cx.global::<Host>().services.as_ref().unwrap().archives;
+        assert!(
+            archives.scans.0.is_empty(),
+            "a held archive is not reconciled yet"
+        );
+        assert!(archives.watching.as_ref().unwrap().behind);
+    });
+
+    // The open commits with the snapshot it prepared, then the Library
+    // presents it.
+    main_window(cx, &active);
+    cx.update(|cx| {
+        let archives = &mut cx.global_mut::<Host>().services.as_mut().unwrap().archives;
+        archives.active = Some(active.clone());
+        archives.library = Library::Ready(prepared);
+        sync(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ready(archives(cx).0).present.len(), 2);
+}
+
+#[gpui::test]
+fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    add_book(&active.root, "One.epub");
+    let main = main_window(cx, &active);
     let about = cx.add_window(|window, cx| {
         HostWindow::new(
             WindowContent::About(views::AboutContent {
@@ -195,7 +415,7 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
     cx.update(|cx| {
         cx.global_mut::<Host>()
             .windows
-            .extend([(WindowKind::Main, main), (WindowKind::About, about)]);
+            .insert(WindowKind::About, about);
         sync(cx);
     });
     cx.run_until_parked();
@@ -226,6 +446,7 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
             scope: Scope::of(&active),
             live: Some((watch, woken.clone())),
             holders: Vec::new(),
+            behind: false,
         });
         sync(cx);
     });

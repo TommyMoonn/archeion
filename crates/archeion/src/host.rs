@@ -755,7 +755,7 @@ fn window_content(kind: WindowKind, host: &Host) -> WindowContent {
     match kind {
         WindowKind::Main => WindowContent::Library {
             archive: archives::presented(&services.archives),
-            live_refresh_paused: library::paused(&services.archives),
+            freshness: library::freshness(&services.archives),
             actions: LibraryActions {
                 open: request_window,
                 retry: library::retry,

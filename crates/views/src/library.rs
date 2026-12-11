@@ -48,6 +48,19 @@ pub enum LibraryProblem {
     Data,
 }
 
+/// Whether a ready snapshot still follows the archive's folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Freshness {
+    #[default]
+    Current,
+    /// Live refresh stopped; changes made outside Archeion appear only
+    /// after a rescan (ARC-013).
+    Paused,
+    /// The last refresh failed, so the snapshot may be out of date
+    /// (STATE-037).
+    RefreshFailed(LibraryProblem),
+}
+
 /// The host operations behind the Library's actions.
 #[derive(Clone, Copy)]
 pub struct LibraryActions {
@@ -192,9 +205,7 @@ struct Presented {
 
 pub struct LibraryView {
     presented: Option<Presented>,
-    /// Live refresh of the archive stopped; changes made outside Archeion
-    /// appear only after a rescan (ARC-013).
-    live_refresh_paused: bool,
+    freshness: Freshness,
     actions: LibraryActions,
     modality: FocusModality,
     focus: Focus,
@@ -220,7 +231,7 @@ struct Focus {
 impl LibraryView {
     pub fn new(
         archive: Option<(ActiveArchive, Library)>,
-        live_refresh_paused: bool,
+        freshness: Freshness,
         actions: LibraryActions,
         modality: &FocusModality,
         cx: &mut Context<Self>,
@@ -239,7 +250,7 @@ impl LibraryView {
         };
         let mut view = Self {
             presented: None,
-            live_refresh_paused,
+            freshness,
             actions,
             modality: modality.clone(),
             focus,
@@ -257,7 +268,7 @@ impl LibraryView {
     pub fn set_archive(
         &mut self,
         archive: Option<(ActiveArchive, Library)>,
-        paused: bool,
+        freshness: Freshness,
         cx: &mut Context<Self>,
     ) {
         let same = match (&self.presented, &archive) {
@@ -271,7 +282,7 @@ impl LibraryView {
             (None, None) => true,
             _ => false,
         };
-        self.live_refresh_paused = paused;
+        self.freshness = freshness;
         if !unchanged {
             if !same {
                 self.books_scroll = Scroll::default();
@@ -522,11 +533,23 @@ impl LibraryView {
                 _ => None,
             });
         let count = ready.map(|(presented, _)| counted(presented.rows.len()));
-        let status = if self.live_refresh_paused && ready.is_some() {
-            Some((
-                Tone::Warning,
-                "Live refresh paused. Rescan to show changes made outside Archeion.".into(),
-            ))
+        let freshness = match self.freshness {
+            _ if ready.is_none() => None,
+            Freshness::Current => None,
+            Freshness::Paused => {
+                Some("Live refresh paused. Rescan to show changes made outside Archeion.")
+            }
+            // The list stays, so say it was not refreshed; Rescan beside it
+            // tries again (STATE-037).
+            Freshness::RefreshFailed(LibraryProblem::Folder) => {
+                Some("Refresh failed because the archive's folder could not be read.")
+            }
+            Freshness::RefreshFailed(LibraryProblem::Data) => {
+                Some("Refresh failed because the archive's list of books could not be updated.")
+            }
+        };
+        let status = if let Some(message) = freshness {
+            Some((Tone::Warning, message.into()))
         } else if ready.is_some_and(|(_, snapshot)| !snapshot.scan.issues.is_empty()) {
             Some((
                 Tone::Warning,

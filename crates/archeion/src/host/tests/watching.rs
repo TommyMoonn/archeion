@@ -24,6 +24,9 @@ use super::{
 };
 
 const PAUSED: &str = "Live refresh paused. Rescan to show changes made outside Archeion.";
+const UNREADABLE_FOLDER: &str = "Refresh failed because the archive's folder could not be read.";
+const UNSAVED_BOOKS: &str =
+    "Refresh failed because the archive's list of books could not be updated.";
 
 /// How many books the list flags as missing. A missing book stays in the
 /// list, and in its count, with the flag in its description (LIB-001).
@@ -170,7 +173,7 @@ fn a_failed_refresh_keeps_the_books_and_offers_a_rescan() {
 
     fs::write(catalog(&alpha), "not a catalog").unwrap();
     add_books(&alpha, &["Two.epub"]);
-    wait_named(main, PAUSED);
+    wait_named(main, UNSAVED_BOOKS);
     assert!(shows(main, "1 book"));
     assert!(!named(main, "Could not open this archive"));
 
@@ -178,8 +181,11 @@ fn a_failed_refresh_keeps_the_books_and_offers_a_rescan() {
     invoke(main, "Rescan archive", UIA_ButtonControlTypeId);
     wait_shows(main, "2 books");
     wait_for("the notice retired", || {
-        (!named(main, PAUSED)).then_some(())
+        (!named(main, UNSAVED_BOOKS) && !named(main, PAUSED)).then_some(())
     });
+    // The rescan resumed live refresh.
+    add_books(&alpha, &["Three.epub"]);
+    wait_shows(main, "3 books");
     close(main);
     assert!(process.exit().success());
 }
@@ -193,10 +199,12 @@ fn a_stopped_watch_is_reported_and_a_rescan_resumes_live_refresh() {
     let main = only(&process, WindowKind::Main);
     wait_shows(main, "1 book");
 
-    // Removing the folder stops the watch. The Library keeps its snapshot
-    // and says that it may fall behind (STATE-025, ARC-013).
+    // Removing the folder stops the watch and fails the refresh it asks
+    // for. The Library keeps its snapshot and says it was not refreshed
+    // (STATE-025, STATE-037, ARC-013).
     fs::remove_dir_all(&alpha).unwrap();
-    wait_named(main, PAUSED);
+    wait_named(main, UNREADABLE_FOLDER);
+    assert!(shows(main, "1 book"));
     assert!(!named(main, "Could not open this archive"));
 
     // The folder returns; a rescan reconciles it and watches it again.
@@ -204,7 +212,7 @@ fn a_stopped_watch_is_reported_and_a_rescan_resumes_live_refresh() {
     invoke(main, "Rescan archive", UIA_ButtonControlTypeId);
     wait_shows(main, "2 books");
     wait_for("the notice retired", || {
-        (!named(main, PAUSED)).then_some(())
+        (!named(main, UNREADABLE_FOLDER) && !named(main, PAUSED)).then_some(())
     });
     add_books(&alpha, &["Three.epub"]);
     wait_shows(main, "3 books");

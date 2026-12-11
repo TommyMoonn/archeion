@@ -763,6 +763,42 @@ fn archive_manager_opens_an_archive_only_once_its_library_is_ready() {
 }
 
 #[test]
+fn a_change_made_while_an_archive_opens_appears_once_it_is_presented() {
+    let root = tempfile::tempdir().unwrap();
+    let alpha = seed(root.path(), "Alpha", true);
+    add_books(&alpha, &["One.epub"]);
+    let beta = seed(root.path(), "Beta", false);
+    add_books(&beta, &["One.epub"]);
+    fs::write(root.path().join("hold-archive-commit"), []).unwrap();
+    let mut process = Process::spawn(root.path(), &identity("held-change"));
+    let main = only(&process, WindowKind::Main);
+    wait_shows(main, "1 book");
+    let manager = archive_manager_from(&process, main);
+    row_action(manager, "Beta", "Open");
+    wait_for("the held activation", || {
+        root.path()
+            .join("archive-commit-started")
+            .exists()
+            .then_some(())
+    });
+
+    // Beta's snapshot is prepared; a book arrives before it is presented
+    // and its watch reports it (ARC-014).
+    add_books(&beta, &["Two.epub"]);
+    wait_for("the reported change", || {
+        (requests(root.path(), "library-held-change") > 0).then_some(())
+    });
+    // The Library kept Alpha meanwhile, then switches with the change.
+    assert!(shows(main, "1 book"));
+    fs::write(root.path().join("resume-archive-commit"), []).unwrap();
+    wait_named(main, "Beta");
+    wait_shows(main, "2 books");
+    assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
+    close(main);
+    assert!(process.exit().success());
+}
+
+#[test]
 fn a_retired_archive_is_cancelled_and_never_publishes() {
     let root = tempfile::tempdir().unwrap();
     let alpha = seed(root.path(), "Alpha", true);

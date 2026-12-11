@@ -113,7 +113,7 @@ fn library(
         HostWindow::new(
             WindowContent::Library {
                 archive,
-                live_refresh_paused: false,
+                freshness: Freshness::Current,
                 actions: ACTIONS,
             },
             |_, _, _| false,
@@ -178,14 +178,21 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
     let header = bounds(&mut input, "library-header");
     let rescan = bounds(&mut input, "rescan-library");
 
+    let show = |window: WindowHandle<HostWindow>,
+                archive: &ActiveArchive,
+                library: Library,
+                freshness: Freshness,
+                cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, cx| {
+                view.set_archive(Some((archive.clone(), library)), freshness, cx)
+            })
+            .unwrap();
+    };
     let present =
         |window: WindowHandle<HostWindow>, archive: &ActiveArchive, cx: &mut VisualTestContext| {
             let library = Library::Ready(reconcile(&archive.root));
-            window
-                .update(cx, |view, _, cx| {
-                    view.set_archive(Some((archive.clone(), library)), false, cx)
-                })
-                .unwrap();
+            show(window, archive, library, Freshness::Current, cx);
         };
     present(window, &archive, &mut input);
     assert_eq!(bounds(&mut input, "library-header"), header);
@@ -210,6 +217,22 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
     assert_eq!(bounds(&mut input, "book-10"), scrolled);
     assert_eq!(bounds(&mut input, "library-header"), header);
     assert_eq!(bounds(&mut input, "rescan-library"), rescan);
+
+    // A failed refresh keeps the same snapshot where it was and reports the
+    // failure in the header's reserved status line (STATE-037).
+    let kept = Library::Ready(reconcile(&archive.root));
+    for problem in [LibraryProblem::Folder, LibraryProblem::Data] {
+        show(
+            window,
+            &archive,
+            kept.clone(),
+            Freshness::RefreshFailed(problem),
+            &mut input,
+        );
+        assert_eq!(bounds(&mut input, "book-10"), scrolled);
+        assert_eq!(bounds(&mut input, "library-header"), header);
+        assert_eq!(bounds(&mut input, "rescan-library"), rescan);
+    }
 
     // Another archive starts at the top of its own, shorter list.
     let other = named_archive(root.path(), "Beta");

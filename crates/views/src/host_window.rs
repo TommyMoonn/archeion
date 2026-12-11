@@ -8,7 +8,7 @@ use ui::{FocusModality, Scroll, Typography};
 use crate::{
     archive_manager::{ActiveArchive, ArchiveManager, ArchiveStore},
     commands::{Dispatch, dispatch_commands},
-    library::{Library, LibraryActions, LibraryView},
+    library::{Freshness, Library, LibraryActions, LibraryView},
 };
 
 mod about;
@@ -41,9 +41,7 @@ pub enum WindowContent {
     /// The Main window's Library with the active archive, if there is one.
     Library {
         archive: Option<(ActiveArchive, Library)>,
-        /// Live refresh of the archive stopped; changes made outside
-        /// Archeion appear only after a rescan (ARC-013).
-        live_refresh_paused: bool,
+        freshness: Freshness,
         actions: LibraryActions,
     },
     /// Main when the preferences could not be loaded.
@@ -112,24 +110,23 @@ impl HostWindow {
         let navigation = cx.focus_handle();
         window.focus(&navigation, cx);
         let modality = FocusModality::default();
-        let body =
-            match content {
-                WindowContent::Library {
-                    archive,
-                    live_refresh_paused,
-                    actions,
-                } => Body::Library(cx.new(|cx| {
-                    LibraryView::new(archive, live_refresh_paused, actions, &modality, cx)
-                })),
-                WindowContent::StartupFailed => Body::StartupFailed,
-                WindowContent::ArchiveManager(store) => Body::ArchiveManager(
-                    cx.new(|cx| ArchiveManager::new(store, &modality, window, cx)),
-                ),
-                WindowContent::Settings(content) => {
-                    Body::Settings(settings::Settings::new(content, cx))
-                }
-                WindowContent::About(content) => Body::About(about::About::new(content, cx)),
-            };
+        let body = match content {
+            WindowContent::Library {
+                archive,
+                freshness,
+                actions,
+            } => Body::Library(
+                cx.new(|cx| LibraryView::new(archive, freshness, actions, &modality, cx)),
+            ),
+            WindowContent::StartupFailed => Body::StartupFailed,
+            WindowContent::ArchiveManager(store) => {
+                Body::ArchiveManager(cx.new(|cx| ArchiveManager::new(store, &modality, window, cx)))
+            }
+            WindowContent::Settings(content) => {
+                Body::Settings(settings::Settings::new(content, cx))
+            }
+            WindowContent::About(content) => Body::About(about::About::new(content, cx)),
+        };
         Self {
             body,
             open,
@@ -152,11 +149,13 @@ impl HostWindow {
     pub fn set_archive(
         &mut self,
         presented: Option<(ActiveArchive, Library)>,
-        paused: bool,
+        freshness: Freshness,
         cx: &mut Context<Self>,
     ) {
         if let Body::Library(library) = &self.body {
-            library.update(cx, |library, cx| library.set_archive(presented, paused, cx));
+            library.update(cx, |library, cx| {
+                library.set_archive(presented, freshness, cx)
+            });
         }
     }
 
