@@ -804,7 +804,7 @@ impl Gallery {
                 "Scan on startup",
                 Some("Looks for added or removed EPUB files when the archive opens."),
                 theme,
-                ui::switch(
+                div().flex().child(ui::preference_switch(
                     control(
                         "pref-scan",
                         "Scan on startup",
@@ -818,7 +818,7 @@ impl Gallery {
                     on(cx, |gallery, _, _| {
                         gallery.controls.scan = !gallery.controls.scan
                     }),
-                ),
+                )),
             ))
             .child(ui::preference_row(
                 "pref-row-size",

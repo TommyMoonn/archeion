@@ -90,10 +90,10 @@ fn run(root: &Path, command: &str, cx: &mut App) {
     let report = |root: &Path, outcome: String| fs::write(root.join(OUTCOME), outcome).unwrap();
     let words: Vec<&str> = command.split_whitespace().collect();
     match words[..] {
-        ["preview", theme, "owned-by-theme-manager"] => {
+        ["preview", theme, "owned-by-settings"] => {
             // Like its future consumer, the owning window starts the preview
             // from its own update, while GPUI leases that window.
-            let owner = cx.global::<Host>().windows[&WindowKind::ThemeManager];
+            let owner = cx.global::<Host>().windows[&WindowKind::Settings];
             let id = owner.window_id();
             owner
                 .update(cx, |_, _, cx| {
@@ -323,34 +323,18 @@ fn system_preview_and_contrast_precedence_reaches_every_window_and_reverts_on_cl
         "com.archeion.native.test.appearance-precedence.{}",
         std::process::id()
     );
-    let book = fixture.path().join("Appearance.epub");
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub"),
-        &book,
-    )
-    .unwrap();
-    let mut process = Process::launch(
-        fixture.path(),
-        &identity,
-        fixture.path(),
-        &["--open-epub", book.to_str().unwrap()],
-    );
-    let reader = wait_for("standalone Reader", || {
-        process
-            .windows("Appearance.epub - Archeion Reader")
-            .first()
-            .copied()
-    });
-    assert!(Process::spawn(fixture.path(), &identity).exit().success());
+    let mut process = Process::spawn(fixture.path(), &identity);
     let (manager, main) = open_main(&process, fixture.path());
-    invoke_ready_button(main, "Theme Manager");
-    let theme_manager = wait_for("Theme Manager", || {
-        process
-            .windows(WindowKind::ThemeManager.title())
-            .first()
-            .copied()
-    });
-    let windows = [reader, manager, main, theme_manager];
+    let utility = |kind: WindowKind| {
+        invoke_ready_button(main, kind.title());
+        wait_for(kind.title(), || {
+            process.windows(kind.title()).first().copied()
+        })
+    };
+    let about = utility(WindowKind::About);
+    // The preview's owner, as Theme Manager will be (P).
+    let settings = utility(WindowKind::Settings);
+    let windows = [about, manager, main, settings];
     expect_all(
         &windows,
         DARK_CANVAS,
@@ -358,10 +342,10 @@ fn system_preview_and_contrast_precedence_reaches_every_window_and_reverts_on_cl
         "System resolves the dark system",
     );
 
-    fixture.set_system("light", reader);
+    fixture.set_system("light", about);
     expect_all(&windows, LIGHT_CANVAS, false, "System follows the system");
 
-    fixture.command("preview dark owned-by-theme-manager");
+    fixture.command("preview dark owned-by-settings");
     expect_all(&windows, DARK_CANVAS, true, "a preview overrides System");
 
     fixture.set_system("light contrast", main);
@@ -380,7 +364,7 @@ fn system_preview_and_contrast_precedence_reaches_every_window_and_reverts_on_cl
     // resolves System against the current system, not the earlier palette.
     fixture.set_system("light", main);
     expect_all(&windows, DARK_CANVAS, true, "the preview outranks System");
-    close(theme_manager);
+    close(settings);
     expect_all(
         &windows[..3],
         LIGHT_CANVAS,
@@ -389,7 +373,7 @@ fn system_preview_and_contrast_precedence_reaches_every_window_and_reverts_on_cl
     );
     assert_eq!(fixture.saved(), ThemeSelection::System);
 
-    close(reader);
+    close(about);
     close(manager);
     close(main);
     assert!(process.exit().success());

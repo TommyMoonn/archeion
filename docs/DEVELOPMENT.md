@@ -117,8 +117,10 @@ direct command.
 
 To exercise the native launch arguments from a development shell, run
 `cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
-The native host also accepts a single EPUB path or a local `file:` URL. Run
-interactive keyboard, IME, accessibility, performance, packaging, and signing
+The native host also accepts a single EPUB path or a local `file:` URL. Until
+the native Reader exists, it checks the file and reports either the file's
+problem or that it cannot show EPUB files on their own yet; no window opens.
+Run interactive keyboard, IME, accessibility, performance, packaging, and signing
 checks separately when they apply.
 
 ### Component gallery
@@ -604,9 +606,7 @@ Closing Archive Manager before the Library has opened in this process resumes
 startup with the last archive that was available at launch, or exits when there
 was none; locating or rechecking an archive is not a selection. A pending
 archive operation keeps the process alive until its commit settles, and an open
-that settles after startup resumed switches Main to that archive. Until H
-replaces the Main shell, Main also carries the interim D.4 EPUB and folder input
-controls and its EPUB drop target.
+that settles after startup resumed switches Main to that archive.
 
 The host's Library owner (`host/library.rs`) runs every reconciliation of an
 archive: it opens the `BookCatalog`, reads its generation, scans with a

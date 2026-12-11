@@ -5,32 +5,59 @@ use crate::tests::{prepare, press};
 use super::*;
 
 #[derive(Default)]
-struct Requests(Vec<WindowSetting>);
+struct Requests(Vec<Setting>);
 
 impl Global for Requests {}
 
-#[gpui::test]
-fn a_pending_window_setting_keeps_focus_and_refuses_keyboard_and_pointer_activation(
-    cx: &mut TestAppContext,
-) {
+fn settings(cx: &mut TestAppContext) -> gpui::WindowHandle<HostWindow> {
     prepare(cx);
     cx.set_global(Requests::default());
-    let window = cx.add_window(|window, cx| {
+    cx.add_window(|window, cx| {
         HostWindow::new(
-            WindowContent::Settings {
-                startup: "Reopen Library",
-                scan_on_startup: true,
+            WindowContent::Settings(SettingsContent {
+                startup: StartupBehavior::OpenLastArchive,
                 remember_placement: false,
-                placement_busy: false,
-                placement_error: None,
-                change_window_setting: |change, cx| cx.global_mut::<Requests>().0.push(change),
-            },
+                busy: false,
+                error: None,
+                change: |change, cx| cx.global_mut::<Requests>().0.push(change),
+            }),
             |_, _, _| false,
             crate::tests::UTILITY,
             window,
             cx,
         )
+    })
+}
+
+/// Settings commits each supported preference through the host's one write,
+/// from the keyboard as from the pointer (SET-003, A11Y-008).
+#[gpui::test]
+fn settings_request_the_startup_and_window_changes_their_controls_show(cx: &mut TestAppContext) {
+    let window = settings(cx);
+    let mut input = VisualTestContext::from_window(window.into(), cx);
+    // Tab enters the startup choice at its current value; an arrow chooses
+    // the other value, then Tab leaves the group for the next preference.
+    press(&mut input, "tab right tab space");
+    let reset = input.debug_bounds("reset-placement").unwrap();
+    input.simulate_click(reset.center(), Modifiers::none());
+    input.run_until_parked();
+    cx.read_global(|requests: &Requests, _| {
+        assert_eq!(
+            requests.0,
+            [
+                Setting::Startup(StartupBehavior::ShowArchiveManager),
+                Setting::ToggleRememberPlacement,
+                Setting::ResetWindow,
+            ]
+        );
     });
+}
+
+#[gpui::test]
+fn a_pending_window_setting_keeps_focus_and_refuses_keyboard_and_pointer_activation(
+    cx: &mut TestAppContext,
+) {
+    let window = settings(cx);
     let mut input = VisualTestContext::from_window(window.into(), cx);
     let expect_toggles = |cx: &TestAppContext, count| {
         cx.read_global(|requests: &Requests, _| {
@@ -39,27 +66,29 @@ fn a_pending_window_setting_keeps_focus_and_refuses_keyboard_and_pointer_activat
                 requests
                     .0
                     .iter()
-                    .all(|change| *change == WindowSetting::ToggleRemember)
+                    .all(|change| *change == Setting::ToggleRememberPlacement)
             );
         });
     };
     let expect_focus = |cx: &mut TestAppContext| {
         window
             .update(cx, |view, window, _| {
-                let [remember, _] = view.window_settings.as_ref().unwrap();
-                assert!(remember.is_focused(window));
+                let Body::Settings(settings) = &view.body else {
+                    panic!("a Settings window");
+                };
+                assert!(settings.remember.is_focused(window));
             })
             .unwrap();
     };
     let set_placement = |cx: &mut TestAppContext, remember, busy| {
         window
             .update(cx, |view, _, cx| {
-                view.set_placement_settings(remember, busy, None, cx)
+                view.set_settings(StartupBehavior::OpenLastArchive, remember, busy, None, cx)
             })
             .unwrap();
         cx.refresh().unwrap();
     };
-    press(&mut input, "tab space");
+    press(&mut input, "tab tab space");
     expect_focus(cx);
     expect_toggles(cx, 1);
 
@@ -103,11 +132,11 @@ fn the_title_bar_keeps_its_caption_targets_at_the_trailing_edge_above_the_conten
     let open = |cx: &mut TestAppContext, caption: ui::Caption| {
         let window = cx.add_window(|window, cx| {
             HostWindow::new(
-                WindowContent::About {
+                WindowContent::About(AboutContent {
                     version: "test",
-                    open_website: |_, _| {},
-                    website_busy: false,
-                },
+                    open_link: |_, _, _| {},
+                    opening: false,
+                }),
                 |_, _, _| false,
                 caption,
                 window,

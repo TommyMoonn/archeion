@@ -459,7 +459,7 @@ fn reopened_settings_shows_a_failure_after_its_origin_closed() {
     });
     with_named_element(
         replacement,
-        "Could not save window settings. Try again.",
+        "Could not save this setting. Try again.",
         |_| Some(()),
     );
     close(replacement);
@@ -484,7 +484,7 @@ fn reopened_about_tracks_the_previous_window_operation_until_it_settles() {
     let about = wait_for("first About window", || {
         process.windows(WindowKind::About.title()).first().copied()
     });
-    invoke_ready_button(about, "Open Archeion website");
+    invoke_ready_button(about, "Website");
     wait_for("website worker started", || {
         root.path().join("website-started").exists().then_some(())
     });
@@ -499,7 +499,7 @@ fn reopened_about_tracks_the_previous_window_operation_until_it_settles() {
     let replacement = wait_for("replacement About", || {
         process.windows(WindowKind::About.title()).first().copied()
     });
-    with_named_element(replacement, "Open Archeion website", |element| {
+    with_named_element(replacement, "Website", |element| {
         assert!(
             unsafe {
                 element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
@@ -509,7 +509,7 @@ fn reopened_about_tracks_the_previous_window_operation_until_it_settles() {
         Some(())
     });
     fs::write(root.path().join("resume-website"), []).unwrap();
-    with_named_element(replacement, "Open Archeion website", |element| {
+    with_named_element(replacement, "Website", |element| {
         unsafe { element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }
             .ok()
             .map(|_| ())
@@ -574,8 +574,12 @@ impl Process {
     }
 }
 
+/// Until L delivers the Reader, an EPUB that Windows asks Archeion to open
+/// is checked as the Reader would check it, then reported as unavailable,
+/// cold or warm. No placeholder window opens and a running Archeion keeps
+/// what it shows (SYS-001).
 #[test]
-fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
+fn external_epubs_report_their_problem_or_an_unavailable_reader_without_a_window() {
     use url::Url;
 
     let root = tempfile::tempdir().expect("isolated activation fixture");
@@ -587,15 +591,10 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
         root.path().file_name().unwrap().to_string_lossy()
     );
     let book = "A book 日本語.epub";
-    let same_book = "a BOOK 日本語.EPUB";
-    let other_book = "Second book.epub";
-    let alias = "Hard link.epub";
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub");
     let original = fs::read(fixture).unwrap();
     fs::write(cwd.join(book), &original).unwrap();
-    fs::write(cwd.join(other_book), &original).unwrap();
-    fs::hard_link(cwd.join(book), cwd.join(alias)).unwrap();
     fs::write(cwd.join("Malformed.epub"), b"not an EPUB").unwrap();
     fs::write(cwd.join("Other.txt"), &original).unwrap();
     fs::create_dir(cwd.join("Directory.epub")).unwrap();
@@ -603,50 +602,19 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
         .unwrap()
         .set_len(epub::MAX_LOCAL_EPUB_BYTES + 1)
         .unwrap();
-
-    let first_title = format!("{book} - Archeion Reader");
-    let second_title = format!("{other_book} - Archeion Reader");
+    const UNAVAILABLE: &str = "cannot show EPUB files on their own yet";
     let launch = |args: &[&str]| Process::launch(root.path(), &identity, &cwd, args);
-    launch(&["Missing.epub"]).expect_error("could not find the EPUB");
-    let absolute = cwd.join(book);
-    let initial_args = ["--open-epub", absolute.to_str().unwrap()];
-    let mut children = [
-        Process::launch(root.path(), &identity, root.path(), &initial_args),
-        Process::launch(root.path(), &identity, root.path(), &initial_args),
-        Process::launch(root.path(), &identity, root.path(), &initial_args),
-    ];
-    let owner = wait_for("one cold standalone process", || {
-        children
-            .iter()
-            .position(|child| child.windows(&first_title).len() == 1)
-    });
-    for (index, child) in children.iter_mut().enumerate() {
-        if index != owner {
-            assert!(child.exit().success());
-        }
-    }
-    let owner = &mut children[owner];
-    let first = wait_for("the cold standalone Reader", || {
-        owner.windows(&first_title).first().copied()
-    });
-    assert!(owner.windows(WindowKind::Main.title()).is_empty());
-    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
 
-    // SAFETY: The fixture owns this native Reader window.
-    assert_ne!(unsafe { ShowWindowAsync(first, SW_MINIMIZE) }, 0);
-    wait_for("the Reader to minimize", || {
-        (unsafe { IsIconic(first) } != 0).then_some(())
-    });
-    assert!(launch(&[same_book]).exit().success());
-    wait_for("case-equivalent activation to restore the Reader", || {
-        (unsafe { IsIconic(first) } == 0).then_some(())
-    });
-    assert!(
-        owner
-            .windows(&format!("{same_book} - Archeion Reader"))
-            .is_empty()
-    );
-    // The owner has a different CWD. Both forms must resolve in the launcher.
+    // Cold: the file's own problem, or the unavailable Reader, and an exit.
+    let absolute = cwd.join(book);
+    Process::launch(
+        root.path(),
+        &identity,
+        root.path(),
+        &["--open-epub", absolute.to_str().unwrap()],
+    )
+    .expect_error(UNAVAILABLE);
+    // Relative forms resolve in the launcher's directory.
     let mut components = absolute.components();
     let Some(std::path::Component::Prefix(drive)) = components.next() else {
         panic!("fixture must be on a local drive");
@@ -657,30 +625,15 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
     };
     let drive_relative = format!("{}:{book}", char::from(letter));
     let rooted: PathBuf = components.collect();
-    assert!(launch(&[&drive_relative]).exit().success());
-    assert!(launch(&[rooted.to_str().unwrap()]).exit().success());
-    assert_eq!(owner.windows(&first_title), [first]);
-
     let url = Url::from_file_path(cwd.join(book)).unwrap();
-    let mut duplicates = [launch(&[url.as_str()]), launch(&[alias])];
-    let mut distinct = [launch(&[other_book]), launch(&[other_book])];
-    for client in duplicates.iter_mut().chain(distinct.iter_mut()) {
-        assert!(client.exit().success());
+    for input in [
+        book,
+        &drive_relative,
+        rooted.to_str().unwrap(),
+        url.as_str(),
+    ] {
+        launch(&[input]).expect_error(UNAVAILABLE);
     }
-    assert_eq!(owner.windows(&first_title), [first]);
-    assert!(
-        owner
-            .windows(&format!("{alias} - Archeion Reader"))
-            .is_empty()
-    );
-    let second = wait_for("the distinct standby Reader", || {
-        let windows = owner.windows(&second_title);
-        assert!(windows.len() <= 1);
-        windows.first().copied()
-    });
-    assert_ne!(first, second);
-    assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
-
     for (input, message) in [
         ("Missing.epub", "could not find the EPUB"),
         ("Directory.epub", "could not read the EPUB"),
@@ -698,77 +651,29 @@ fn external_epubs_launch_and_reuse_real_windows_without_opening_the_library() {
         launch(&[input]).expect_error(message);
     }
     launch(&["--open-epub"]).expect_error("Choose one .epub file");
-    assert_eq!(owner.windows(&first_title), [first]);
-    assert_eq!(owner.windows(&second_title), [second]);
-    assert!(owner.windows(WindowKind::Main.title()).is_empty());
 
-    assert!(launch(&[]).exit().success());
-    let manager = wait_for("the later Archive Manager", || {
+    // Warm: the running Archeion answers and keeps its one window.
+    let mut owner = Process::spawn(root.path(), &identity);
+    let manager = wait_for("Archive Manager", || {
         owner
             .windows(WindowKind::ArchiveManager.title())
             .first()
             .copied()
     });
-    let main = select_archive(owner, manager, root.path());
-    close(first);
-    wait_for("the first Reader to close", || {
-        owner.windows(&first_title).is_empty().then_some(())
-    });
-    wait_for(
-        "the closed Reader to release the original EPUB",
-        || match fs::rename(cwd.join(book), cwd.join("Moved.epub")) {
-            Ok(()) => Some(()),
-            Err(error)
-                if error.raw_os_error()
-                    == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32) =>
-            {
-                None
-            }
-            Err(error) => panic!("rename original EPUB: {error}"),
-        },
-    );
-    fs::write(cwd.join(book), &original).unwrap();
-    assert!(launch(&[book]).exit().success());
-    let reopened = wait_for("the reopened Reader", || {
-        owner.windows(&first_title).first().copied()
-    });
-    assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
-    close(main);
-    wait_for("the main shell to close", || {
+    launch(&[book]).expect_error(UNAVAILABLE);
+    launch(&["Malformed.epub"]).expect_error("could not read the EPUB format");
+    assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
+    assert!(owner.windows(WindowKind::Main.title()).is_empty());
+    assert!(
         owner
-            .windows(WindowKind::Main.title())
+            .windows(&format!("{book} - Archeion Reader"))
             .is_empty()
-            .then_some(())
-    });
-    assert!(launch(&[book]).exit().success());
-    assert_eq!(owner.windows(&first_title), [reopened]);
-    assert_eq!(owner.windows(&second_title), [second]);
-    close(reopened);
-    wait_for("the reopened Reader to close", || {
-        owner.windows(&first_title).is_empty().then_some(())
-    });
-    // SAFETY: The test owns the HWND. The bounded synchronous call establishes
-    // that the native last-window close was handled before relaunch.
-    let mut result = 0;
-    assert_ne!(
-        unsafe { SendMessageTimeoutW(second, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 5000, &mut result) },
-        0
     );
-    let mut relaunch = launch(&[other_book]);
+    close(manager);
     assert!(owner.exit().success());
-    // A secondary racing teardown may fail explicitly, or win a new primary.
-    let relaunched = wait_for("explicit shutdown rejection or a new primary", || {
-        if let Some(status) = relaunch.0.try_wait().unwrap() {
-            assert_eq!(status.code(), Some(STARTUP_FAILURE));
-            return Some(None);
-        }
-        relaunch.windows(&second_title).first().copied().map(Some)
-    });
-    if let Some(window) = relaunched {
-        close(window);
-        assert!(relaunch.exit().success());
-    }
-    assert_eq!(fs::read(cwd.join(book)).unwrap(), original);
+    // The check released the EPUB and left it unchanged.
+    fs::rename(cwd.join(book), cwd.join("Moved.epub")).unwrap();
+    assert_eq!(fs::read(cwd.join("Moved.epub")).unwrap(), original);
 }
 
 impl Drop for Process {
@@ -1130,12 +1035,17 @@ fn with_named_element<T>(
     let name = VARIANT::from(BSTR::from(label));
     let condition =
         unsafe { automation.CreatePropertyCondition(UIA_NamePropertyId, &name) }.unwrap();
-    // A visible HWND can precede the GPUI frame and any pending modal settlement.
+    // A visible HWND can precede the GPUI frame and any pending modal
+    // settlement. A preference row shares its control's name, so the first
+    // element of that name that `inspect` accepts is the one.
     wait_for(label, || unsafe {
         let root = automation
             .ElementFromHandle(AutomationWindow(window))
             .ok()?;
-        inspect(root.FindFirst(TreeScope_Descendants, &condition).ok()?)
+        let all = root.FindAll(TreeScope_Descendants, &condition).ok()?;
+        (0..all.Length().ok()?)
+            .filter_map(|index| all.GetElement(index).ok())
+            .find_map(&mut inspect)
     })
 }
 

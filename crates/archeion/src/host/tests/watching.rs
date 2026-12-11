@@ -5,15 +5,60 @@
 
 use std::process::Command;
 
-use windows::Win32::UI::Accessibility::UIA_ButtonControlTypeId;
+use windows::{
+    Win32::System::Variant::VARIANT,
+    Win32::UI::Accessibility::{
+        TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
+        UIA_FullDescriptionPropertyId, UIA_ListItemControlTypeId,
+    },
+    core::BSTR,
+};
 
 use super::{
     archives::{
         add_books, catalog, identity, invoke, named, only, seed, shows, wait_named, wait_shows,
     },
     commands::requests,
+    menus::with_automation,
     *,
 };
+
+const PAUSED: &str = "Live refresh paused. Rescan to show changes made outside Archeion.";
+
+/// How many books the list flags as missing. A missing book stays in the
+/// list, and in its count, with the flag in its description (LIB-001).
+fn missing(window: HWND) -> usize {
+    with_automation(window, |automation, root| {
+        // SAFETY: Builds a condition and reads the host's window on this thread.
+        unsafe {
+            let items = automation
+                .CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_ListItemControlTypeId.0),
+                )
+                .unwrap();
+            let Ok(all) = root.FindAll(TreeScope_Descendants, &items) else {
+                return 0;
+            };
+            (0..all.Length().unwrap_or(0))
+                .filter_map(|index| all.GetElement(index).ok())
+                .filter_map(|item| {
+                    let value = item
+                        .GetCurrentPropertyValue(UIA_FullDescriptionPropertyId)
+                        .ok()?;
+                    Some(BSTR::try_from(&value).ok()?.to_string())
+                })
+                .filter(|description| description.ends_with("Missing"))
+                .count()
+        }
+    })
+}
+
+fn wait_missing(window: HWND, count: usize) {
+    wait_for("the missing books", || {
+        (missing(window) == count).then_some(())
+    });
+}
 
 #[test]
 fn external_changes_update_the_presented_library() {
@@ -22,18 +67,19 @@ fn external_changes_update_the_presented_library() {
     add_books(&alpha, &["One.epub", "Fiction/Two.epub"]);
     let mut process = Process::spawn(root.path(), &identity("live"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "2 books in 1 folder.");
+    wait_shows(main, "2 books");
 
     add_books(&alpha, &["Three.epub"]);
-    wait_shows(main, "3 books in 1 folder.");
+    wait_shows(main, "3 books");
 
     fs::create_dir(alpha.join("Moved")).unwrap();
     fs::rename(alpha.join("Fiction/Two.epub"), alpha.join("Moved/Two.epub")).unwrap();
-    wait_shows(main, "3 books in 2 folders.");
+    wait_shows(main, "3 books");
+    assert_eq!(missing(main), 0);
 
     fs::remove_file(alpha.join("One.epub")).unwrap();
-    wait_shows(main, "2 books in 2 folders.");
-    wait_shows(main, "1 book is missing.");
+    wait_missing(main, 1);
+    assert!(shows(main, "3 books"));
     close(main);
     assert!(process.exit().success());
 }
@@ -47,13 +93,14 @@ fn live_refresh_reports_replacements_and_junctions_without_adding_linked_books()
     add_books(&outside, &["Elsewhere.epub", "Also.epub"]);
     let mut process = Process::spawn(root.path(), &identity("unsafe"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "2 books.");
+    wait_shows(main, "2 books");
 
     let replacement = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../domain/tests/fixtures/other-publication.epub");
     fs::copy(replacement, alpha.join("One.epub")).unwrap();
-    wait_shows(main, "1 book is missing.");
-    assert!(shows(main, "2 books."));
+    // The replaced book is missing and the replacement is a new book.
+    wait_missing(main, 1);
+    assert!(shows(main, "3 books"));
 
     // A linked folder is reported without adding books from its target.
     let made = Command::new("cmd")
@@ -63,8 +110,8 @@ fn live_refresh_reports_replacements_and_junctions_without_adding_linked_books()
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
-    wait_shows(main, "Some folders or files could not be read.");
-    assert!(shows(main, "2 books in 1 folder."));
+    wait_named(main, "Some folders or files could not be read.");
+    assert!(shows(main, "3 books"));
     close(main);
     assert!(process.exit().success());
 }
@@ -77,7 +124,7 @@ fn overflow_reconciles_books_whose_notifications_were_lost() {
     fs::write(root.path().join("hold-library-watch-Alpha"), []).unwrap();
     let mut process = Process::spawn(root.path(), &identity("overflow"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book.");
+    wait_shows(main, "1 book");
 
     // The watch sends this notification and then holds its worker. Settle
     // this ordinary refresh before writing anything that should be missed.
@@ -88,7 +135,7 @@ fn overflow_reconciles_books_whose_notifications_were_lost() {
             .exists()
             .then_some(())
     });
-    wait_shows(main, "2 books.");
+    wait_shows(main, "2 books");
     let settled = requests(root.path(), "library-settled");
 
     // Each filename alone takes more than 256 bytes in the 64 KiB Windows
@@ -103,7 +150,7 @@ fn overflow_reconciles_books_whose_notifications_were_lost() {
     wait_for("the host observes overflow", || {
         (requests(root.path(), "library-overflow") > 0).then_some(())
     });
-    wait_shows(main, "3 books.");
+    wait_shows(main, "3 books");
     close(main);
     assert!(process.exit().success());
     // A burst requires a bounded reconciliation, even if a final wake is
@@ -119,19 +166,19 @@ fn a_failed_refresh_keeps_the_books_and_offers_a_rescan() {
     add_books(&alpha, &["One.epub"]);
     let mut process = Process::spawn(root.path(), &identity("failed-refresh"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book.");
+    wait_shows(main, "1 book");
 
     fs::write(catalog(&alpha), "not a catalog").unwrap();
     add_books(&alpha, &["Two.epub"]);
-    wait_named(main, "Live refresh paused");
-    assert!(shows(main, "1 book."));
+    wait_named(main, PAUSED);
+    assert!(shows(main, "1 book"));
     assert!(!named(main, "Could not open this archive"));
 
     fs::remove_file(catalog(&alpha)).unwrap();
     invoke(main, "Rescan archive", UIA_ButtonControlTypeId);
-    wait_shows(main, "2 books.");
+    wait_shows(main, "2 books");
     wait_for("the notice retired", || {
-        (!named(main, "Live refresh paused")).then_some(())
+        (!named(main, PAUSED)).then_some(())
     });
     close(main);
     assert!(process.exit().success());
@@ -144,23 +191,23 @@ fn a_stopped_watch_is_reported_and_a_rescan_resumes_live_refresh() {
     add_books(&alpha, &["One.epub"]);
     let mut process = Process::spawn(root.path(), &identity("stopped"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book.");
+    wait_shows(main, "1 book");
 
     // Removing the folder stops the watch. The Library keeps its snapshot
     // and says that it may fall behind (STATE-025, ARC-013).
     fs::remove_dir_all(&alpha).unwrap();
-    wait_named(main, "Live refresh paused");
+    wait_named(main, PAUSED);
     assert!(!named(main, "Could not open this archive"));
 
     // The folder returns; a rescan reconciles it and watches it again.
     add_books(&alpha, &["One.epub", "Two.epub"]);
     invoke(main, "Rescan archive", UIA_ButtonControlTypeId);
-    wait_shows(main, "2 books.");
+    wait_shows(main, "2 books");
     wait_for("the notice retired", || {
-        (!named(main, "Live refresh paused")).then_some(())
+        (!named(main, PAUSED)).then_some(())
     });
     add_books(&alpha, &["Three.epub"]);
-    wait_shows(main, "3 books.");
+    wait_shows(main, "3 books");
     close(main);
     assert!(process.exit().success());
 }

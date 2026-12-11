@@ -136,6 +136,17 @@ fn wait_field(window: HWND, field: &str, text: &str) {
 
 /// Runs an action from an archive row's overflow menu.
 fn row_action(window: HWND, archive: &str, action: &str) {
+    choose_row_action(window, archive, action);
+    wait_closed(
+        window,
+        &format!("Actions for {archive}"),
+        UIA_MenuControlTypeId,
+    );
+}
+
+/// Chooses a row's action without waiting on the window, which the action
+/// may close.
+fn choose_row_action(window: HWND, archive: &str, action: &str) {
     let menu = format!("Actions for {archive}");
     // SAFETY: Expands a menu button of the host's window.
     find(window, &menu, UIA_ButtonControlTypeId, |element| unsafe {
@@ -147,7 +158,6 @@ fn row_action(window: HWND, archive: &str, action: &str) {
     });
     wait_open(window, &menu, UIA_MenuControlTypeId);
     invoke(window, action, UIA_MenuItemControlTypeId);
-    wait_closed(window, &menu, UIA_MenuControlTypeId);
 }
 
 fn pick(root: &Path, folder: &Path) {
@@ -512,33 +522,6 @@ fn an_unreadable_archive_list_is_set_aside_only_on_request() {
 }
 
 #[test]
-fn the_library_shell_opens_a_selected_epub_in_a_standalone_reader() {
-    let root = tempfile::tempdir().unwrap();
-    let book = root.path().join("Selected.epub");
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub"),
-        &book,
-    )
-    .unwrap();
-    seed(root.path(), "Library", true);
-    let mut process = Process::spawn(root.path(), &identity("epub"));
-    let main = only(&process, WindowKind::Main);
-    // The interim D.4 input moved from Archive Manager to the Main shell; its
-    // selection is owned by Main until H replaces it.
-    pick(root.path(), &book);
-    invoke_ready_button(main, "Open EPUB");
-    let reader = wait_for("the standalone Reader", || {
-        process
-            .windows("Selected.epub - Archeion Reader")
-            .first()
-            .copied()
-    });
-    close(reader);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
 fn managing_other_archives_keeps_a_presented_archive_whose_drive_is_away() {
     let root = tempfile::tempdir().unwrap();
     let library = seed(root.path(), "Library", true);
@@ -564,7 +547,7 @@ fn managing_other_archives_keeps_a_presented_archive_whose_drive_is_away() {
 
     // A change to another archive never discards the presented one.
     assert!(named(main, "Library"));
-    assert!(!named(main, "No archive is open."));
+    assert!(!named(main, "No archive is open"));
     close(manager);
     close(main);
     assert!(process.exit().success());
@@ -668,11 +651,11 @@ fn the_library_reveals_its_counts_once_the_archive_is_reconciled() {
     );
     assert_eq!(indicators(main), 1);
     assert!(!named(main, "No books in this archive"));
-    assert!(!shows(main, "0 books."));
+    assert!(!shows(main, "0 books"));
     assert!(!catalog(&alpha).exists());
 
     resume_scan(root.path(), "Alpha");
-    wait_shows(main, "3 books in 2 folders.");
+    wait_shows(main, "3 books");
     wait_for_count(
         main,
         "the ended episode",
@@ -760,7 +743,7 @@ fn archive_manager_opens_an_archive_only_once_its_library_is_ready() {
     // and it never shows an indicator of its own.
     resume_scan(root.path(), "Beta");
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "2 books.");
+    wait_shows(main, "2 books");
     assert!(named(main, "Beta"));
     assert_eq!(indicators(main), 0);
     assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
@@ -771,7 +754,7 @@ fn archive_manager_opens_an_archive_only_once_its_library_is_ready() {
     row_action(manager, "Gamma", "Open");
     wait_row(manager, "Gamma", "Could not read its book list");
     assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
-    assert!(shows(main, "2 books."));
+    assert!(shows(main, "2 books"));
     assert!(!named(main, "Gamma"));
     assert_eq!(fs::read(catalog(&gamma)).unwrap(), b"not a catalog");
     close(manager);
@@ -812,9 +795,10 @@ fn a_retired_archive_is_cancelled_and_never_publishes() {
         1
     );
 
-    // Another archive opens while the first is still pending.
-    row_action(manager, "Beta", "Open");
-    wait_shows(main, "2 books.");
+    // Another archive opens while the first is still pending, which closes
+    // Archive Manager.
+    choose_row_action(manager, "Beta", "Open");
+    wait_shows(main, "2 books");
     assert!(named(main, "Beta"));
     wait_for("Archive Manager closed", || {
         process
@@ -829,8 +813,8 @@ fn a_retired_archive_is_cancelled_and_never_publishes() {
     wait_for("both reconciliations settled", || {
         (requests(root.path(), "library-settled") == 3).then_some(())
     });
-    assert!(shows(main, "2 books."));
-    assert!(!shows(main, "1 book."));
+    assert!(shows(main, "2 books"));
+    assert!(!shows(main, "1 book"));
     assert!(!named(main, "Alpha"));
     assert_eq!(indicators(main), 0);
     close(main);
@@ -846,7 +830,7 @@ fn reopening_the_presented_archive_keeps_its_books_until_the_refresh_is_ready() 
     add_books(&alpha, &["One.epub"]);
     let mut process = Process::spawn(root.path(), &identity("refresh"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book.");
+    wait_shows(main, "1 book");
 
     add_books(&alpha, &["Two.epub"]);
     hold_scan(root.path(), "Alpha");
@@ -861,11 +845,11 @@ fn reopening_the_presented_archive_keeps_its_books_until_the_refresh_is_ready() 
         UIA_ProgressBarControlTypeId,
         1,
     );
-    assert!(shows(main, "1 book."));
+    assert!(shows(main, "1 book"));
     assert_eq!(indicators(main), 0);
 
     resume_scan(root.path(), "Alpha");
-    wait_shows(main, "2 books.");
+    wait_shows(main, "2 books");
 
     // A refresh that fails is reported where it was asked for; the Library
     // keeps the accepted snapshot instead of failing (STATE-025).
@@ -876,7 +860,7 @@ fn reopening_the_presented_archive_keeps_its_books_until_the_refresh_is_ready() 
     fs::write(catalog(&alpha), "not a catalog").unwrap();
     resume_scan(root.path(), "Alpha");
     wait_row(manager, "Alpha", "Could not read its book list");
-    assert!(shows(main, "2 books."));
+    assert!(shows(main, "2 books"));
     assert!(!named(main, "Could not open this archive"));
     assert_eq!(indicators(main), 0);
     close(manager);
@@ -893,7 +877,7 @@ fn locating_the_presented_archive_elsewhere_prepares_that_folder() {
     add_books(&other, &["One.epub", "Two.epub", "Three.epub"]);
     let mut process = Process::spawn(root.path(), &identity("locate"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book.");
+    wait_shows(main, "1 book");
 
     // The folder goes away and the archive is located at another folder: a
     // new scope, so the old folder's books are never shown for it (STATE-003).
@@ -910,9 +894,9 @@ fn locating_the_presented_archive_elsewhere_prepares_that_folder() {
         UIA_ProgressBarControlTypeId,
         1,
     );
-    assert!(!shows(main, "1 book."));
+    assert!(!shows(main, "1 book"));
     resume_scan(root.path(), "Other");
-    wait_shows(main, "3 books.");
+    wait_shows(main, "3 books");
     assert_eq!(indicators(main), 0);
     close(manager);
     close(main);

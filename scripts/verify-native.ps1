@@ -126,7 +126,7 @@ try {
     # Process lifecycle: single-instance election, external EPUB activation and shutdown.
     $smokeTests = @(
         'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
-        'host::tests::external_epubs_launch_and_reuse_real_windows_without_opening_the_library'
+        'host::tests::external_epubs_report_their_problem_or_an_unavailable_reader_without_a_window'
     )
     $imeTest = 'host::tests::text::ime_composition_commits_and_cancels_in_the_text_field'
 

@@ -1,8 +1,11 @@
 //! Adaptive window content under resizing and text scaling (LAY-012,
 //! LAY-014, LAY-015, LAY-016, TYP-015, TYP-016, TYP-017).
 //!
-//! A probe process shows the production Main window content in a real
-//! native window at a given Windows text scale. The test resizes the window
+//! A probe process shows a column of actions, reserved action and status
+//! slots and long copy, composed from the shared title bar, controls and
+//! window scroll owner, in a real native window at a given Windows text
+//! scale. The probe is test-only: production windows offer no such
+//! controls. The test resizes the window
 //! between a narrow and a large size, changes the content and the text scale
 //! while it is shown, and reads the content's bounds through UI Automation in
 //! logical pixels. It checks only true invariants: content stays within the
@@ -10,9 +13,14 @@
 //! content beyond the window bottom stays reachable through the window's
 //! scroll owner, and unrelated content changes do not move existing actions.
 
-use gpui::{App, AppContext, Window, WindowBounds, WindowOptions, px, size};
-use ui::{ControlSize, Density, TypeRole};
-use views::{FileInput, FileInputResult, HostWindow, WindowContent};
+use gpui::{
+    AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    Styled, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, size,
+};
+use ui::{
+    Availability, ButtonVariant, Control, ControlSize, Density, FocusModality, Scroll, TypeRole,
+    Typography,
+};
 use windows_sys::Win32::{
     Foundation::POINT,
     Graphics::Gdi::ClientToScreen,
@@ -50,27 +58,154 @@ fn folder() -> PathBuf {
     ))
 }
 
-/// Completes each file request in place, as the host does when a request
-/// settles, or toggles enlarged text for a pasted path.
-fn input(request: FileInput, window: &mut Window, cx: &mut App) {
-    let result = match request {
-        FileInput::PickFolder => FileInputResult::Folder(folder()),
-        FileInput::CopyFolder => FileInputResult::Failed(FAILURE.into()),
-        FileInput::PasteFolder => {
-            let enlarged = window.rem_size() > px(16.);
-            apply_text_scale(window, if enlarged { 1. } else { ENLARGED });
-            return;
+type Activate = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// The probe's content: seven actions, two folder actions in slots that are
+/// reserved until Choose folder fills them, the chosen folder and a status
+/// that Copy folder path fills with [`FAILURE`]. Paste folder path toggles
+/// enlarged text, as a Windows text-size change does.
+pub(super) struct LayoutProbe {
+    navigation: FocusHandle,
+    actions: Vec<FocusHandle>,
+    folder_actions: [FocusHandle; 2],
+    folder: Option<PathBuf>,
+    status: Option<String>,
+    modality: FocusModality,
+    scroll: Scroll,
+}
+
+impl LayoutProbe {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let navigation = cx.focus_handle();
+        window.focus(&navigation, cx);
+        Self {
+            navigation,
+            actions: ACTIONS
+                .iter()
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            folder_actions: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            folder: None,
+            status: None,
+            modality: FocusModality::default(),
+            scroll: Scroll::default(),
         }
-        _ => FileInputResult::Cancelled,
-    };
-    let Some(Some(view)) = window.root::<HostWindow>() else {
-        return;
-    };
-    view.update(cx, |view, cx| {
-        if view.begin_file_input(cx).is_some() {
-            view.finish_file_input(result, cx);
-        }
-    });
+    }
+}
+
+impl Render for LayoutProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<ui::Theme>().clone();
+        let caption = super::super::caption(views::WindowKind::Main);
+        let title_bar = ui::title_bar(&caption, None, &theme, &self.modality, window);
+        let entity = cx.entity();
+        let modality = &self.modality;
+        let button = |label: &'static str, focus: &FocusHandle, activate: Activate| {
+            ui::button(
+                Control {
+                    id: label,
+                    label: label.into(),
+                    description: None,
+                    focus,
+                    availability: Availability::Available,
+                },
+                ButtonVariant::Secondary,
+                &theme,
+                modality,
+                window,
+                activate,
+            )
+        };
+        let act = |change: fn(&mut Self, &mut Window)| -> Activate {
+            let entity = entity.clone();
+            Box::new(move |window, cx| {
+                entity.update(cx, |probe, cx| {
+                    change(probe, window);
+                    cx.notify();
+                });
+            })
+        };
+        let actions = ACTIONS.iter().zip(&self.actions).map(|(&label, focus)| {
+            let activate = match label {
+                "Choose folder" => act(|probe, _| probe.folder = Some(folder())),
+                "Paste folder path" => act(|_, window| {
+                    let enlarged = window.rem_size() > px(16.);
+                    apply_text_scale(window, if enlarged { 1. } else { ENLARGED });
+                }),
+                _ => act(|_, _| {}),
+            };
+            button(label, focus, activate)
+        });
+        let slot = || div().min_h(ControlSize::Standard.height());
+        let chosen = self.folder.is_some();
+        let folder_actions =
+            FOLDER_ACTIONS
+                .iter()
+                .zip(&self.folder_actions)
+                .map(|(&label, focus)| {
+                    let activate = match label {
+                        "Copy folder path" => act(|probe, _| probe.status = Some(FAILURE.into())),
+                        _ => act(|_, _| {}),
+                    };
+                    slot().when(chosen, |slot| slot.child(button(label, focus, activate)))
+                });
+        let body = TypeRole::Body.style();
+        let content =
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                // Long copy keeps a readable line length in a wide window
+                // (TYP-016).
+                .when_some(body.measure(&theme, window), |content, measure| {
+                    content.max_w(measure)
+                })
+                // One line of copy above the actions, as a window's message.
+                .child(gpui::text!(id = "window-message", "Layout probe"))
+                .children(actions)
+                .children(folder_actions)
+                .child(div().min_h_6().children(
+                    self.folder.iter().map(|path| {
+                        gpui::text!(id = "selected-folder", path.display().to_string())
+                    }),
+                ))
+                .child(ui::status(
+                    "probe-feedback",
+                    self.status.clone().map(Into::into),
+                    &theme,
+                ));
+        modality
+            .track(div().id("layout-probe"), &self.navigation)
+            .tab_group()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.colors.canvas)
+            .text_color(theme.colors.text)
+            .typography(body, &theme)
+            .on_key_down(|event, window, cx| {
+                if event.keystroke.key == "tab" {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
+            .child(title_bar)
+            .child(ui::scroll_area(
+                div()
+                    .id("window-content")
+                    .flex_1()
+                    .min_h_0()
+                    .p(theme.density.content_inset()),
+                &self.scroll,
+                &theme,
+                modality,
+                content,
+            ))
+    }
 }
 
 #[test]
@@ -103,17 +238,7 @@ fn probe() {
                 move |window, cx| {
                     window.set_window_title(PROBE);
                     apply_text_scale(window, scale);
-                    let content = WindowContent::Workspace {
-                        archive: None,
-                        live_refresh_paused: false,
-                        retry: |_, _| {},
-                        rescan: |_, _| {},
-                        input,
-                        drop_bounds: Default::default(),
-                        input_busy: false,
-                    };
-                    let caption = super::super::caption(views::WindowKind::Main);
-                    cx.new(|cx| HostWindow::new(content, |_, _, _| false, caption, window, cx))
+                    cx.new(|cx| LayoutProbe::new(window, cx))
                 },
                 cx,
             )

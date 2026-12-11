@@ -239,8 +239,38 @@ pub fn switch(
     window: &Window,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let c = &theme.colors;
     let label = control.label.clone();
+    let (hit, track) = toggle_switch(control, on, theme, modality, window, toggle);
+    hit.justify_between()
+        .gap(theme.density.control_gap())
+        .child(div().min_w_0().child(label))
+        .child(track)
+}
+
+/// The switch of a [`preference_row`], whose visible label names it. The
+/// control keeps that name for assistive technology without repeating it
+/// beside the track (CMP-018).
+pub fn preference_switch(
+    control: Control,
+    on: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (hit, track) = toggle_switch(control, on, theme, modality, window, toggle);
+    hit.child(track)
+}
+
+fn toggle_switch(
+    control: Control,
+    on: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> (Stateful<Div>, Div) {
+    let c = &theme.colors;
     let unavailable = control.availability.reason().is_some();
     let text = Paint::new(transparent(), transparent(), c.text);
     let (line, well, thumb) = if on {
@@ -294,7 +324,7 @@ pub fn switch(
             track.border_color(c.disabled)
         })
         .child(travel);
-    interactive(
+    let hit = interactive(
         control,
         Role::Switch,
         Hint::Reason,
@@ -305,11 +335,8 @@ pub fn switch(
         window,
         toggle,
     )
-    .aria_toggled(Toggled::from(on))
-    .justify_between()
-    .gap(theme.density.control_gap())
-    .child(div().min_w_0().child(label))
-    .child(track)
+    .aria_toggled(Toggled::from(on));
+    (hit, track)
 }
 
 /// A labelled box for independent selection or acknowledgment (CMP-008).

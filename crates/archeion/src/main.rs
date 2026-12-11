@@ -7,8 +7,6 @@ mod host;
 #[cfg(windows)]
 mod instance;
 #[cfg(windows)]
-mod native_drop;
-#[cfg(windows)]
 mod native_input;
 #[cfg(windows)]
 mod window_geometry;

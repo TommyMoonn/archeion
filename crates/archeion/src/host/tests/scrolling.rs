@@ -1,7 +1,7 @@
 //! The window's scroll region and shared scrollbar through native input and
 //! UI Automation (INT-018, INT-019, INT-020, LAY-013, A11Y-003, LAY-014).
 //!
-//! The layout probe shows the production Main window content in a small
+//! The layout probe shows a test-only page of actions and text in a small
 //! native window, where it overflows. Distinctive colors let captures find
 //! the scrollbar thumb and the keyboard focus indicator without the
 //! foreground. Pointer, wheel and key input are posted to the probe's own

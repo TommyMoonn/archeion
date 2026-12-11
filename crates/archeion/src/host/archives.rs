@@ -23,7 +23,7 @@ use views::{
     library::Library,
 };
 
-use crate::native_input::{self, Picker};
+use crate::native_input;
 use archeion::{native_window::hwnd, shell};
 
 use super::{
@@ -424,7 +424,7 @@ async fn pick_folder(
     });
     let result = match handle {
         Ok(handle) => {
-            let result = native_input::pick(handle, Picker::Folder, initial).await;
+            let result = native_input::pick_folder(handle, initial).await;
             cx.update(|cx| release_picker(owner.window_id(), cx));
             result
         }

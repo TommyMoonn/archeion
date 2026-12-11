@@ -50,11 +50,13 @@ fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions
             .copied()
     });
 
-    with_named_element(settings, "Window behavior", |group| unsafe {
+    with_named_element(settings, "Window", |group| unsafe {
         assert_eq!(group.CurrentControlType().unwrap(), UIA_GroupControlTypeId);
-        let switch = group.FindFirst(TreeScope_Descendants, &name(SWITCH)).ok()?;
+        let switch = group
+            .FindFirst(TreeScope_Descendants, &button(SWITCH))
+            .ok()?;
         let reset = group
-            .FindFirst(TreeScope_Descendants, &name("Reset window"))
+            .FindFirst(TreeScope_Descendants, &button("Reset window"))
             .ok()?;
         assert_eq!(
             switch.CurrentControlType().unwrap(),
@@ -72,10 +74,8 @@ fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions
     let available = Switch::read(settings);
     assert_eq!(available.state, ToggleState_Off);
     assert!(available.enabled);
-    assert_eq!(
-        available.description,
-        "Restores the previous window layout when supported."
-    );
+    // Its row carries the description; the switch has none of its own.
+    assert_eq!(available.description, "");
     toggle_ready_switch(settings, SWITCH);
     wait_for("held preference write", || {
         root.path()
@@ -87,7 +87,7 @@ fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions
     let status = with_status(settings, |name, live| {
         (!name.is_empty()).then_some((name, live))
     });
-    assert_eq!(status, ("Saving window settings".to_owned(), Polite));
+    assert_eq!(status, ("Saving settings".to_owned(), Polite));
 
     // While the write is pending the provider exposes the committed state
     // and refuses automation and pointer input.
@@ -100,7 +100,7 @@ fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions
     assert_eq!(busy.state, ToggleState_Off);
     assert!(
         busy.description
-            .contains("Unavailable while an operation is in progress.")
+            .contains("Available once the current change is saved.")
     );
     with_named_element(settings, SWITCH, |switch| unsafe {
         let toggle: IUIAutomationTogglePattern =
@@ -109,6 +109,9 @@ fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions
         Some(())
     });
     with_named_element(settings, "Reset window", |reset| unsafe {
+        if reset.CurrentControlType().ok()? != UIA_ButtonControlTypeId {
+            return None;
+        }
         assert!(!reset.CurrentIsEnabled().unwrap().as_bool());
         assert!(
             reset
@@ -117,8 +120,8 @@ fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions
         );
         Some(())
     });
-    click(settings, SWITCH);
-    click(settings, "Reset window");
+    click_button(settings, SWITCH);
+    click_button(settings, "Reset window");
     // All windows share one UI thread with a FIFO posted-message queue. Once
     // Main handles input posted after the presses above, they were handled
     // too, while the write was still held.
@@ -147,7 +150,7 @@ fn settings_provider_exposes_the_committed_state_and_refuses_unavailable_actions
     close(manager);
 
     // A pointer activation after settlement issues a new request.
-    click(settings, SWITCH);
+    click_button(settings, SWITCH);
     wait_for("pointer toggle saved", || {
         let switch = Switch::read(settings);
         (switch.enabled && switch.state == ToggleState_Off).then_some(())
@@ -168,7 +171,7 @@ fn a_utility_window_takes_focus_and_returns_it_to_its_invoking_control() {
     // Tab follows the visible order. Wait for the painted tree first and for
     // each step, so no key arrives before the frame registers its tab stops.
     assert!(!focused(main, "Archive Manager"));
-    for label in ["Archive Manager", "Settings", "Theme Manager"] {
+    for label in ["Archive Manager", "Library"] {
         press(main, TAB);
         wait_for(label, || focused(main, label).then_some(()));
     }
@@ -361,13 +364,18 @@ pub(super) fn focused(window: HWND, label: &str) -> bool {
     })
 }
 
-/// Reads the Window behavior status region's name and live setting.
+/// Reads the name and live setting of the Settings page's one status
+/// region. The page's heading shares its name and has none.
 fn with_status<T>(window: HWND, mut check: impl FnMut(String, LiveSetting) -> Option<T>) -> T {
-    with_named_element(window, "Window behavior", |group| unsafe {
-        let statuses = group
+    with_named_element(window, "Settings", |page| unsafe {
+        let statuses = page
             .FindAll(TreeScope_Descendants, &status_condition())
             .ok()?;
-        assert_eq!(statuses.Length().ok()?, 1);
+        let count = statuses.Length().ok()?;
+        assert!(count <= 1, "{count} status regions");
+        if count == 0 {
+            return None;
+        }
         let status: IUIAutomationElement = statuses.GetElement(0).ok()?;
         let live = status
             .GetCurrentPropertyValue(UIA_LiveSettingPropertyId)
@@ -383,13 +391,31 @@ fn with_status<T>(window: HWND, mut check: impl FnMut(String, LiveSetting) -> Op
 pub(super) fn click(window: HWND, label: &str) {
     // SAFETY: Both UI Automation and the conversion below use physical pixels.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let mut point = with_named_element(window, label, |element| unsafe {
-        let bounds = element.CurrentBoundingRectangle().ok()?;
-        Some(POINT {
-            x: (bounds.left + bounds.right) / 2,
-            y: (bounds.top + bounds.bottom) / 2,
-        })
+    let point = with_named_element(window, label, |element| centre(&element));
+    click_at(window, point);
+}
+
+/// Posts a left click at the centre of the control named `label` rather than
+/// its preference row, which has the same name.
+fn click_button(window: HWND, label: &str) {
+    // SAFETY: Both UI Automation and the conversion below use physical pixels.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let point = with_named_element(window, label, |element| unsafe {
+        (element.CurrentControlType().ok()? == UIA_ButtonControlTypeId).then(|| centre(&element))?
     });
+    click_at(window, point);
+}
+
+fn centre(element: &IUIAutomationElement) -> Option<POINT> {
+    // SAFETY: Reads a property of an element of the test's window.
+    let bounds = unsafe { element.CurrentBoundingRectangle() }.ok()?;
+    Some(POINT {
+        x: (bounds.left + bounds.right) / 2,
+        y: (bounds.top + bounds.bottom) / 2,
+    })
+}
+
+fn click_at(window: HWND, mut point: POINT) {
     // SAFETY: Converts physical screen coordinates into the client area of
     // this test's own window and posts an ordinary pointer press there.
     unsafe {
@@ -405,6 +431,25 @@ pub(super) fn click(window: HWND, label: &str) {
 
 fn name(label: &str) -> IUIAutomationCondition {
     condition(UIA_NamePropertyId, VARIANT::from(BSTR::from(label)))
+}
+
+/// The control named `label`, not the preference row named after it.
+fn button(label: &str) -> IUIAutomationCondition {
+    // SAFETY: Called inside with_named_element, which holds this thread's
+    // COM apartment for the lifetime of the condition.
+    unsafe {
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+        automation
+            .CreateAndCondition(
+                &name(label),
+                &condition(
+                    UIA_ControlTypePropertyId,
+                    VARIANT::from(UIA_ButtonControlTypeId.0),
+                ),
+            )
+            .unwrap()
+    }
 }
 
 fn status_condition() -> IUIAutomationCondition {

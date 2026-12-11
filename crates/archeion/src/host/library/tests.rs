@@ -36,15 +36,12 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
         }),
         windows: HashMap::new(),
         opening: HashSet::new(),
-        readers: HashMap::new(),
         placement_busy: false,
         placement_prompt: false,
         placement_error: None,
         deferred_close: None,
-        file_input_owner: None,
-        website_owner: None,
+        link_owner: None,
         picker_owner: None,
-        archive_drop: None,
         archive_work: 0,
         launched: false,
         exiting: false,
@@ -167,14 +164,14 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
     });
     let main = cx.add_window(|window, cx| {
         HostWindow::new(
-            WindowContent::Workspace {
+            WindowContent::Library {
                 archive: Some((active.clone(), Library::Pending)),
                 live_refresh_paused: false,
-                retry,
-                rescan,
-                input: |_, _, _| {},
-                drop_bounds: Default::default(),
-                input_busy: false,
+                actions: views::library::LibraryActions {
+                    open: |_, _, _| false,
+                    retry,
+                    rescan,
+                },
             },
             |_, _, _| false,
             super::super::caption(WindowKind::Main),
@@ -184,11 +181,11 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
     });
     let about = cx.add_window(|window, cx| {
         HostWindow::new(
-            WindowContent::About {
+            WindowContent::About(views::AboutContent {
                 version: "test",
-                open_website: |_, _| {},
-                website_busy: false,
-            },
+                open_link: |_, _, _| {},
+                opening: false,
+            }),
             |_, _, _| false,
             super::super::caption(WindowKind::About),
             window,

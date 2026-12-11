@@ -9,6 +9,5 @@ mod tests;
 
 pub use commands::Shortcuts;
 pub use host_window::{
-    EpubDropBounds, FileInput, FileInputResult, HostWindow, StandaloneSource, WindowContent,
-    WindowKind, WindowSetting,
+    AboutContent, AboutLink, HostWindow, Setting, SettingsContent, WindowContent, WindowKind,
 };
