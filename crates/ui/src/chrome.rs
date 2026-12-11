@@ -13,7 +13,8 @@
 
 use gpui::{
     AccessibleAction, AnyElement, App, Div, Hsla, InteractiveElement, ParentElement, Pixels, Role,
-    Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px, rgb, svg,
+    Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea, div,
+    prelude::FluentBuilder, px, rgb, svg,
 };
 
 use crate::{FocusModality, Theme, layout::BORDER};
@@ -143,6 +144,14 @@ pub(crate) const FILES: [(&str, &[u8]); 4] = [
     ),
 ];
 
+/// Feature content in the leading slot of the shared title bar.
+pub enum TitleBarLeading {
+    Content(AnyElement),
+    /// The Library's navigation plane continues into the title bar. The
+    /// remaining caption shares the workspace plane without a second divider.
+    Sidebar(AnyElement),
+}
+
 /// The window's title bar: the optional `leading` feature content, a
 /// draggable region that takes the remaining width, and the caption buttons
 /// at a fixed trailing position. The leading slot may shrink, never the
@@ -150,7 +159,7 @@ pub(crate) const FILES: [(&str, &[u8]); 4] = [
 /// drag region, so its actions never move the window.
 pub fn title_bar(
     caption: &Caption,
-    leading: Option<AnyElement>,
+    leading: Option<TitleBarLeading>,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
@@ -158,13 +167,15 @@ pub fn title_bar(
     let c = &theme.colors;
     let height = caption.bar.height();
     modality.set_chrome(height);
+    let split = matches!(&leading, Some(TitleBarLeading::Sidebar(_)));
     let (fill, line) = match caption.bar {
         TitleBar::Main => (c.chrome, c.divider),
         TitleBar::Utility => (c.utility_chrome, c.quiet_divider),
     };
+    let hit_height = if split { height } else { height - BORDER };
     let buttons = caption_commands(caption.maximizable, window.is_maximized())
         .into_iter()
-        .map(|command| caption_button(command, caption.command, height, theme));
+        .map(|command| caption_button(command, caption.command, hit_height, theme));
     div()
         .id("title-bar")
         .debug_selector(|| "title-bar".into())
@@ -173,9 +184,8 @@ pub fn title_bar(
         .flex_none()
         .w_full()
         .h(height)
-        .bg(fill)
-        .border_b(BORDER)
-        .border_color(line)
+        .bg(if split { c.canvas } else { fill })
+        .when(!split, |bar| bar.border_b(BORDER).border_color(line))
         .children(leading.map(|leading| {
             div()
                 .id("title-bar-leading")
@@ -184,7 +194,11 @@ pub fn title_bar(
                 .h_full()
                 .min_w_0()
                 .overflow_hidden()
-                .child(leading)
+                .child(match leading {
+                    TitleBarLeading::Content(content) | TitleBarLeading::Sidebar(content) => {
+                        content
+                    }
+                })
         }))
         .child(
             div()
@@ -235,8 +249,7 @@ fn caption_button(
         .items_center()
         .justify_center()
         .w(BUTTON_WIDTH)
-        // The boundary below belongs to the bar, not to the buttons.
-        .h(height - BORDER)
+        .h(height)
         .hover(move |style| style.bg(hover))
         .child(
             svg()

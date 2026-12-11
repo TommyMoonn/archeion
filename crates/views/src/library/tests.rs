@@ -180,18 +180,37 @@ fn the_title_bar_plane_tracks_the_sidebar_width(cx: &mut TestAppContext) {
     let archive = active(root.path());
     let (_, mut input) = library(cx, Some((archive, Library::Pending)));
     let mut widths = Vec::new();
-    for width in [1280., 760.] {
+    for width in [760., 1280., 1600.] {
         input.simulate_resize(size(px(width), px(720.)));
         let plane = bounds(&mut input, "library-title");
         let sidebar = bounds(&mut input, "library-sidebar");
+        let footer = bounds(&mut input, "library-sidebar-footer");
+        let navigation = bounds(&mut input, "nav-library");
+        let archive = bounds(&mut input, "open-archive-manager");
+        let about = bounds(&mut input, "open-about");
+        let settings = bounds(&mut input, "open-settings");
+        let drag = bounds(&mut input, "title-bar-drag");
         assert_eq!(plane.left(), sidebar.left());
         assert_eq!(plane.right(), sidebar.right());
-        assert!(plane.bottom() <= sidebar.top());
+        assert_eq!(plane.bottom(), sidebar.top());
+        assert_eq!(plane.right(), drag.left());
+        let minimize = bounds(&mut input, "caption-minimize");
+        let close = bounds(&mut input, "caption-close");
+        assert_eq!(drag.right(), minimize.left());
+        assert_eq!(close.right(), px(width));
         widths.push(sidebar.size.width);
+        assert!(navigation.bottom() <= footer.top());
+        assert!(archive.left() >= footer.left() && archive.right() <= about.left());
+        assert!(about.right() <= settings.left() && settings.right() <= sidebar.right());
+        assert!(footer.bottom() <= sidebar.bottom());
     }
     assert_eq!(
         widths,
-        [ui::layout::SIDEBAR_WIDTH, ui::layout::SIDEBAR_NARROW_WIDTH]
+        [
+            ui::layout::SIDEBAR_NARROW_WIDTH,
+            ui::layout::SIDEBAR_WIDTH,
+            ui::layout::SIDEBAR_WIDTH
+        ]
     );
 }
 
@@ -299,7 +318,7 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
 }
 
 /// Tab reaches the sidebar's actions in reading order before the Library
-/// content: Archive Manager, Library, Favorites, About, then Settings.
+/// content: Library, Favorites, Archive Manager, About, then Settings.
 #[gpui::test]
 fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
@@ -308,11 +327,21 @@ fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
     let (_, mut input) = library(cx, Some((archive, ready)));
     input.run_until_parked();
     crate::tests::press(&mut input, "tab enter");
-    crate::tests::press(&mut input, "tab tab enter");
+    assert!(input.debug_bounds("library-no-favorites").is_none());
+    crate::tests::press(&mut input, "tab enter");
     assert!(input.debug_bounds("library-no-favorites").is_some());
-    crate::tests::press(&mut input, "tab tab enter");
+    for _ in 0..3 {
+        crate::tests::press(&mut input, "tab enter");
+    }
     cx.read_global(|opened: &Opened, _| {
-        assert_eq!(opened.0, [WindowKind::ArchiveManager, WindowKind::Settings]);
+        assert_eq!(
+            opened.0,
+            [
+                WindowKind::ArchiveManager,
+                WindowKind::About,
+                WindowKind::Settings
+            ]
+        );
     });
 }
 

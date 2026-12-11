@@ -231,7 +231,9 @@ impl Render for HostWindow {
         let theme = cx.global::<ui::Theme>().clone();
         // The Library's title-bar plane tracks its sidebar (LAY-002).
         let leading = match &self.body {
-            Body::Library(library) => Some(library.read(cx).title_leading(&theme, window)),
+            Body::Library(library) => Some(ui::TitleBarLeading::Sidebar(
+                library.read(cx).title_leading(&theme, window),
+            )),
             _ => None,
         };
         // The shared title bar frames the window. It goes first, so anything

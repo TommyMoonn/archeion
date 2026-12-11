@@ -170,6 +170,45 @@ pub fn icon_button(
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    square(icon_action(
+        control, role, theme, modality, window, activate,
+    ))
+}
+
+/// A quiet inline action with a leading icon and a bounded text label.
+/// Its full accessible name and tooltip include the label even when the
+/// available width requires truncation (LAY-016, A11Y-019).
+pub fn compact_icon_label_button(
+    control: Control,
+    label: SharedString,
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_action(control, role, theme, modality, window, activate)
+        .min_w_0()
+        .gap_1()
+        .px_2()
+        .typography(TypeRole::Meta.style(), theme)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(gpui::Text::new_inaccessible(label)),
+        )
+}
+
+fn icon_action(
+    control: Control,
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let c = &theme.colors;
     let unavailable = control.availability.reason().is_some();
     let look = Look {
@@ -177,7 +216,7 @@ pub fn icon_button(
         hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
         pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
     };
-    square(interactive(
+    interactive(
         control,
         Role::Button,
         Hint::Name,
@@ -187,7 +226,7 @@ pub fn icon_button(
         modality,
         window,
         activate,
-    ))
+    )
     .child(glyph(role, look, unavailable, theme))
 }
 

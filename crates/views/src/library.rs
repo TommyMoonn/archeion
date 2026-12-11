@@ -705,17 +705,18 @@ impl LibraryView {
             .items_center()
             .w(width)
             .h_full()
-            .px(rems(1.))
+            .pl(rems(21. / 16.))
+            .pt(px(4.))
             .bg(c.sidebar)
             .border_r(ui::layout::BORDER)
-            .border_color(c.divider)
+            .border_color(c.quiet_divider)
             .window_control_area(WindowControlArea::Drag)
             .child(
                 div()
                     .min_w_0()
                     .truncate()
                     .typography(TypeRole::ApplicationTitle.style(), theme)
-                    .text_color(c.text_strong)
+                    .text_color(c.text)
                     .child("Archeion"),
             )
             .into_any_element()
@@ -772,44 +773,34 @@ impl LibraryView {
             &self.focus.favorites,
             Collection::Favorites,
         );
-        // The archive the Library presents, with the way to another. The
-        // name appears with the archive's books or its failure, never
-        // before, in a slot that keeps its height (STATE-008, STATE-021).
+        // Until H.8 adds direct switching, this footer action opens the
+        // actual Archive Manager. The accepted name and the books reveal
+        // together, so an archive change cannot flash a stale identity.
         let name = self
             .presented
             .as_ref()
             .filter(|_| revealed)
             .map(|presented| SharedString::from(presented.archive.name.clone()));
-        let caption = TypeRole::Caption.style();
-        let identity = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(
-                div()
-                    .typography(caption, theme)
-                    .text_color(c.muted)
-                    .child("Archive"),
-            )
-            .child(
-                div()
-                    .id("archive-name")
-                    .min_h(rems(
-                        TypeRole::SmallTitle.style().size.0
-                            * TypeRole::SmallTitle.style().line_height,
-                    ))
-                    .truncate()
-                    .typography(TypeRole::SmallTitle.style(), theme)
-                    .text_color(c.text_strong)
-                    .when_some(name, |element, name| {
-                        element
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(name.clone())
-                            .child(name)
-                    }),
-            );
+        let label = name.clone().unwrap_or_else(|| "Archives".into());
+        let archive_action = ui::compact_icon_label_button(
+            Control {
+                id: "open-archive-manager",
+                label: match name {
+                    Some(name) => format!("{name}, open Archive Manager").into(),
+                    None => "Archives, open Archive Manager".into(),
+                },
+                description: None,
+                focus: &self.focus.switcher,
+                availability: Availability::Available,
+            },
+            label,
+            IconRole::Archive,
+            theme,
+            m,
+            window,
+            opens(WindowKind::ArchiveManager),
+        )
+        .debug_selector(|| "open-archive-manager".into());
         let utility = |id, label: &'static str, role, focus, kind| {
             ui::icon_button(
                 Control {
@@ -827,6 +818,29 @@ impl LibraryView {
             )
             .debug_selector(move || id.into())
         };
+        // At enlarged text sizes the archive identity needs more room than
+        // the two utility controls leave in one row. Reflow without reducing
+        // their hit areas or losing the full archive name.
+        let stacked_footer = width < window.rem_size() * 12.;
+        let utilities = div()
+            .flex()
+            .flex_none()
+            .justify_end()
+            .gap_0p5()
+            .child(utility(
+                "open-about",
+                "About Archeion",
+                IconRole::Help,
+                &self.focus.about,
+                WindowKind::About,
+            ))
+            .child(utility(
+                "open-settings",
+                "Settings",
+                IconRole::Settings,
+                &self.focus.settings,
+                WindowKind::Settings,
+            ));
         div()
             .id("library-sidebar")
             .debug_selector(|| "library-sidebar".into())
@@ -839,26 +853,8 @@ impl LibraryView {
             .h_full()
             .bg(c.sidebar)
             .border_r(ui::layout::BORDER)
-            .border_color(c.divider)
+            .border_color(c.quiet_divider)
             .overflow_hidden()
-            .child(
-                div()
-                    .id("library-archive")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .child(identity)
-                    .child(utility(
-                        "open-archive-manager",
-                        "Archive Manager",
-                        IconRole::Archive,
-                        &self.focus.switcher,
-                        WindowKind::ArchiveManager,
-                    )),
-            )
             .child(
                 div()
                     .id("library-navigation")
@@ -866,9 +862,9 @@ impl LibraryView {
                     .aria_label("Library navigation")
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
+                    .gap_0p5()
+                    .px(rems(6. / 16.))
+                    .pt(theme.density.control_gap())
                     .child(library)
                     .child(favorites),
             )
@@ -876,28 +872,26 @@ impl LibraryView {
             .child(
                 div()
                     .id("library-sidebar-footer")
+                    .debug_selector(|| "library-sidebar-footer".into())
+                    .role(Role::Group)
+                    .aria_label("Library utilities")
                     .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_1()
-                    .px_3()
-                    .py_2()
+                    .flex_none()
+                    .when(stacked_footer, |footer| footer.flex_col())
+                    .when(!stacked_footer, |footer| footer.items_center())
+                    .gap_0p5()
+                    .mx(rems(6. / 16.))
+                    .pt_2()
+                    .pb_3()
+                    .pr_2()
                     .border_t(ui::layout::BORDER)
                     .border_color(c.quiet_divider)
-                    .child(utility(
-                        "open-about",
-                        "About Archeion",
-                        IconRole::Info,
-                        &self.focus.about,
-                        WindowKind::About,
-                    ))
-                    .child(utility(
-                        "open-settings",
-                        "Settings",
-                        IconRole::Settings,
-                        &self.focus.settings,
-                        WindowKind::Settings,
-                    )),
+                    .child(if stacked_footer {
+                        archive_action.w_full()
+                    } else {
+                        archive_action.flex_1()
+                    })
+                    .child(utilities),
             )
             .into_any_element()
     }
@@ -1084,7 +1078,7 @@ impl LibraryView {
         } else {
             None
         };
-        let rescan = ui::icon_label_button(
+        let rescan = ui::icon_button(
             Control {
                 id: "rescan-library",
                 label: "Rescan archive".into(),
@@ -1096,7 +1090,6 @@ impl LibraryView {
                     Availability::Unavailable("Available once the archive's books are listed.")
                 },
             },
-            ButtonVariant::Secondary,
             IconRole::Refresh,
             theme,
             m,

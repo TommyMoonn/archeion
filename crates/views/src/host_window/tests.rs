@@ -202,7 +202,7 @@ fn leading_title_bar_content_shrinks_before_the_drag_region_or_caption_targets(
                 .into_any_element();
             div().size_full().child(ui::title_bar(
                 &crate::tests::UTILITY,
-                Some(leading),
+                Some(ui::TitleBarLeading::Content(leading)),
                 &theme,
                 &ui::FocusModality::default(),
                 window,

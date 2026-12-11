@@ -811,7 +811,7 @@ fn open_library(owner: &Process, root: &Path) -> HWND {
 /// windows. Opening Archive Manager leaves Main's focus on its button.
 fn open_main(owner: &Process, root: &Path) -> (HWND, HWND) {
     let main = open_library(owner, root);
-    invoke_ready_button(main, WindowKind::ArchiveManager.title());
+    invoke_ready_button(main, "Library, open Archive Manager");
     let manager = wait_for("Archive Manager from the Library", || {
         owner
             .windows(WindowKind::ArchiveManager.title())
