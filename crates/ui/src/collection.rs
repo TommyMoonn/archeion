@@ -91,13 +91,18 @@ pub fn selection_mark(selected: bool, theme: &Theme) -> Div {
 /// Decodes PNG artwork, such as a cover thumbnail, into the BGRA frame GPUI
 /// draws. Run it away from the UI thread. `None` when it does not decode.
 pub fn png_image(bytes: &[u8]) -> Option<RenderImage> {
-    let mut rgba = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+    let rgba = image::load_from_memory_with_format(bytes, ImageFormat::Png)
         .ok()?
         .into_rgba8();
+    Some(rgba_image(rgba))
+}
+
+/// Converts owned RGBA pixels to the BGRA frame GPUI draws, without a decode.
+pub fn rgba_image(mut rgba: image::RgbaImage) -> RenderImage {
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);
     }
-    Some(RenderImage::new(vec![Frame::new(rgba)]))
+    RenderImage::new(vec![Frame::new(rgba)])
 }
 
 #[cfg(test)]

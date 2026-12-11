@@ -174,6 +174,40 @@ fn a_cover_is_generated_once_and_then_read_from_the_cache() {
 }
 
 #[test]
+fn decoded_covers_match_the_persisted_thumbnail_on_cold_and_warm_reads() {
+    let archive = Archive::new(&[(
+        "Book.epub",
+        epub(Declared::Item(
+            "image/jpeg",
+            Some(&image(640, 1000, ImageFormat::Jpeg)),
+        )),
+    )]);
+    let id = archive.id("Book.epub");
+    let path = Path::new("Book.epub");
+    let cold = archive.catalog.decoded_cover(&id, path).unwrap();
+    assert!(cold.generated && cold.cache_warning.is_none());
+    let warm = archive.catalog.decoded_cover(&id, path).unwrap();
+    assert!(!warm.generated);
+    let Cover::Image(png) = archive.catalog.cover(&id, path).unwrap().cover else {
+        panic!("expected cached image");
+    };
+    let expected = image::load_from_memory_with_format(&png, ImageFormat::Png)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(cold.cover, Cover::Image(expected.clone()));
+    assert_eq!(warm.cover, Cover::Image(expected));
+
+    let cache = archive
+        .root
+        .join(".archeion-native/cache")
+        .join(&archive.cached()[0]);
+    fs::write(cache, b"damaged").unwrap();
+    let rebuilt = archive.catalog.decoded_cover(&id, path).unwrap();
+    assert!(rebuilt.generated);
+    assert_eq!(rebuilt.cover, warm.cover);
+}
+
+#[test]
 fn covers_follow_the_declared_image() {
     let small = image(100, 150, ImageFormat::Png);
     let archive = Archive::new(&[

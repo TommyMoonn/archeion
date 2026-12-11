@@ -43,9 +43,10 @@ const NO_COVER: &[u8] = b"none";
 const UNUSABLE: &[u8] = b"unusable";
 
 #[derive(Debug, Eq, PartialEq)]
-pub enum Cover {
-    /// A PNG thumbnail within [`COVER_WIDTH`] by [`COVER_HEIGHT`].
-    Image(Vec<u8>),
+pub enum Cover<T = Vec<u8>> {
+    /// A thumbnail within [`COVER_WIDTH`] by [`COVER_HEIGHT`]. The default
+    /// representation is PNG bytes.
+    Image(T),
     /// The EPUB declares no cover image.
     None,
     /// The declared cover cannot be shown: it is missing or too large, or it
@@ -54,21 +55,58 @@ pub enum Cover {
 }
 
 #[derive(Debug)]
-pub struct CoverResult {
-    pub cover: Cover,
+pub struct CoverResult<T = Vec<u8>> {
+    pub cover: Cover<T>,
     /// The cover was generated from the EPUB, not read from the cache.
     pub generated: bool,
     /// The generated cover could not be cached. The cover itself is valid.
     pub cache_warning: Option<io::Error>,
 }
 
-/// The cover of `book`, whose EPUB is at `path`. Fails only when the EPUB
-/// cannot be opened or read, and then caches nothing.
+struct Thumbnail {
+    png: Vec<u8>,
+    image: DynamicImage,
+}
+
+impl CoverResult<Thumbnail> {
+    fn map<T>(self, image: impl FnOnce(Thumbnail) -> T) -> CoverResult<T> {
+        CoverResult {
+            cover: match self.cover {
+                Cover::Image(thumbnail) => Cover::Image(image(thumbnail)),
+                Cover::None => Cover::None,
+                Cover::Unusable => Cover::Unusable,
+            },
+            generated: self.generated,
+            cache_warning: self.cache_warning,
+        }
+    }
+}
+
 pub(crate) fn cover(
     archive: &ArchiveTargets,
     book: &BookId,
     path: &Path,
 ) -> io::Result<CoverResult> {
+    load(archive, book, path).map(|result| result.map(|thumbnail| thumbnail.png))
+}
+
+/// Returns the already decoded thumbnail for native rendering. Both cached
+/// and generated covers reuse the pixels validated or produced by this layer.
+pub(crate) fn decoded_cover(
+    archive: &ArchiveTargets,
+    book: &BookId,
+    path: &Path,
+) -> io::Result<CoverResult<image::RgbaImage>> {
+    load(archive, book, path).map(|result| result.map(|thumbnail| thumbnail.image.into_rgba8()))
+}
+
+/// The cover of `book`, whose EPUB is at `path`. Fails only when the EPUB
+/// cannot be opened or read, and then caches nothing.
+fn load(
+    archive: &ArchiveTargets,
+    book: &BookId,
+    path: &Path,
+) -> io::Result<CoverResult<Thumbnail>> {
     // Writers, renames and deletion are excluded while this handle is open,
     // so the revision below describes the bytes that are read.
     let source = archive.inspect_epub(path)?;
@@ -105,7 +143,7 @@ pub(crate) fn cover(
 
 /// The cover stored in `bytes` if it was generated from `revision`. A stale or
 /// damaged file gives `None` and is regenerated.
-fn cached(mut bytes: Vec<u8>, revision: &str) -> Option<Cover> {
+fn cached(mut bytes: Vec<u8>, revision: &str) -> Option<Cover<Thumbnail>> {
     if !bytes.starts_with(revision.as_bytes()) {
         return None;
     }
@@ -119,12 +157,13 @@ fn cached(mut bytes: Vec<u8>, revision: &str) -> Option<Cover> {
             limits.max_image_width = Some(COVER_WIDTH);
             limits.max_image_height = Some(COVER_HEIGHT);
             reader.limits(limits);
-            reader.decode().ok().map(|_| Cover::Image(bytes))
+            let image = reader.decode().ok()?;
+            Some(Cover::Image(Thumbnail { png: bytes, image }))
         }
     }
 }
 
-fn generate(file: std::fs::File) -> io::Result<Cover> {
+fn generate(file: std::fs::File) -> io::Result<Cover<Thumbnail>> {
     match epub::read_open_cover(file) {
         Ok(None) => Ok(Cover::None),
         Ok(Some(bytes)) => Ok(thumbnail(&bytes).map_or(Cover::Unusable, Cover::Image)),
@@ -137,7 +176,7 @@ fn generate(file: std::fs::File) -> io::Result<Cover> {
 
 /// A PNG thumbnail of a supported image, or `None` if it cannot be decoded
 /// within the limits.
-fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+fn thumbnail(bytes: &[u8]) -> Option<Thumbnail> {
     let format = image::guess_format(bytes).ok().filter(|format| {
         matches!(
             format,
@@ -168,15 +207,23 @@ fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     };
     let mut png = Cursor::new(Vec::new());
     image.write_to(&mut png, ImageFormat::Png).ok()?;
-    Some(png.into_inner())
+    Some(Thumbnail {
+        png: png.into_inner(),
+        image,
+    })
 }
 
 /// Cache `cover`, replacing the book's cover for any earlier revision.
-fn store(archive: &ArchiveTargets, name: &str, revision: &str, cover: &Cover) -> io::Result<()> {
+fn store(
+    archive: &ArchiveTargets,
+    name: &str,
+    revision: &str,
+    cover: &Cover<Thumbnail>,
+) -> io::Result<()> {
     let directory = derived_cache::open(&archive.open_root()?, true)?
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     let payload = match cover {
-        Cover::Image(png) => png.as_slice(),
+        Cover::Image(thumbnail) => thumbnail.png.as_slice(),
         Cover::None => NO_COVER,
         Cover::Unusable => UNUSABLE,
     };

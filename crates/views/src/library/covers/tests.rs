@@ -151,3 +151,56 @@ fn another_archive_releases_covers_and_drops_late_ones() {
     assert_eq!(covers.resident(), 0);
     assert_eq!(read_all(&mut covers).len(), 1);
 }
+
+/// Visible covers start first, and a slow request does not serialize the
+/// others. A new frame replaces queued work without duplicating active work.
+#[test]
+fn visible_covers_take_priority_and_workers_follow_the_latest_frame() {
+    let index = index(20);
+    let books: Vec<_> = index.books().iter().collect();
+    let mut covers = Covers::default();
+    covers.begin_frame(Some(Path::new("A")));
+    for book in &books[..10] {
+        covers.show(book);
+    }
+    covers.prioritize(books[3..8].iter().copied());
+    covers.end_frame();
+    let mut active: Vec<_> = (0..MAX_READS).map(|_| covers.next().unwrap()).collect();
+    assert_eq!(
+        active
+            .iter()
+            .map(|request| &request.key.path)
+            .collect::<Vec<_>>(),
+        books[3..3 + MAX_READS]
+            .iter()
+            .map(|book| &book.path)
+            .collect::<Vec<_>>()
+    );
+    assert!(covers.next().is_none());
+    frame(&mut covers, "A", &books[10..15]);
+    assert!(!covers.idle_with_work());
+    let request = active.remove(1);
+    covers.finish(Loaded {
+        generation: request.generation,
+        key: request.key,
+        image: None,
+    });
+    assert!(covers.idle_with_work());
+    let new = covers.next().unwrap();
+    assert_eq!(new.key.path, books[10].path);
+    assert!(covers.next().is_none());
+    for request in active.into_iter().chain([new]) {
+        covers.finish(Loaded {
+            generation: request.generation,
+            key: request.key,
+            image: None,
+        });
+    }
+    assert_eq!(
+        read_all(&mut covers),
+        books[11..15]
+            .iter()
+            .map(|book| book.path.clone())
+            .collect::<Vec<_>>()
+    );
+}

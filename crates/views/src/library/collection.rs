@@ -325,6 +325,15 @@ impl LibraryView {
                 .left(inset + (layout.item.width + layout.gap.width) * column)
                 .child(entry)
         });
+        // Overscan above the viewport is drawn first but must not delay
+        // covers currently visible to the user.
+        let visible_start = (layout.row_at(offset) * layout.columns).min(count);
+        let visible_end = ((layout.row_at(offset + viewport) + 1) * layout.columns).min(count);
+        self.covers.prioritize(
+            positions[visible_start..visible_end]
+                .iter()
+                .map(|&at| &books.index.books()[at]),
+        );
         let c = &theme.colors;
         let block = div()
             .absolute()

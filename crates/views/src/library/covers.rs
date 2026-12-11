@@ -2,14 +2,14 @@
 //!
 //! Covers are supplementary: a book shows a static placeholder in its
 //! reserved bounds until its cover arrives, and the artwork fallback when it
-//! has none. Only the books the collection draws ask for a cover, and one
-//! worker reads them off the UI thread in the order they were drawn, so a
+//! has none. Only the books the collection draws ask for a cover, and a bounded pool
+//! reads them off the UI thread, prioritizing visible books, so a
 //! fast scroll leaves no queue of covers nobody sees. A bounded number of covers
 //! stays decoded; the rest are released from the window's atlas and read
 //! again from the archive's cover cache when they return.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -24,6 +24,8 @@ use gpui::RenderImage;
 /// Covers kept decoded whatever the collection draws, so a short scroll back
 /// finds them.
 const MIN_RESIDENT: usize = 96;
+/// Limit concurrent cold decodes: each source image can be large.
+const MAX_READS: usize = 4;
 
 /// One revision of one book's file, which a cover belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -76,9 +78,9 @@ pub(super) struct Covers {
     generation: u64,
     slots: HashMap<CoverKey, Slot>,
     /// Covers the last frame drew without a result, in drawn order.
-    wanted: Vec<CoverKey>,
-    /// Whether the worker is reading covers.
-    reading: bool,
+    wanted: VecDeque<CoverKey>,
+    /// Requests in flight, including any retiring archive.
+    reading: usize,
     frame: u64,
     drawn: usize,
 }
@@ -132,10 +134,22 @@ impl Covers {
                 }
             }
             None => {
-                self.wanted.push(key);
+                self.wanted.push_back(key);
                 Shown::Pending
             }
         }
+    }
+
+    /// Visible books precede overscan and offscreen focused items. Preserve
+    /// the collection's order within each group.
+    pub(super) fn prioritize<'a>(&mut self, visible: impl Iterator<Item = &'a IndexedBook>) {
+        if self.wanted.is_empty() {
+            return;
+        }
+        let visible: HashSet<_> = visible.map(|book| &book.id).collect();
+        self.wanted
+            .make_contiguous()
+            .sort_by_key(|key| !visible.contains(&key.book));
     }
 
     /// Ends a frame: forgets the covers furthest from use beyond twice what
@@ -165,21 +179,19 @@ impl Covers {
         released
     }
 
-    /// Whether the last frame wants covers and no worker is reading.
+    /// Whether a free worker can take work from the latest frame.
     pub(super) fn idle_with_work(&self) -> bool {
-        !self.reading && !self.wanted.is_empty() && self.root.is_some()
+        self.reading < MAX_READS && !self.wanted.is_empty() && self.root.is_some()
     }
 
-    /// The next cover to read, in drawn order, or `None` when the
-    /// last frame wants no more and the worker stops.
+    /// The next cover to read, visible first, or `None` when no worker
+    /// slot or queued cover is available.
     pub(super) fn next(&mut self) -> Option<Request> {
-        let Some(root) = self.root.clone() else {
-            self.wanted.clear();
-            self.reading = false;
+        if self.reading >= MAX_READS {
             return None;
-        };
-        while !self.wanted.is_empty() {
-            let key = self.wanted.remove(0);
+        }
+        let root = self.root.clone()?;
+        while let Some(key) = self.wanted.pop_front() {
             if self.slots.contains_key(&key) {
                 continue;
             }
@@ -190,19 +202,19 @@ impl Covers {
                     used: self.frame,
                 },
             );
-            self.reading = true;
+            self.reading += 1;
             return Some(Request {
                 generation: self.generation,
                 root: root.clone(),
                 key,
             });
         }
-        self.reading = false;
         None
     }
 
     /// Records a cover the worker read, unless its archive was retired.
     pub(super) fn finish(&mut self, loaded: Loaded) {
+        self.reading -= 1;
         if loaded.generation != self.generation {
             return;
         }
@@ -248,13 +260,13 @@ pub(super) fn read(request: Request, catalog: OpenCatalog) -> (OpenCatalog, Load
             return (None, loaded);
         }
     };
-    let image = match catalog.cover(&key.book, &key.path) {
+    let image = match catalog.decoded_cover(&key.book, &key.path) {
         Ok(result) => {
             if let Some(warning) = result.cache_warning {
                 eprintln!("Could not cache a cover: {warning}");
             }
             match result.cover {
-                Cover::Image(png) => ui::png_image(&png).map(Arc::new),
+                Cover::Image(rgba) => Some(Arc::new(ui::rgba_image(rgba))),
                 Cover::None | Cover::Unusable => None,
             }
         }

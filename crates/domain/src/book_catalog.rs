@@ -246,6 +246,16 @@ impl BookCatalog {
         book_covers::cover(&self.archive, book, path)
     }
 
+    /// Returns the cover as decoded RGBA pixels, avoiding another PNG decode
+    /// on the native rendering path. Uses the same validated on-disk cache.
+    pub fn decoded_cover(
+        &self,
+        book: &BookId,
+        path: &Path,
+    ) -> io::Result<CoverResult<image::RgbaImage>> {
+        book_covers::decoded_cover(&self.archive, book, path)
+    }
+
     /// Record an application-initiated move before performing it. Each known
     /// book at `from`, or below it when `from` is a folder, is then expected at
     /// the same place under `to`. The next accepted reconciliation finds it at

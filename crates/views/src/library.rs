@@ -366,32 +366,31 @@ impl LibraryView {
         item.clone()
     }
 
-    /// Reads the covers the last frame wanted, one at a time and nearest
-    /// first, until it wants none.
+    /// Fills the bounded worker pool from the latest frame, visible covers
+    /// first. Each worker reuses its open catalog while work remains.
     fn read_covers(&mut self, cx: &mut Context<Self>) {
-        let Some(first) = self.covers.next() else {
-            return;
-        };
-        cx.spawn(async move |view, cx| {
-            let mut request = first;
-            let mut catalog = None;
-            loop {
-                let (open, loaded) = cx
-                    .background_spawn(async move { covers::read(request, catalog) })
-                    .await;
-                catalog = open;
-                let next = view.update(cx, |view, cx| {
-                    view.covers.finish(loaded);
-                    cx.notify();
-                    view.covers.next()
-                });
-                match next {
-                    Ok(Some(next)) => request = next,
-                    _ => break,
+        while let Some(first) = self.covers.next() {
+            cx.spawn(async move |view, cx| {
+                let mut request = first;
+                let mut catalog = None;
+                loop {
+                    let (open, loaded) = cx
+                        .background_spawn(async move { covers::read(request, catalog) })
+                        .await;
+                    catalog = open;
+                    let next = view.update(cx, |view, cx| {
+                        view.covers.finish(loaded);
+                        cx.notify();
+                        view.covers.next()
+                    });
+                    match next {
+                        Ok(Some(next)) => request = next,
+                        _ => break,
+                    }
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
     }
 
     /// Moves keyboard focus to the search field (Focus search, CMD-005).

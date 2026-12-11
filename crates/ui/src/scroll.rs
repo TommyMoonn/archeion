@@ -9,8 +9,8 @@
 //! part of the actual content: dragging it follows the pointer, a press on the
 //! track pages toward the pointer, and neither moves focus nor reaches the
 //! content beneath. Wheel and touchpad input move the region under the
-//! pointer by the distance the platform reports, without a multiplier, and
-//! pass to the containing region only when this one cannot move. Arrow keys,
+//! pointer with smooth, accelerated wheel movement and direct pixel input.
+//! Input passes to the containing region only at the scroll boundary. Arrow keys,
 //! Page Up, Page Down, Home and End scroll the region holding focus unless
 //! the focused control uses them.
 //!
@@ -21,6 +21,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Instant,
 };
 
 use gpui::{
@@ -59,6 +60,39 @@ struct Bar {
     /// The region's line height when it was last drawn. Input arrives
     /// outside drawing, where the region's text style is not in effect.
     line: Cell<Pixels>,
+    motion: Cell<Option<WheelMotion>>,
+    frame_pending: Cell<bool>,
+}
+
+/// A single accumulated wheel destination. Pixel input, scrollbar drags and
+/// programmatic navigation bypass this motion.
+#[derive(Clone, Copy)]
+struct WheelMotion {
+    target: Pixels,
+    updated: Instant,
+}
+
+impl WheelMotion {
+    fn target(current: Pixels, pending: Option<Self>, delta: Pixels, max: Pixels) -> Pixels {
+        let base = pending
+            .filter(|motion| (motion.target - current > Pixels::ZERO) == (delta > Pixels::ZERO))
+            .map_or(current, |motion| motion.target);
+        (base + delta).clamp(-max, Pixels::ZERO)
+    }
+
+    fn step(self, current: Pixels, now: Instant) -> Pixels {
+        let elapsed = now.saturating_duration_since(self.updated).as_secs_f32();
+        let remaining = self.target - current;
+        // Like Sonora’s shared glide, approach the destination using elapsed
+        // time rather than a fixed distance per frame. End exactly at
+        // the destination rather than scheduling subpixel tail frames.
+        let next = self.target - remaining * (-elapsed / 0.028).exp();
+        if (self.target - next).abs() <= px(0.5) {
+            self.target
+        } else {
+            next
+        }
+    }
 }
 
 impl Scroll {
@@ -70,6 +104,11 @@ impl Scroll {
     /// Moves the content to `y`, a non-positive offset, within its extent.
     /// Returns whether it moved.
     fn move_to(&self, y: Pixels) -> bool {
+        self.bar.motion.set(None);
+        self.set_position(y)
+    }
+
+    fn set_position(&self, y: Pixels) -> bool {
         let offset = self.handle.offset();
         let y = y.clamp(-self.handle.max_offset().y, Pixels::ZERO);
         if y == offset.y {
@@ -98,6 +137,7 @@ impl Scroll {
     /// the content's extent, so a caller that changes the content in the same
     /// frame can anchor to the new geometry.
     pub fn scroll_to(&self, offset: Pixels) {
+        self.bar.motion.set(None);
         let current = self.handle.offset();
         self.handle
             .set_offset(point(current.x, -offset.max(Pixels::ZERO)));
@@ -185,6 +225,7 @@ fn scrollable(
     let active = if c.contrast { c.selected } else { c.box_line };
     let enter = (scroll.clone(), modality.reveals());
     let wheel = scroll.clone();
+    let animate = theme.animate;
     let leave = (scroll.clone(), modality.reveals());
     let measured = scroll.clone();
     let painted = (scroll.clone(), modality.clone());
@@ -204,7 +245,7 @@ fn scrollable(
                     reveals.borrow_mut().open.push(scroll.key());
                     window.insert_hitbox(scroll.handle.bounds(), HitboxBehavior::Normal)
                 },
-                move |_, region, window, _| listen_for_wheel(&wheel, region, window),
+                move |_, region, window, _| listen_for_wheel(&wheel, region, animate, window),
             )
             .absolute()
             .size_0(),
@@ -223,7 +264,8 @@ fn scrollable(
                         return;
                     }
                     let before = scroll.handle.offset().y;
-                    if scroll.move_by(reveal(scroll.handle.bounds(), *target)) {
+                    let distance = reveal(scroll.handle.bounds(), *target);
+                    if distance != Pixels::ZERO && scroll.move_by(distance) {
                         // Regions that contain this one show it where it
                         // will be drawn next.
                         target.origin.y += scroll.handle.offset().y - before;
@@ -279,13 +321,13 @@ fn page(scroll: &Scroll) -> Pixels {
 const PAGE_PER_NOTCH: f32 = u32::MAX as f32;
 
 /// The distance a wheel or touchpad event moves the content: pixels as the
-/// platform reports them, lines at the region's line height, or pages when
+/// platform reports them, wheel lines at twice the region's line height, or pages when
 /// Windows is set to scroll one screen at a time.
 fn wheel_distance(delta: ScrollDelta, line: Pixels, page: Pixels) -> Pixels {
     match delta {
         ScrollDelta::Pixels(delta) => delta.y,
         ScrollDelta::Lines(delta) if delta.y.abs() >= 1e6 => page * (delta.y / PAGE_PER_NOTCH),
-        ScrollDelta::Lines(delta) => line * delta.y,
+        ScrollDelta::Lines(delta) => line * delta.y * 2.,
     }
 }
 
@@ -327,18 +369,73 @@ fn reveal(viewport: Bounds<Pixels>, target: Bounds<Pixels>) -> Pixels {
 /// It listens before the region's content is drawn, so it runs after the
 /// listeners of nested regions and before the region's own, which it
 /// replaces when it moves the content.
-fn listen_for_wheel(scroll: &Scroll, region: Hitbox, window: &mut Window) {
+fn listen_for_wheel(scroll: &Scroll, region: Hitbox, animate: bool, window: &mut Window) {
     scroll.bar.line.set(window.line_height());
+    let owner = window.current_view();
+    if scroll.bar.motion.get().is_some() && !scroll.bar.frame_pending.replace(true) {
+        let scroll = scroll.clone();
+        // Apply the next offset before rendering, so virtualized collections
+        // choose their rows using the same position as the scrollbar.
+        window.on_next_frame(move |_, cx| {
+            scroll.bar.frame_pending.set(false);
+            let Some(mut motion) = scroll.bar.motion.get() else {
+                return;
+            };
+            let now = cx.background_executor().now();
+            motion.target = motion
+                .target
+                .clamp(-scroll.handle.max_offset().y, Pixels::ZERO);
+            let next = if animate {
+                motion.step(scroll.handle.offset().y, now)
+            } else {
+                motion.target
+            };
+            motion.updated = now;
+            scroll.set_position(next);
+            scroll
+                .bar
+                .motion
+                .set((next != motion.target).then_some(motion));
+            cx.notify(owner);
+        });
+    }
     let wheel = scroll.clone();
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
         if !phase.bubble() || !region.should_handle_scroll(window) {
             return;
         }
         let distance = wheel_distance(event.delta, wheel.bar.line.get(), page(&wheel));
-        // At its end the region leaves the input to the one containing it.
-        if wheel.move_by(distance) {
+        if distance == Pixels::ZERO {
+            return;
+        }
+        let moved = if animate && matches!(event.delta, ScrollDelta::Lines(_)) {
+            let current = wheel.handle.offset().y;
+            let target = WheelMotion::target(
+                current,
+                wheel.bar.motion.get(),
+                distance,
+                wheel.handle.max_offset().y,
+            );
+            if target == current {
+                wheel.bar.motion.set(None);
+                false
+            } else {
+                // Move immediately on input; the frame loop only supplies
+                // the remaining motion. Repeated notches accumulate.
+                let next = current + (target - current) * 0.35;
+                wheel.set_position(next);
+                wheel.bar.motion.set(Some(WheelMotion {
+                    target,
+                    updated: cx.background_executor().now(),
+                }));
+                true
+            }
+        } else {
+            wheel.move_by(distance)
+        };
+        if moved {
             cx.stop_propagation();
-            window.refresh();
+            cx.notify(owner);
         }
     });
 }
@@ -394,6 +491,7 @@ fn paint(
         cx.stop_propagation();
         window.prevent_default();
         modality.ignore_press(window);
+        pressed.bar.motion.set(None);
         let Some((top, length)) = geometry else {
             return;
         };
@@ -567,12 +665,12 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_moves_what_the_platform_reports() {
+    fn wheel_accelerates_lines_but_preserves_pixels_and_pages() {
         let (line, page) = (px(20.), px(380.));
         // Three lines per notch, as Windows sets by default.
         assert_eq!(
             wheel_distance(ScrollDelta::Lines(point(0., -3.)), line, page),
-            px(-60.)
+            px(-120.)
         );
         assert_eq!(
             wheel_distance(ScrollDelta::Pixels(point(px(0.), px(7.5))), line, page),
@@ -590,6 +688,56 @@ mod tests {
                 page
             ),
             px(95.)
+        );
+    }
+
+    #[test]
+    fn repeated_wheel_input_accumulates_and_reversal_is_immediate() {
+        let now = Instant::now();
+        let pending = WheelMotion {
+            target: px(-120.),
+            updated: now,
+        };
+        let current = px(-42.);
+        assert_eq!(
+            WheelMotion::target(current, Some(pending), px(-120.), px(500.)),
+            px(-240.)
+        );
+        assert_eq!(
+            WheelMotion::target(current, Some(pending), px(20.), px(500.)),
+            px(-22.)
+        );
+        assert_eq!(
+            WheelMotion::target(current, Some(pending), px(-600.), px(500.)),
+            px(-500.)
+        );
+        assert_eq!(
+            WheelMotion::target(current, Some(pending), px(120.), px(500.)),
+            Pixels::ZERO
+        );
+    }
+
+    #[test]
+    fn wheel_motion_is_refresh_rate_independent_and_reaches_its_destination() {
+        use std::time::Duration;
+        let now = Instant::now();
+        let motion = WheelMotion {
+            target: px(-120.),
+            updated: now,
+        };
+        let start = px(-42.);
+        let after_16 = motion.step(start, now + Duration::from_millis(16));
+        assert!(after_16 < start && after_16 > motion.target);
+        let after_32 = WheelMotion {
+            updated: now + Duration::from_millis(16),
+            ..motion
+        }
+        .step(after_16, now + Duration::from_millis(32));
+        let single = motion.step(start, now + Duration::from_millis(32));
+        assert!((after_32 - single).abs() < px(0.01));
+        assert_eq!(
+            motion.step(start, now + Duration::from_millis(200)),
+            motion.target
         );
     }
 
