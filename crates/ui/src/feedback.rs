@@ -152,9 +152,34 @@ pub fn failure_state(
     )
 }
 
-/// [`failure_state`] sized for a narrow panel, such as a catalog beside a
-/// task: the same announcement and recovery actions in a smaller glyph,
-/// heading and text.
+/// [`empty_state`] sized for a narrow panel nested in a window region, such
+/// as a catalog beside a task: the same composition in smaller text, under
+/// a heading one level below the region's.
+pub fn panel_empty_state(
+    id: &'static str,
+    heading: impl Into<SharedString>,
+    guidance: Option<SharedString>,
+    scroll: &Scroll,
+    theme: &Theme,
+    modality: &FocusModality,
+) -> Stateful<Div> {
+    centered(
+        div().id(id).role(Role::Group),
+        heading.into(),
+        guidance,
+        None,
+        Vec::new(),
+        Scale::Panel,
+        scroll,
+        theme,
+        modality,
+    )
+}
+
+/// [`failure_state`] sized for a narrow panel nested in a window region,
+/// such as a catalog beside a task: the same announcement and recovery
+/// actions in a smaller glyph and text, under a heading one level below the
+/// region's.
 pub fn panel_failure_state(
     id: &'static str,
     heading: impl Into<SharedString>,
@@ -272,7 +297,7 @@ fn centered(
                             div()
                                 .id("heading")
                                 .role(Role::Heading)
-                                .aria_level(2)
+                                .aria_level(if panel { 3 } else { 2 })
                                 .aria_label(heading.clone())
                                 .w_full()
                                 .typography(heading_role.style(), theme)
@@ -395,6 +420,51 @@ pub fn notice(
         Some(expiry) if tone != Tone::Error => expiry.apply(notice),
         _ => notice,
     }
+}
+
+/// A compact line for an ordinary operation outcome beside its task
+/// (CMP-031, COPY-014, COPY-015): the tone's glyph and one message in the
+/// tone's text color, without the fill and boundary of a [`notice`], which
+/// stays for what needs sustained attention. It reserves one line of
+/// supporting text whether or not a message shows, so an outcome never
+/// moves the controls above it. An error is announced assertively, any
+/// other tone politely.
+pub fn status_line(
+    id: &'static str,
+    status: Option<(Tone, SharedString)>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let style = TypeRole::SupportingBody.style();
+    let line = gpui::rems(style.size.0 * style.line_height);
+    let live = status
+        .as_ref()
+        .map_or(Live::Polite, |(tone, _)| tone.live());
+    div()
+        .id(id)
+        .role(match status {
+            Some((Tone::Error, _)) => Role::Alert,
+            _ => Role::Status,
+        })
+        .a11y_synthetic_children(move |tree| tree.parent_node().set_live(live))
+        .flex()
+        .items_start()
+        .gap_1p5()
+        .min_h(line)
+        .typography(style, theme)
+        .when_some(status, |row, (tone, message)| {
+            let color = tone.colors(&theme.colors).text;
+            row.aria_label(message.clone())
+                .text_color(color)
+                .child(
+                    // The glyph centers on the first line of the message.
+                    div().flex().flex_none().items_center().h(line).child(
+                        icon(tone.glyph(), theme)
+                            .size(ControlSize::Compact.glyph())
+                            .text_color(color),
+                    ),
+                )
+                .child(div().flex_1().min_w_0().child(message))
+        })
 }
 
 /// How much time a transient notice has left. Pausing keeps what is left;

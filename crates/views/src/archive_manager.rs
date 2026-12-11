@@ -13,9 +13,14 @@
 //! column with the product identity above the entry actions or the create
 //! form. When the window is too narrow for both, the catalog stacks above
 //! the task at a fixed height, so neither hides the other's actions.
-//! [`catalog`] draws the catalog, [`create`] the create form, [`dialogs`]
-//! rename and forget, and [`outcome`] turns the host's answers into the
-//! view's state and copy.
+//! [`catalog`] draws the catalog and its inline rename, [`create`] the
+//! create form, [`dialogs`] the Forget confirmation, and [`outcome`] turns
+//! the host's answers into the view's state and copy.
+//!
+//! Each outcome shows where it belongs (CMP-031): a field's problem beside
+//! that field, a row's problem in that row, and anything else in one
+//! compact status line under the task. Success that is already visible,
+//! such as a renamed or reconnected row, adds no message.
 
 mod catalog;
 mod create;
@@ -194,28 +199,19 @@ impl Busy {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Open {
-    Rename(ArchiveId),
-    Forget(ArchiveId),
+/// The outcome of the last operation that belongs to no field or row,
+/// shown in the status line under the task.
+type Feedback = (Tone, SharedString);
+
+fn error(message: impl Into<SharedString>) -> Option<Feedback> {
+    Some((Tone::Error, message.into()))
 }
 
-/// A message about the last operation, shown under the task's actions.
-#[derive(Clone, Debug, PartialEq)]
-struct Feedback {
-    tone: Tone,
-    title: SharedString,
-    detail: Option<SharedString>,
-}
-
-impl Feedback {
-    fn error(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
-        Self {
-            tone: Tone::Error,
-            title: title.into(),
-            detail: Some(detail.into()),
-        }
-    }
+/// A registered archive whose name is being edited in its row.
+struct Renaming {
+    id: ArchiveId,
+    /// Why the last attempt to save was refused, until the next edit.
+    error: Option<SharedString>,
 }
 
 /// Problems with the create form, each shown beside its field.
@@ -241,6 +237,7 @@ struct Focus {
     dialog: FocusHandle,
     dialog_cancel: FocusHandle,
     dialog_confirm: FocusHandle,
+    rename_save: FocusHandle,
     rows: HashMap<ArchiveId, [FocusHandle; 2]>,
 }
 
@@ -274,8 +271,13 @@ pub struct ArchiveManager {
     turned: Option<(Instant, bool)>,
     busy: Option<Busy>,
     feedback: Option<Feedback>,
-    dialog: Option<Open>,
-    dialog_error: Option<SharedString>,
+    /// The archive whose row reports why its last operation failed, such as
+    /// a folder Explorer could not show (DAM-005).
+    row_issue: Option<(ArchiveId, SharedString)>,
+    renaming: Option<Renaming>,
+    /// The archive the Forget confirmation is open for.
+    forgetting: Option<ArchiveId>,
+    forget_error: Option<SharedString>,
     rename: Entity<TextInput>,
     name: Entity<TextInput>,
     parent: Option<PathBuf>,
@@ -298,8 +300,11 @@ impl ArchiveManager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let rename =
-            cx.new(|cx| TextInput::new("rename-archive", "Archive name", modality, cx).required());
+        let rename = cx.new(|cx| {
+            TextInput::new("rename-archive", "Archive name", modality, cx)
+                .required()
+                .labelled_by_row()
+        });
         let name = cx.new(|cx| {
             TextInput::new("new-archive-name", "Folder name", modality, cx)
                 .required()
@@ -314,16 +319,16 @@ impl ArchiveManager {
                 move |view, _, event, window, cx| match event {
                     TextInputEvent::Submitted => {
                         keyboard.keyboard_input(window);
-                        if let Some(Open::Rename(id)) = view.dialog {
-                            view.save_name(id, cx);
-                        }
+                        view.save_name(window, cx);
                     }
                     TextInputEvent::Cancelled => {
                         keyboard.keyboard_input(window);
-                        view.close_dialog(cx);
+                        view.cancel_rename(window, cx);
                     }
                     TextInputEvent::Changed => {
-                        view.dialog_error = None;
+                        if let Some(renaming) = &mut view.renaming {
+                            renaming.error = None;
+                        }
                         cx.notify();
                     }
                 },
@@ -361,6 +366,7 @@ impl ArchiveManager {
             dialog: cx.focus_handle(),
             dialog_cancel: tab(cx),
             dialog_confirm: tab(cx),
+            rename_save: tab(cx),
             rows: HashMap::new(),
         };
         let mut view = Self {
@@ -375,8 +381,10 @@ impl ArchiveManager {
             turned: None,
             busy: None,
             feedback: None,
-            dialog: None,
-            dialog_error: None,
+            row_issue: None,
+            renaming: None,
+            forgetting: None,
+            forget_error: None,
             rename,
             name,
             parent: None,
@@ -450,9 +458,9 @@ impl ArchiveManager {
             return;
         }
         self.busy = Some(busy);
-        if !matches!(busy, Busy::Rename(_) | Busy::Forget(_)) {
-            self.feedback = None;
-        }
+        // A new operation replaces the report of the last one.
+        self.feedback = None;
+        self.row_issue = None;
         cx.emit(request);
         cx.notify();
     }
@@ -559,17 +567,7 @@ impl ArchiveManager {
             Page::Create => self.render_form(theme, window, cx),
         };
         let page = ui::page_entry(div().child(page), self.turned, theme, window);
-        let feedback = self.feedback.clone().map(|feedback| {
-            ui::notice(
-                "archive-feedback",
-                feedback.tone,
-                feedback.title,
-                feedback.detail,
-                Vec::new(),
-                None,
-                theme,
-            )
-        });
+        let feedback = ui::status_line("archive-feedback", self.feedback.clone(), theme);
         // An archive that is opening is this window's one wait: the
         // indicator stands in the status slot under the action that started
         // it, which keeps its height whether or not anything shows there
@@ -587,7 +585,7 @@ impl ArchiveManager {
             theme,
             &self.modality,
         )
-        .children(feedback);
+        .child(feedback);
         // A taller window lowers the column a little, within limits.
         let top = (height * 0.06).clamp(px(24.), px(64.));
         div()
@@ -631,7 +629,13 @@ impl ArchiveManager {
             .p_1p5()
             .rounded(ui::layout::radius::MENU)
             .border(ui::layout::BORDER)
-            .border_color(theme.colors.divider)
+            // A contrast theme draws each row's own boundary; a second one
+            // around them would nest frames.
+            .border_color(if theme.colors.contrast {
+                gpui::transparent_black()
+            } else {
+                theme.colors.divider
+            })
             .bg(theme.colors.panel)
             .child(ui::action_row(
                 Control {

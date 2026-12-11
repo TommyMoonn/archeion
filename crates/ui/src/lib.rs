@@ -35,7 +35,7 @@ pub use controls::{
 pub use dialog::{Dialog, Dismiss, Request, dialog};
 pub use feedback::{
     Expiry, Operation, Progress, Stage, Tone, empty_state, failure_state, notice, operation,
-    panel_failure_state,
+    panel_empty_state, panel_failure_state, status_line,
 };
 pub use focus::FocusModality;
 pub use fonts::{ATKINSON_HYPERLEGIBLE, INTER_VARIABLE, LITERATA, SOURCE_SERIF_4, register_fonts};

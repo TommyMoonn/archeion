@@ -54,6 +54,8 @@ const CONTEXT: &str = "TextInput";
 
 /// Undo steps kept per field; older steps are dropped.
 const HISTORY: usize = 100;
+/// The width of the painted caret.
+const CARET_WIDTH: Pixels = px(2.);
 
 /// Whether keyboard focus is in a [`TextInput`], where typed keys, including
 /// IME composition, belong to the text rather than to window commands.
@@ -310,6 +312,18 @@ impl TextInput {
         self.committed = self.content.clone();
         window.notify_text_input_changed(&self.focus);
         cx.notify();
+    }
+
+    /// Marks the text invalid on the owner's behalf, with the message its
+    /// owner shows beside the field, such as a name a filesystem check
+    /// rejected. The field reads as invalid and carries the message in its
+    /// description until the owner clears it; an edit clears it too, so the
+    /// owner sets it again from the new text.
+    pub fn set_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.error != error {
+            self.error = error;
+            cx.notify();
+        }
     }
 
     /// Whether the field can be edited now. An unavailable field leaves the
@@ -1417,7 +1431,7 @@ impl Element for LineElement {
         };
         // Scroll just enough to keep the caret, and the caret's width, in
         // view; text that fits again scrolls back.
-        let caret_width = px(2.);
+        let caret_width = CARET_WIDTH;
         let caret = line.x_for_index(input.caret());
         let room = bounds.size.width - caret_width;
         let mut scroll = input.scroll.min((line.width - room).max(px(0.)));
@@ -1488,9 +1502,11 @@ impl Element for LineElement {
         // Painting only fails when glyph rasterization fails; the field
         // remains usable and the next frame retries.
         if let Some(placeholder) = placeholder {
+            // The placeholder starts past the caret's width, so the caret of
+            // a focused empty field never covers its first letter.
             placeholder
                 .paint(
-                    origin,
+                    point(origin.x + CARET_WIDTH + px(1.), origin.y),
                     window.line_height(),
                     gpui::TextAlign::Left,
                     None,
@@ -1512,7 +1528,7 @@ impl Element for LineElement {
             window.paint_quad(fill(
                 Bounds::new(
                     point(origin.x + line.x_for_index(caret), bounds.top()),
-                    size(px(2.), bounds.size.height),
+                    size(CARET_WIDTH, bounds.size.height),
                 ),
                 window.text_style().color,
             ));

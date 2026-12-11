@@ -321,8 +321,10 @@ impl RegistryData {
     }
 }
 
-/// A display name is trimmed by its caller. It never renames the directory.
-fn check_display_name(name: &str) -> Result<(), NameProblem> {
+/// Whether `name` can be an archive's display name, as
+/// [`ArchiveRegistry::rename`] checks it. A display name is trimmed by its
+/// caller. It never renames the directory.
+pub fn check_display_name(name: &str) -> Result<(), NameProblem> {
     if name.is_empty() {
         Err(NameProblem::Empty)
     } else if name.chars().count() > MAX_DISPLAY_NAME_CHARS {

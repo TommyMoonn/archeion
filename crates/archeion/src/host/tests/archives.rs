@@ -12,10 +12,10 @@ use domain::preferences::{PreferenceChange, StartupBehavior};
 use windows::{
     Win32::UI::Accessibility::{
         IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationValuePattern,
-        UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_ExpandCollapsePatternId,
-        UIA_InvokePatternId, UIA_ListItemControlTypeId, UIA_MenuControlTypeId,
-        UIA_MenuItemControlTypeId, UIA_ProgressBarControlTypeId, UIA_TextControlTypeId,
-        UIA_ValuePatternId,
+        UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_EditControlTypeId,
+        UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
+        UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_ProgressBarControlTypeId,
+        UIA_TextControlTypeId, UIA_ValuePatternId,
     },
     core::BSTR,
 };
@@ -118,6 +118,22 @@ pub(super) fn invoke(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID
     });
 }
 
+/// Waits until an archive row's description includes `text`, such as the
+/// reason its last operation failed.
+fn wait_row(window: HWND, archive: &str, text: &str) {
+    wait_for(text, || row(window, archive).contains(text).then_some(()));
+}
+
+/// Waits until a text field's description includes `text`, such as the
+/// problem shown beside it.
+fn wait_field(window: HWND, field: &str, text: &str) {
+    wait_for(text, || {
+        description(window, field, UIA_EditControlTypeId)
+            .contains(text)
+            .then_some(())
+    });
+}
+
 /// Runs an action from an archive row's overflow menu.
 fn row_action(window: HWND, archive: &str, action: &str) {
     let menu = format!("Actions for {archive}");
@@ -187,14 +203,15 @@ fn the_last_archive_opens_directly_and_an_unavailable_one_waits_for_recovery() {
             .contains("Folder not found")
             .then_some(())
     });
-    row_action(manager, "Library", "Open");
-    wait_named(manager, "Could not open Library");
+    // Its Open is blocked with the way forward instead of failing when
+    // activated (DAM-005, A11Y-011).
+    wait_row(manager, "Library", "Locate it to open the archive");
     assert!(process.windows(WindowKind::Main.title()).is_empty());
 
-    // Locating the moved folder reconnects the same archive.
+    // Locating the moved folder reconnects the same archive; the row itself
+    // shows it.
     pick(root.path(), &moved);
     row_action(manager, "Library", "Locate folder…");
-    wait_named(manager, "Library is available again.");
     wait_for("the row available again", || {
         (!row(manager, "Library").contains("Folder not found")).then_some(())
     });
@@ -359,14 +376,15 @@ fn create_reports_field_feedback_then_previews_and_opens_the_archive() {
     // Create stays available and reports what is missing when pressed.
     wait_named(manager, "Folder name");
     invoke(manager, submit, UIA_ButtonControlTypeId);
-    wait_named(manager, "Enter a folder name.");
+    // Each problem is the field's own, in its description (A11Y-021).
+    wait_field(manager, "Folder name", "Enter a folder name.");
 
     set_text(manager, "Folder name", "a<b");
-    wait_named(manager, "Cannot contain < > : \" | ? or *.");
+    wait_field(manager, "Folder name", "Cannot contain < > : \" | ? or *.");
     pick(root.path(), &parent);
     invoke(manager, "Browse", UIA_ButtonControlTypeId);
     set_text(manager, "Folder name", "Existing");
-    wait_named(manager, "This name is already taken here.");
+    wait_field(manager, "Folder name", "This name is already taken here.");
 
     // The actual destination shows before it is created (DAM-007).
     set_text(manager, "Folder name", "Novels");
@@ -399,9 +417,9 @@ fn rename_reveal_and_forget_change_only_the_registry() {
     let manager = only(&process, WindowKind::ArchiveManager);
     wait_named(manager, "Actions for Other");
 
-    // Renaming changes the display name only (DAM-004).
-    row_action(manager, "Library", "Rename…");
-    wait_named(manager, "Rename Library");
+    // Renaming, in the row, changes the display name only (DAM-004).
+    row_action(manager, "Library", "Rename");
+    wait_named(manager, "Archive name");
     set_text(manager, "Archive name", "Light novels");
     invoke(manager, "Save", UIA_ButtonControlTypeId);
     wait_named(manager, "Actions for Light novels");
@@ -410,7 +428,7 @@ fn rename_reveal_and_forget_change_only_the_registry() {
     // A folder that disappears after the listing is reported, not opened.
     fs::rename(&other, root.path().join("Gone")).unwrap();
     row_action(manager, "Other", "Show in Explorer");
-    wait_named(manager, "Could not show Other in Explorer");
+    wait_row(manager, "Other", "Folder not found");
 
     // Forgetting keeps the folder and its data (ARC-004).
     row_action(manager, "Light novels", "Forget…");
@@ -470,7 +488,6 @@ fn an_unreadable_archive_list_is_set_aside_only_on_request() {
 
     // Starting a new list keeps the damaged one beside it (PERS-012).
     invoke(manager, "Start a new list", UIA_ButtonControlTypeId);
-    wait_named(manager, "Started a new archive list.");
     wait_named(manager, "No archives yet");
     assert!(enabled(manager, OPEN_FOLDER, UIA_ButtonControlTypeId));
     let kept: Vec<_> = fs::read_dir(&data)
@@ -485,6 +502,11 @@ fn an_unreadable_archive_list_is_set_aside_only_on_request() {
         .collect();
     assert_eq!(kept.len(), 1);
     assert_eq!(fs::read(kept[0].join("archives.json")).unwrap(), damaged);
+    let kept_name = kept[0].file_name().unwrap().to_string_lossy();
+    assert!(named(
+        manager,
+        &format!("Started a new archive list. The old one was kept as {kept_name}.")
+    ));
     close(manager);
     assert!(process.exit().success());
 }
@@ -534,8 +556,8 @@ fn managing_other_archives_keeps_a_presented_archive_whose_drive_is_away() {
             .first()
             .copied()
     });
-    row_action(manager, "Other", "Rename…");
-    wait_named(manager, "Rename Other");
+    row_action(manager, "Other", "Rename");
+    wait_named(manager, "Archive name");
     set_text(manager, "Archive name", "Essays");
     invoke(manager, "Save", UIA_ButtonControlTypeId);
     wait_named(manager, "Actions for Essays");
@@ -747,7 +769,7 @@ fn archive_manager_opens_an_archive_only_once_its_library_is_ready() {
     // presented archive as they were (ARC-007).
     let manager = archive_manager_from(&process, main);
     row_action(manager, "Gamma", "Open");
-    wait_named(manager, "Could not open Gamma");
+    wait_row(manager, "Gamma", "Could not read its book list");
     assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
     assert!(shows(main, "2 books."));
     assert!(!named(main, "Gamma"));
@@ -783,7 +805,7 @@ fn a_retired_archive_is_cancelled_and_never_publishes() {
     // reported in Archive Manager only, never as Alpha's (STATE-003).
     let manager = archive_manager_from(&process, main);
     row_action(manager, "Gamma", "Open");
-    wait_named(manager, "Could not open Gamma");
+    wait_row(manager, "Gamma", "Could not read its book list");
     assert!(!named(main, "Could not open this archive"));
     assert_eq!(
         present(main, Some("Alpha"), UIA_ProgressBarControlTypeId),
@@ -853,7 +875,7 @@ fn reopening_the_presented_archive_keeps_its_books_until_the_refresh_is_ready() 
     scan_started(root.path(), "Alpha");
     fs::write(catalog(&alpha), "not a catalog").unwrap();
     resume_scan(root.path(), "Alpha");
-    wait_named(manager, "Could not open Alpha");
+    wait_row(manager, "Alpha", "Could not read its book list");
     assert!(shows(main, "2 books."));
     assert!(!named(main, "Could not open this archive"));
     assert_eq!(indicators(main), 0);

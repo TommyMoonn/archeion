@@ -1,5 +1,11 @@
 //! The create form: a folder name, its location and the actual new folder
 //! (DAM-007, DAM-008, ARC-002). It takes the task column's width.
+//!
+//! One reserved line between the fields and Create shows the actual new
+//! folder or, in its place, the form's first problem, so no message moves
+//! Create and several never stack up. The field a problem concerns also
+//! carries it: the name field reads as invalid and the location group is
+//! described by it (A11Y-021).
 
 use std::time::Instant;
 
@@ -157,9 +163,13 @@ impl ArchiveManager {
         // Create stays available, as Browse does: pressing it reports what is
         // missing beside the field and moves focus there (DAM-007).
         let create = busy;
-        // One reserved line for the first problem, so a message never moves
-        // the Create action and several never stack up.
+        // The name field reads as invalid and carries its problem in its
+        // description, so returning to it repeats the message (A11Y-021).
+        self.name
+            .update(cx, |input, cx| input.set_error(name_error.clone(), cx));
+        let location_description = location_error.clone();
         let problem = name_error
+            .clone()
             .or(location_error)
             .or_else(|| self.errors.form.clone());
         let showing_problem = problem.is_some();
@@ -218,6 +228,10 @@ impl ArchiveManager {
             || "Choose a parent folder".into(),
             |parent| SharedString::from(parent.display().to_string()),
         );
+        let location_description: SharedString = match location_description {
+            Some(error) => format!("{location}. {error}").into(),
+            None => location.clone(),
+        };
         let fields = div()
             .flex()
             .flex_col()
@@ -241,9 +255,10 @@ impl ArchiveManager {
             .child(
                 form_row()
                     .id("new-archive-location")
+                    .debug_selector(|| "create-location".into())
                     .role(Role::Group)
                     .aria_label("Location")
-                    .aria_description(location.clone())
+                    .aria_description(location_description)
                     .border_t(ui::layout::BORDER)
                     .border_color(c.line)
                     .child(field_label("Location", location))
@@ -273,8 +288,8 @@ impl ArchiveManager {
                     )),
             );
         // The actual new folder, shown once resolved and never guessed
-        // (STATE-020). It shares one reserved line with the first problem,
-        // which takes its place, so neither moves the Create action.
+        // (STATE-020). It shares the reserved line with the first problem,
+        // which takes its place.
         let destination = div()
             .id("new-archive-destination")
             .role(Role::Group)
@@ -333,24 +348,28 @@ impl ArchiveManager {
             )
             .child(div().flex().flex_col().gap_1().child(fields).child(slot))
             .child(
-                div().flex().justify_center().child(
-                    ui::icon_label_button(
-                        Control {
-                            id: "submit-archive",
-                            label: "Create".into(),
-                            description: None,
-                            focus: &self.focus.submit,
-                            availability: create,
-                        },
-                        ButtonVariant::Primary,
-                        IconRole::AddFolder,
-                        theme,
-                        m,
-                        window,
-                        act(cx, |view, window, cx| view.create(window, cx)),
-                    )
-                    .min_w(gpui::rems(6.)),
-                ),
+                div()
+                    .debug_selector(|| "create-submit".into())
+                    .flex()
+                    .justify_center()
+                    .child(
+                        ui::icon_label_button(
+                            Control {
+                                id: "submit-archive",
+                                label: "Create".into(),
+                                description: None,
+                                focus: &self.focus.submit,
+                                availability: create,
+                            },
+                            ButtonVariant::Primary,
+                            IconRole::AddFolder,
+                            theme,
+                            m,
+                            window,
+                            act(cx, |view, window, cx| view.create(window, cx)),
+                        )
+                        .min_w(gpui::rems(6.)),
+                    ),
             )
             .when(creating, |form| {
                 form.aria_description("The new archive is being created.")
