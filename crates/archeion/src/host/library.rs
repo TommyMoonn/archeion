@@ -144,6 +144,7 @@ pub(super) fn presentation(services: &Services) -> Presentation {
             .chosen
             .unwrap_or(services.preferences.books_view),
         card_size: services.preferences.books_card_size,
+        show_continue_reading: services.preferences.show_continue_reading,
         unsaved: services.books_view.unsaved,
     }
 }

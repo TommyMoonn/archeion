@@ -11,7 +11,7 @@
 use std::{ops::Range, sync::Arc};
 
 use domain::{
-    book_query::{IndexedBook, Presence, local_date},
+    book_query::{ContinueBook, IndexedBook, Presence, local_date},
     preferences::{BookView, CardSize},
 };
 use gpui::{
@@ -23,7 +23,7 @@ use ui::{
     Availability, Control, IconRole, Theme, TypeRole, TypeStyle, Typography, layout::Density,
 };
 
-use super::{Books, LibraryView, covers::Shown, flag};
+use super::{Books, Item, LibraryView, covers::Shown, flag};
 
 /// The reference minimum width of a grid card at each size.
 fn card_min(size: CardSize) -> f32 {
@@ -76,6 +76,7 @@ pub(super) struct Layout {
     /// The space above the first row and below the last.
     pub top: Pixels,
     pub bottom: Pixels,
+    section: Pixels,
 }
 
 impl Layout {
@@ -111,6 +112,7 @@ impl Layout {
                     item: size(card, card * 1.5 + reference(CARD_COPY, rem)),
                     gap,
                     top,
+                    section: Pixels::ZERO,
                     bottom: reference(if compact { 28. } else { 32. }, rem),
                 }
             }
@@ -123,6 +125,7 @@ impl Layout {
                 ),
                 gap: size(Pixels::ZERO, Pixels::ZERO),
                 top,
+                section: Pixels::ZERO,
                 bottom: reference(40., rem),
             },
         }
@@ -201,7 +204,242 @@ pub(super) fn progress_percent(book: &IndexedBook) -> Option<u16> {
     Some(basis_points.div_ceil(100).clamp(1, 100))
 }
 
+/// Reference Continue Reading cards use 220–260px columns, a 42px cover,
+/// and a compact three-line identity. The section shares the main scroll extent.
+#[derive(Clone, Copy)]
+struct ContinueLayout {
+    columns: usize,
+    width: Pixels,
+    card_height: Pixels,
+    gap: Pixels,
+    extent: Pixels,
+}
+
+impl ContinueLayout {
+    fn new(count: usize, width: Pixels, rem: Pixels) -> Self {
+        let gap = reference(9., rem);
+        let max = reference(260., rem);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let columns = (((width + gap) / (max + gap)).floor().max(1.) as usize).min(count.max(1));
+        #[allow(clippy::cast_precision_loss)]
+        let card_width = ((width + gap) / columns as f32 - gap).min(max);
+        let card_height = reference(79., rem) + ui::layout::BORDER * 2.;
+        let rows = count.div_ceil(columns);
+        #[allow(clippy::cast_precision_loss)]
+        let extent = if rows == 0 {
+            Pixels::ZERO
+        } else {
+            reference(20. + 16. + 22., rem) + (card_height + gap) * rows as f32 - gap
+                + ui::layout::BORDER
+                + reference(20., rem)
+        };
+        Self {
+            columns,
+            width: card_width,
+            card_height,
+            gap,
+            extent,
+        }
+    }
+}
+
 impl LibraryView {
+    fn render_continuation(
+        &mut self,
+        books: &Books,
+        entries: &[ContinueBook],
+        layout: ContinueLayout,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut stranded = false;
+        self.continuation_items.retain(|id, item| {
+            let keep = entries
+                .iter()
+                .any(|entry| &books.index.books()[entry.at].id == id);
+            stranded |= !keep && item.focus.is_focused(window);
+            keep
+        });
+        if stranded {
+            window.focus(&self.search.read(cx).focus_handle().clone(), cx);
+        }
+        if entries.is_empty() {
+            return None;
+        }
+        let rem = window.rem_size();
+        let c = &theme.colors;
+        let mut rows = Vec::new();
+        for chunk in entries.chunks(layout.columns) {
+            let mut row = div().flex().gap(layout.gap).h(layout.card_height);
+            for entry in chunk {
+                let book = &books.index.books()[entry.at];
+                let shown = self.covers.show(book);
+                let item = self
+                    .continuation_items
+                    .entry(book.id.clone())
+                    .or_insert_with(|| Item {
+                        focus: cx.focus_handle().tab_stop(true),
+                        title: ui::Extent::default(),
+                        detail: ui::Extent::default(),
+                        file: ui::Extent::default(),
+                        drawn: 0,
+                    });
+                let title_style = TypeStyle {
+                    weight: FontWeight::SEMIBOLD,
+                    ..TypeRole::Caption.style()
+                };
+                let detail_style = TypeRole::Caption.style();
+                let mut clipped = Vec::new();
+                if item.title.clips(&book.title, title_style, theme, window) {
+                    clipped.push(book.title.clone().into());
+                }
+                if let Some(author) = &book.author
+                    && item.detail.clips(author, detail_style, theme, window)
+                {
+                    clipped.push(author.clone().into());
+                }
+                let progress = ((entry.progress.basis_points() + 50) / 100).clamp(1, 99);
+                let description = format!(
+                    "{}Reading progress {progress} percent",
+                    book.author
+                        .as_ref()
+                        .map_or_else(String::new, |author| format!("{author}. "))
+                );
+                let card = ui::collection_item(
+                    Control {
+                        id: "continue-book",
+                        label: book.title.clone().into(),
+                        description: None,
+                        focus: &item.focus,
+                        availability: Availability::Available,
+                    },
+                    Some(description.into()),
+                    false,
+                    clipped,
+                    reference(6., rem),
+                    theme,
+                    &self.modality,
+                    window,
+                )
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(reference(10., rem))
+                .w(layout.width)
+                .h(layout.card_height)
+                .p(reference(8., rem))
+                .rounded(ui::layout::radius::CONTROL)
+                .border(ui::layout::BORDER)
+                .border_color(c.line)
+                .bg(c.panel)
+                .child(cover(
+                    shown,
+                    size(reference(42., rem), reference(63., rem)),
+                    ui::layout::radius::SMALL,
+                    reference(16., rem),
+                    None,
+                    false,
+                    theme,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(reference(3., rem))
+                        .child(
+                            item.title.track(
+                                div()
+                                    .truncate()
+                                    .typography(title_style, theme)
+                                    .text_color(c.text_strong)
+                                    .child(book.title.clone()),
+                            ),
+                        )
+                        .when_some(book.author.clone(), |copy, author| {
+                            copy.child(
+                                item.detail.track(
+                                    div()
+                                        .truncate()
+                                        .typography(detail_style, theme)
+                                        .text_color(c.muted)
+                                        .child(author),
+                                ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .typography(detail_style, theme)
+                                .text_color(c.accent)
+                                .child(format!("{progress}%")),
+                        ),
+                );
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "continuation:{}",
+                            book.id.as_str()
+                        )))
+                        .child(card),
+                );
+            }
+            rows.push(row);
+        }
+        Some(
+            div()
+                .id("continue-reading")
+                .debug_selector(|| "continue-reading".into())
+                .role(Role::Group)
+                .aria_label("Continue Reading")
+                .flex()
+                .flex_col()
+                .w_full()
+                .border_b(ui::layout::BORDER)
+                .border_color(c.divider)
+                .pb(reference(22., rem))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(layout.gap)
+                        .h(reference(20., rem))
+                        .mb(reference(16., rem))
+                        .child(
+                            div()
+                                .id("continue-reading-heading")
+                                .role(Role::Heading)
+                                .typography(TypeRole::Body.style(), theme)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c.text_strong)
+                                .child("Continue reading"),
+                        )
+                        .child(
+                            div()
+                                .typography(TypeRole::Caption.style(), theme)
+                                .text_color(c.muted)
+                                .child(entries.len().to_string()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("continue-reading-items")
+                        .role(Role::List)
+                        .aria_label(if entries.len() == 1 {
+                            "1 book to continue".to_owned()
+                        } else {
+                            format!("{} books to continue", entries.len())
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap(layout.gap)
+                        .children(rows),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The collection of `books`, laid out across `width`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_collection(
@@ -222,6 +460,15 @@ impl LibraryView {
             theme.density,
             rem,
         );
+        let continuation = if self.show_continuation() {
+            books.continuation.as_deref().unwrap_or_default()
+        } else {
+            &[]
+        };
+        let preview = ContinueLayout::new(continuation.len(), content_width, rem);
+        let preview_top = layout.top;
+        layout.section = preview.extent;
+        layout.top += preview.extent;
         let (_, bottom) = super::page_padding(window, theme.density);
         layout.bottom += bottom;
         let positions = &books.result.books;
@@ -277,6 +524,16 @@ impl LibraryView {
             first,
         });
 
+        let section = self
+            .render_continuation(books, continuation, preview, theme, window, cx)
+            .map(|section| {
+                div()
+                    .absolute()
+                    .top(preview_top)
+                    .left(inset)
+                    .w(content_width)
+                    .child(section)
+            });
         let items = drawn.start * layout.columns..(drawn.end * layout.columns).min(count);
         // A focused book scrolled out of the drawn rows stays drawn where it
         // is, so keys still reach the collection through it.
@@ -333,9 +590,15 @@ impl LibraryView {
         let visible_start = (layout.row_at(offset) * layout.columns).min(count);
         let visible_end = ((layout.row_at(offset + viewport) + 1) * layout.columns).min(count);
         self.covers.prioritize(
-            positions[visible_start..visible_end]
+            continuation
                 .iter()
-                .map(|&at| &books.index.books()[at]),
+                .filter(|_| offset < preview_top + preview.extent)
+                .map(|entry| &books.index.books()[entry.at])
+                .chain(
+                    positions[visible_start..visible_end]
+                        .iter()
+                        .map(|&at| &books.index.books()[at]),
+                ),
         );
         // Read artwork without creating or measuring offscreen cards. A
         // large wheel burst can move the destination beyond the next viewport:
@@ -375,13 +638,12 @@ impl LibraryView {
                     .h(layout.item.height)
                     .children(row)
             }));
-        let content = div()
+        let list = div()
             .id("library-list")
             .role(Role::List)
             .aria_label("Books")
-            .relative()
-            .w_full()
-            .h(layout.extent(count))
+            .absolute()
+            .inset_0()
             .child(block)
             // Keep the leading divider out of row layout. Adding a border
             // to the first virtual block shifted every row when overscan
@@ -401,6 +663,12 @@ impl LibraryView {
                 },
             )
             .children(away);
+        let content = div()
+            .relative()
+            .w_full()
+            .h(layout.extent(count))
+            .children(section)
+            .child(list);
         ui::scroll_area(
             div()
                 .id("library-list-region")
@@ -444,19 +712,35 @@ impl LibraryView {
     /// (LAY-015).
     fn anchored_offset(&self, books: &Arc<Books>, layout: &Layout) -> Pixels {
         let offset = self.books_scroll.offset();
-        let Some(anchor) = self
-            .anchor
-            .as_ref()
-            .filter(|anchor| Arc::ptr_eq(&anchor.books, books) && anchor.layout != *layout)
-        else {
+        let Some(anchor) = self.anchor.as_ref().filter(|anchor| {
+            anchor.layout != *layout
+                && (Arc::ptr_eq(&anchor.books, books) || anchor.layout.section != layout.section)
+        }) else {
             return offset;
         };
+        if offset == Pixels::ZERO {
+            return offset;
+        }
+        if offset < anchor.layout.top && anchor.layout.section > Pixels::ZERO {
+            return offset.min(layout.section);
+        }
         let at = anchor
             .first
             .as_ref()
             .and_then(|first| books.positions.get(first).copied());
-        let offset = at.map_or(Pixels::ZERO, |at| {
-            layout.row_top(at / layout.columns) - layout.top
+        let offset = at.map_or(offset, |at| {
+            if anchor.layout.top == layout.top {
+                layout.row_top(at / layout.columns) - layout.top + layout.section
+            } else {
+                let old_at = anchor
+                    .first
+                    .as_ref()
+                    .and_then(|id| anchor.books.positions.get(id).copied());
+                let relative = old_at.map_or(Pixels::ZERO, |old_at| {
+                    offset - anchor.layout.row_top(old_at / anchor.layout.columns)
+                });
+                (layout.row_top(at / layout.columns) + relative).max(Pixels::ZERO)
+            }
         });
         self.books_scroll.scroll_to(offset);
         offset

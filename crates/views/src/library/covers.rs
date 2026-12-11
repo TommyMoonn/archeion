@@ -140,8 +140,9 @@ impl Covers {
                 }
             }
             None => {
-                self.shown.insert(key.clone());
-                self.wanted.push_back(key);
+                if self.shown.insert(key.clone()) {
+                    self.wanted.push_back(key);
+                }
                 Shown::Pending
             }
         }

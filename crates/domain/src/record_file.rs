@@ -1,6 +1,7 @@
 //! A versioned JSON record with a lock scoped to its owning directory.
 
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fmt,
     fs::File,
@@ -12,7 +13,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     archive_storage::{
         open_marked_directory,
-        windows::{OpenMode, discard_staged, open_relative, rename_staged, verify_leaf},
+        windows::{
+            OpenMode, discard_staged, open_relative, read_directory, rename_staged, verify_leaf,
+        },
     },
     durable_commit::{Commit, Revision},
 };
@@ -153,6 +156,20 @@ impl RecordDirectory {
             return Err(unsupported("store", 1, STORE_VERSION));
         }
         Ok(())
+    }
+
+    /// Enumerate names on a freshly opened store, without opening absent records.
+    /// Names are only a prefilter: each selected record still goes through `read`.
+    pub(crate) fn names(&self) -> io::Result<HashSet<String>> {
+        self.check_current()?;
+        let mut names = HashSet::new();
+        read_directory(&self.directory, |entry| {
+            if let Some(name) = entry.name.to_str() {
+                names.insert(name.to_ascii_lowercase());
+            }
+            true
+        })?;
+        Ok(names)
     }
 
     pub(crate) fn read<T: RecordData>(

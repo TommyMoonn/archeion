@@ -497,3 +497,147 @@ fn measures_library_query_workloads() {
         println!("{count} books: unsearched Title sort {}", summary(sort));
     }
 }
+
+/// Persist a position through the authorized publication and verified point
+/// boundary, rather than manufacturing a reading-record JSON.
+fn save_continuation(
+    records: &crate::reading_records::ReadingRecords,
+    book: &IndexedBook,
+    opened: u64,
+    progress: u16,
+) {
+    use epub::location::{
+        Address, Boundary, Endpoint, Location, RecoveryContext, TextProjection, VerifiedPoint,
+    };
+    let (mut publication, opening) = records.open_managed(book.id.as_str(), &book.path).unwrap();
+    let chapter = "Archeion test publication.";
+    let point = Location::new(
+        book.id.as_str(),
+        publication.source_revision().unwrap(),
+        Address::Point(Endpoint {
+            document: publication.spine_document(0).unwrap(),
+            text_revision: TextProjection::from_blocks([chapter]).unwrap().revision(),
+            boundary: Boundary::Text(9),
+        }),
+        RecoveryContext::default(),
+    )
+    .unwrap();
+    let point = VerifiedPoint::verify(point, &mut publication, |_, _, _| {
+        TextProjection::from_blocks([chapter])
+    })
+    .unwrap();
+    let session = opening.ready(&point).unwrap();
+    session.record_opened(opened).unwrap();
+    session
+        .accept_position(&point, Some(BookProgress::try_from(progress).unwrap()))
+        .unwrap()
+        .commit()
+        .unwrap();
+}
+
+/// The preview is recent-first and bounded. Unread, manually completed
+/// and measured-complete books cannot enter it.
+#[test]
+fn continuation_uses_durable_progress_and_recency() {
+    use crate::reading_records::ReadingRecords;
+    use std::{fs, sync::atomic::AtomicBool};
+    let root = tempfile::tempdir().unwrap();
+    let original = include_bytes!("../../tests/fixtures/original.epub");
+    let index = BookIndex::new((0..9).map(|n| {
+        let path = format!("{n}.epub");
+        fs::write(root.path().join(&path), original).unwrap();
+        book(n, &path, Some("Original"), None)
+    }));
+    let records = ReadingRecords::open(root.path()).unwrap();
+    for (at, opened) in [
+        (0, 1),
+        (1, 6),
+        (2, 5),
+        (3, 4),
+        (4, 3),
+        (5, 2),
+        (6, 9),
+        (7, 8),
+    ] {
+        save_continuation(
+            &records,
+            &index.books()[at],
+            opened,
+            if at == 7 { 9950 } else { 3400 },
+        );
+    }
+    records
+        .set_manual_completion(index.books()[6].id.as_str(), true)
+        .unwrap();
+    let preview = index
+        .continue_reading(root.path(), &AtomicBool::new(false))
+        .unwrap();
+    let paths: Vec<_> = preview
+        .iter()
+        .map(|entry| index.books()[entry.at].path.as_path())
+        .collect();
+    assert_eq!(
+        paths,
+        ["1.epub", "2.epub", "3.epub", "4.epub", "5.epub"].map(Path::new)
+    );
+    assert!(
+        preview
+            .iter()
+            .all(|entry| entry.progress == BookProgress::try_from(3400).unwrap())
+    );
+}
+
+/// A saved point cannot move to a different source revision or be assigned
+/// to an ambiguous copy. Reconciliation, not filename similarity, owns IDs.
+#[test]
+fn continuation_excludes_missing_replaced_and_ambiguous_sources() {
+    use crate::{book_catalog::BookCatalog, reading_records::ReadingRecords};
+    use std::{fs, sync::atomic::AtomicBool};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    let original = include_bytes!("../../tests/fixtures/original.epub");
+    for name in ["original.epub", "gone.epub"] {
+        fs::write(path.join(name), original).unwrap();
+    }
+    let catalog = BookCatalog::open(path).unwrap();
+    let reconcile = || {
+        let generation = catalog.generation().unwrap();
+        let scan = catalog.scan(&AtomicBool::new(false)).unwrap();
+        catalog.publish(generation, scan, 1).unwrap()
+    };
+    let index = BookIndex::of_snapshot(&reconcile(), |_| BookFacts::default());
+    let records = ReadingRecords::open(path).unwrap();
+    for book in index.books() {
+        save_continuation(&records, book, 1, 3400);
+    }
+    assert_eq!(
+        index
+            .continue_reading(path, &AtomicBool::new(false))
+            .unwrap()
+            .len(),
+        2
+    );
+    fs::write(
+        path.join("original.epub"),
+        include_bytes!("../../tests/fixtures/replacement.epub"),
+    )
+    .unwrap();
+    fs::remove_file(path.join("gone.epub")).unwrap();
+    // Even the old accepted snapshot may not claim the old points are usable.
+    assert!(
+        index
+            .continue_reading(path, &AtomicBool::new(false))
+            .unwrap()
+            .is_empty()
+    );
+    for name in ["copy-a.epub", "copy-b.epub"] {
+        fs::write(path.join(name), original).unwrap();
+    }
+    let index = BookIndex::of_snapshot(&reconcile(), |_| BookFacts::default());
+    assert!(
+        index
+            .continue_reading(path, &AtomicBool::new(false))
+            .unwrap()
+            .is_empty()
+    );
+}

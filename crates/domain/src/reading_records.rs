@@ -1,6 +1,6 @@
 //! Archive-owned reading history and revision-bound position commits.
 
-use std::{io, path::Path, sync::Arc};
+use std::{collections::HashSet, io, path::Path, sync::Arc};
 
 use epub::{
     Publication,
@@ -279,6 +279,38 @@ impl ReadingRecords {
         current
             .map(|current| current.data.unpack(book_id, current.revisions))
             .transpose()
+    }
+
+    /// On a newly opened store, identify which catalog identities have record files.
+    /// Record contents and identity are still validated through `read`.
+    pub(crate) fn existing_ids<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> io::Result<HashSet<&'a str>> {
+        let names = self.directory.names()?;
+        let mut present = HashSet::new();
+        if !names
+            .iter()
+            .any(|name| name.starts_with("reading-") && name.ends_with(".json"))
+        {
+            return Ok(present);
+        }
+        for id in ids {
+            if names.contains(&record_name(id)?) {
+                present.insert(id);
+            }
+        }
+        Ok(present)
+    }
+
+    /// Compare a saved point with the exact, authorized current EPUB bytes.
+    pub(crate) fn matches_source(&self, path: &Path, revision: SourceRevision) -> io::Result<bool> {
+        let (target, _source) = match self.archive.reading_epub(path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(target.source_revision() == Some(revision))
     }
 
     /// Update the archive identity owner's tracked book.

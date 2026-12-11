@@ -21,8 +21,8 @@ use std::{
 use domain::{
     book_catalog::{BookId, Reconciliation},
     book_query::{
-        BookFacts, BookFilters, BookIndex, BookQuery, Collection, IndexedBook, Outcome, Presence,
-        QueryResult,
+        BookFacts, BookFilters, BookIndex, BookQuery, Collection, ContinueBook, IndexedBook,
+        Outcome, Presence, QueryResult,
     },
     preferences::{BookSort, BookView, CardSize},
     reading_records::ReadingRecords,
@@ -98,6 +98,7 @@ pub struct LibraryActions {
 pub struct Presentation {
     pub view: BookView,
     pub card_size: CardSize,
+    pub show_continue_reading: bool,
     /// The last view chosen could not be saved; the saved one is shown.
     pub unsaved: bool,
 }
@@ -145,13 +146,13 @@ struct Presented {
     index: Arc<SnapshotIndex>,
 }
 
-/// One catalog index per accepted snapshot. Only a query that needs
-/// favorites reads the durable records; ordinary Books readiness never waits
-/// for that I/O. The cached membership is scoped to this same snapshot.
+/// One catalog index per accepted snapshot. Resolve durable membership or
+/// continuation only when the corresponding destination or preview needs it.
 #[derive(Default)]
 struct SnapshotIndex {
     books: OnceLock<Arc<BookIndex>>,
     favorites: OnceLock<Result<HashSet<BookId>, Arc<io::Error>>>,
+    continuation: OnceLock<Result<Arc<[ContinueBook]>, Arc<io::Error>>>,
     retired: AtomicBool,
 }
 
@@ -192,11 +193,14 @@ type CollectionResult = Scoped<BooksScope, Arc<Books>, Arc<io::Error>>;
 struct BooksScope {
     snapshot: Arc<Reconciliation>,
     query: BookQuery,
+    continuation: bool,
 }
 
 impl PartialEq for BooksScope {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.snapshot, &other.snapshot) && self.query == other.query
+        Arc::ptr_eq(&self.snapshot, &other.snapshot)
+            && self.query == other.query
+            && self.continuation == other.continuation
     }
 }
 
@@ -205,6 +209,7 @@ pub(crate) struct Books {
     index: Arc<BookIndex>,
     result: QueryResult,
     positions: HashMap<BookId, usize>,
+    continuation: Result<Arc<[ContinueBook]>, Arc<io::Error>>,
 }
 
 pub struct LibraryView {
@@ -226,6 +231,7 @@ pub struct LibraryView {
     cover_redraw_pending: bool,
     /// The focus and text measurements of the books drawn, by identity.
     items: HashMap<BookId, Item>,
+    continuation_items: HashMap<BookId, Item>,
     item_frame: u64,
     /// The selected books by identity, including those out of view
     /// (LIB-018). Selection controls arrive with selection mode.
@@ -326,6 +332,7 @@ impl LibraryView {
             covers: covers::Covers::default(),
             cover_redraw_pending: false,
             items: HashMap::new(),
+            continuation_items: HashMap::new(),
             item_frame: 0,
             selected: HashSet::new(),
             anchor: None,
@@ -368,6 +375,7 @@ impl LibraryView {
             // collection: it starts at its top too.
             if !same_folder {
                 self.selected.clear();
+                self.continuation_items.clear();
                 self.books_scroll = Scroll::default();
                 self.books = Scoped::default();
                 self.favorites = Scoped::default();
@@ -410,7 +418,12 @@ impl LibraryView {
     /// Presents the Books collection as the saved preferences say.
     pub fn set_presentation(&mut self, presentation: Presentation, cx: &mut Context<Self>) {
         if self.presentation != presentation {
+            let changed =
+                self.presentation.show_continue_reading != presentation.show_continue_reading;
             self.presentation = presentation;
+            if changed {
+                self.request_books(cx);
+            }
             cx.notify();
         }
     }
@@ -508,6 +521,7 @@ impl LibraryView {
         self.current_result_mut().cancel();
         self.destination = destination;
         self.selected.clear();
+        self.continuation_items.clear();
         self.books_scroll = Scroll::default();
         self.state_scroll = Scroll::default();
         self.anchor = None;
@@ -541,9 +555,15 @@ impl LibraryView {
             self.favorites = Scoped::default();
             return;
         };
+        let query = self.query(cx);
+        let continuation = self.presentation.show_continue_reading
+            && query.collection == Collection::Library
+            && query.text.is_empty()
+            && !query.filters.is_active();
         let scope = BooksScope {
             snapshot,
-            query: self.query(cx),
+            query,
+            continuation,
         };
         if self.current_result().scope() == Some(&scope)
             && !matches!(self.current_result().readiness(), Readiness::Idle)
@@ -551,7 +571,11 @@ impl LibraryView {
             return;
         }
         self.current_result_mut().cancel();
-        let (snapshot, query) = (scope.snapshot.clone(), scope.query.clone());
+        let (snapshot, query, continuation) = (
+            scope.snapshot.clone(),
+            scope.query.clone(),
+            scope.continuation,
+        );
         let work = cx.background_spawn(async move {
             let books = index
                 .books
@@ -577,6 +601,26 @@ impl LibraryView {
                 } else {
                     books.query(&query)
                 };
+            // Settle eligibility before publishing the ordinary Books result. A
+            // reading-record failure must not turn an otherwise usable catalog into an error.
+            let continuation = if continuation {
+                index
+                    .continuation
+                    .get_or_init(|| {
+                        books
+                            .continue_reading(&root, &index.retired)
+                            .map(Arc::<[ContinueBook]>::from)
+                            .map_err(|error| {
+                                if !index.retired.load(Ordering::Relaxed) {
+                                    eprintln!("Could not load Continue reading: {error}");
+                                }
+                                Arc::new(error)
+                            })
+                    })
+                    .clone()
+            } else {
+                Ok(Arc::from([]))
+            };
             let index = books;
             let positions = result
                 .books
@@ -588,6 +632,7 @@ impl LibraryView {
                 index,
                 result,
                 positions,
+                continuation,
             }))
         });
         match self.destination {
@@ -624,6 +669,15 @@ impl LibraryView {
             }
             Readiness::Idle => None,
         }
+    }
+
+    fn show_continuation(&self) -> bool {
+        self.destination == Collection::Library
+            && self.presentation.show_continue_reading
+            && self
+                .current_result()
+                .scope()
+                .is_some_and(|scope| scope.continuation)
     }
 
     fn showing_previous_search(&self) -> bool {
@@ -1008,6 +1062,15 @@ impl LibraryView {
                 Tone::Warning,
                 "Favorites could not be refreshed. Rescan to try again.".into(),
             ))
+        } else if self.show_continuation()
+            && books
+                .as_ref()
+                .is_some_and(|books| books.continuation.is_err())
+        {
+            Some((
+                Tone::Warning,
+                "Continue reading could not be refreshed. Rescan to try again.".into(),
+            ))
         } else if self.presentation.unsaved {
             Some((
                 Tone::Warning,
@@ -1216,6 +1279,19 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if books
+            .as_ref()
+            .is_none_or(|books| books.result.outcome != Outcome::Found)
+        {
+            if self
+                .continuation_items
+                .values()
+                .any(|item| item.focus.is_focused(window))
+            {
+                window.focus(&self.search.read(cx).focus_handle().clone(), cx);
+            }
+            self.continuation_items.clear();
+        }
         let m = &self.modality;
         let region = div()
             .id("library-books")

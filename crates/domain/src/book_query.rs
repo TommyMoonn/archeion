@@ -23,7 +23,10 @@ use crate::{
     reading_records::ReadingStatus,
 };
 
+mod continuation;
 mod text;
+
+pub use continuation::ContinueBook;
 
 #[cfg(test)]
 mod tests;

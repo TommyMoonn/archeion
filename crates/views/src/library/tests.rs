@@ -90,6 +90,7 @@ impl Global for Chosen {}
 const GRID: Presentation = Presentation {
     view: BookView::Grid,
     card_size: CardSize::Medium,
+    show_continue_reading: true,
     unsaved: false,
 };
 
@@ -514,7 +515,14 @@ fn unreadable_favorite_records_do_not_publish_a_false_empty_collection(cx: &mut 
         .unwrap();
     let saved = fs::read(&path).unwrap();
 
-    let (window, mut input) = library(cx, Some((archive.clone(), Library::Ready(initial))));
+    let (window, mut input) = presented_library(
+        cx,
+        Some((archive.clone(), Library::Ready(initial))),
+        Presentation {
+            show_continue_reading: false,
+            ..GRID
+        },
+    );
     input.run_until_parked();
     assert_eq!(titles_shown(window, &mut input), ["Original"]);
     // Ordinary Books must not resolve favorite records ahead of demand.
@@ -1242,4 +1250,105 @@ fn measures_collection_frames(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// The real persisted continuation is part of the initial Library content,
+/// not Favorites or filtered results. Toggling the preference and refreshing
+/// after progress is cleared remove the section without changing book count.
+#[gpui::test]
+fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut TestAppContext) {
+    use domain::reading_records::BookProgress;
+    use epub::location::{
+        Address, Boundary, Endpoint, Location, RecoveryContext, TextProjection, VerifiedPoint,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "book.epub", Some("original.epub"));
+    let initial = reconcile(&archive.root);
+    let id = initial.present[0].id.clone();
+    let records = ReadingRecords::open(&archive.root).unwrap();
+    let (mut publication, opening) = records
+        .open_managed(id.as_str(), Path::new("book.epub"))
+        .unwrap();
+    let chapter = "Archeion test publication.";
+    let point = Location::new(
+        id.as_str(),
+        publication.source_revision().unwrap(),
+        Address::Point(Endpoint {
+            document: publication.spine_document(0).unwrap(),
+            text_revision: TextProjection::from_blocks([chapter]).unwrap().revision(),
+            boundary: Boundary::Text(9),
+        }),
+        RecoveryContext::default(),
+    )
+    .unwrap();
+    let point = VerifiedPoint::verify(point, &mut publication, |_, _, _| {
+        TextProjection::from_blocks([chapter])
+    })
+    .unwrap();
+    let reader = opening.ready(&point).unwrap();
+    reader.record_opened(1).unwrap();
+    reader
+        .accept_position(&point, Some(BookProgress::try_from(3400).unwrap()))
+        .unwrap()
+        .commit()
+        .unwrap();
+    drop((reader, publication));
+    let (window, mut input) = library(cx, Some((archive.clone(), Library::Ready(initial))));
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    let preview = bounds(&mut input, "continue-reading");
+    let book = bounds(&mut input, "book-0");
+    assert!(preview.bottom() <= book.top());
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Reading progress 34 percent"));
+    assert_count(&mut input, "1 book shown");
+    let click = |input: &mut VisualTestContext, selector| {
+        let target = bounds(input, selector);
+        input.simulate_click(target.center(), gpui::Modifiers::none());
+        input.run_until_parked();
+    };
+    click(&mut input, "library-search");
+    input.simulate_input("Original");
+    input.run_until_parked();
+    assert!(input.debug_bounds("continue-reading").is_none());
+    assert_count(&mut input, "1 book shown");
+    crate::tests::press(&mut input, "escape");
+    assert!(input.debug_bounds("continue-reading").is_some());
+    click(&mut input, "nav-favorites");
+    assert!(input.debug_bounds("continue-reading").is_none());
+    click(&mut input, "nav-library");
+    assert!(input.debug_bounds("continue-reading").is_some());
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_presentation(
+                Presentation {
+                    show_continue_reading: false,
+                    ..GRID
+                },
+                cx,
+            )
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert!(input.debug_bounds("continue-reading").is_none());
+    window
+        .update(&mut input, |host, _, cx| host.set_presentation(GRID, cx))
+        .unwrap();
+    input.run_until_parked();
+    assert!(input.debug_bounds("continue-reading").is_some());
+    records.clear_progress(id.as_str()).unwrap();
+    let next = reconcile(&archive.root);
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_archive(
+                Some((archive.clone(), Library::Ready(next))),
+                Freshness::Current,
+                cx,
+            )
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert!(input.debug_bounds("continue-reading").is_none());
+    assert_count(&mut input, "1 book shown");
 }
