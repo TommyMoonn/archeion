@@ -81,13 +81,13 @@ function Test-WorkspaceGraph {
 }
 
 function Invoke-NativeHostTests {
-    param([string[]] $Selection, [int] $Threads = 1)
+    param([string[]] $Selection, [switch] $List)
 
+    $mode = if ($List) { @('--list', '--format', 'terse') } else { @('--format', 'pretty', '--test-threads', '1') }
     $arguments = @(
         'test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion',
-        '--features', 'native-tests', '--target', $target, '--',
-        '--format', 'pretty', '--test-threads', "$Threads"
-    ) + $Selection
+        '--features', 'native-tests', '--target', $target, '--'
+    ) + $mode + $Selection
     # Streamed, so a failing test's report reaches the log before Cargo's status throws.
     Invoke-Cargo -Arguments $arguments | Tee-Object -Variable results | Write-Host
     $results
@@ -164,24 +164,29 @@ try {
         }
     }
     if ($Scope -eq 'Native') {
-        # Every real-window test of the production host. Each runs its own
-        # process over a disposable root and drives it through UI Automation
-        # and window messages, not foreground input.
-        $nativeTests = @(
-            'host::tests::archives::a_first_launch_waits_for_an_archive_and_closing_archive_manager_exits'
-            'host::tests::archives::the_last_archive_opens_directly_and_an_unavailable_one_waits_for_recovery'
-            'host::tests::archives::external_changes_update_the_presented_library'
-            'host::tests::last_window_closes_after_an_accepted_preference_write'
-            'host::tests::last_window_close_times_out_without_abandoning_the_write'
-            'host::tests::main_window_recovers_and_remembers_normal_bounds_across_native_show_states'
+        # Every real-window test of the production host except the smoke cases
+        # and the child-process entry point. Each runs its own process over a
+        # disposable root and drives it through UI Automation and window
+        # messages, not foreground input.
+        $selection = @('host::tests::') + @(
+            @($smokeTests) + 'host::tests::child' | ForEach-Object { '--skip', $_ }
         )
-        $skips = @($smokeTests | ForEach-Object { '--skip', $_ })
+        $nativeTests = @(
+            Invoke-NativeHostTests -List $selection |
+                Select-String -CaseSensitive '^(host::tests::\S+): test$' |
+                ForEach-Object { $_.Matches[0].Groups[1].Value }
+        )
+        if ($nativeTests.Count -eq 0) {
+            throw 'The native integration suite selected no tests'
+        }
         # One at a time: a window another test opens can take activation away.
-        $results = Invoke-NativeHostTests (@('host::tests::') + $skips)
+        $results = Invoke-NativeHostTests $selection
+        # Each selected test must report its own pass. An ignored or
+        # unexecuted test fails the scope instead of shrinking it.
         Assert-Passed $results $nativeTests
-        $summary = @($results | Select-String -CaseSensitive '^test result: ok\. (\d+) passed; 0 failed')
+        $summary = @($results | Select-String -CaseSensitive '^test result: ok\. (\d+) passed; 0 failed; 0 ignored;')
         if ($summary.Count -ne 1 -or [int] $summary[0].Matches[0].Groups[1].Value -ne $nativeTests.Count) {
-            throw "The native integration suite must run exactly the $($nativeTests.Count) listed tests"
+            throw "The native integration suite must pass all $($nativeTests.Count) selected tests with none ignored"
         }
         Write-Host "PASS native integration: $($nativeTests.Count) real-window tests"
         if ($env:GITHUB_OUTPUT) {

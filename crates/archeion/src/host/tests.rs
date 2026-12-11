@@ -140,11 +140,19 @@ fn child_command(entry: &str) -> Command {
 
 #[test]
 fn last_window_closes_after_an_accepted_preference_write() {
-    let (root, identity, mut process, settings) = close_last_settings_during_write("shutdown");
+    let (root, identity, mut process, settings, closed) =
+        close_last_settings_during_write("shutdown");
     assert_eq!(process.windows(WindowKind::Settings.title()), [settings]);
     Process::spawn(root.path(), &identity).expect_error("Archeion is starting or closing");
     let released = Instant::now();
     fs::write(root.path().join("resume-placement-write"), []).unwrap();
+    // Past the host's close deadline this becomes the timeout case below,
+    // and the exit wait would fail without saying why.
+    assert!(
+        released - closed < CLOSE_WRITE_WAIT,
+        "the write was released {:?} after close, past the close deadline",
+        released - closed
+    );
     assert!(process.exit().success());
     let close_millis = released.elapsed().as_millis();
     let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
@@ -154,7 +162,7 @@ fn last_window_closes_after_an_accepted_preference_write() {
 
 #[test]
 fn last_window_close_times_out_without_abandoning_the_write() {
-    let (root, _, mut process, settings) = close_last_settings_during_write("shutdown-timeout");
+    let (root, _, mut process, settings, _) = close_last_settings_during_write("shutdown-timeout");
     let notice = wait_for("close timeout notice", || {
         process.windows("Warning").first().copied()
     });
@@ -177,7 +185,11 @@ fn last_window_close_times_out_without_abandoning_the_write() {
     assert!(process.exit().success());
 }
 
-fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, Process, HWND) {
+/// Closes Settings, the last window, while its preference write is held, and
+/// returns when the close request was answered.
+fn close_last_settings_during_write(
+    case: &str,
+) -> (tempfile::TempDir, String, Process, HWND, Instant) {
     let root = tempfile::tempdir().unwrap();
     let identity = format!("com.archeion.native.test.{case}.{}", std::process::id());
     fs::write(root.path().join("hold-placement-write"), []).unwrap();
@@ -207,6 +219,7 @@ fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, P
             .then_some(())
     });
     let mut result = 0;
+    let closed = Instant::now();
     // SAFETY: The disposable child owns this window. A synchronous close
     // request proves the UI responds while its write is held.
     assert_ne!(
@@ -223,7 +236,7 @@ fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, P
         },
         0
     );
-    (root, identity, process, settings)
+    (root, identity, process, settings, closed)
 }
 
 impl Process {
@@ -467,32 +480,8 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     let mut owner = Process::spawn(root.path(), &identity);
     let (manager, main) = open_main(&owner, root.path());
     let default = wait_for("a recovered Main at its default bounds", || {
-        let bounds = outer_bounds(main);
-        let work = work_area(main);
-        let mut client = RECT::default();
-        // SAFETY: Query the live Main into writable storage.
-        let dpi = unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(main, &mut client);
-            GetDpiForWindow(main)
-        } as i32;
-        let scale = |logical: i32| (logical * dpi + 48) / 96;
-        let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
-        let (frame_x, frame_y) = (width - client.right, height - client.bottom);
-        // The application title bar replaces the native caption: the client
-        // area starts at the frame's top edge, so the only vertical frame is
-        // the bottom border, half the two side borders.
-        let uncaptioned = (frame_x - 2 * frame_y).abs() <= 1;
-        // The reference client size, or as much of it as fits the work area.
-        let sized = client.right == scale(1280).min(work.right - work.left - frame_x)
-            && client.bottom == scale(800).min(work.bottom - work.top - frame_y);
-        let left = work.left + (work.right - work.left - width) / 2;
-        let top = work.top + (work.bottom - work.top - height) / 2;
-        // A visible window can still have GPUI's provisional bounds until the
-        // host's queued placement runs. Wait for the intended native geometry.
-        (uncaptioned && sized && [bounds.left, bounds.top] == [left, top]).then_some(bounds)
+        default_bounds(main)
     });
-    assert_eq!(unsafe { IsZoomed(main) }, 0);
-    assert_eq!(unsafe { IsIconic(main) }, 0);
     let initial_work = work_area(main);
     let oversized = RECT {
         left: initial_work.left + 12,
@@ -542,29 +531,35 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
 
     let mut owner = Process::spawn(root.path(), &identity);
     let (manager, main) = open_main(&owner, root.path());
-    let before = work_area(main);
+    // The saved placement is still unusable, so Main recovers again.
+    wait_for("fitted Main before deliberate resize", || {
+        default_bounds(main)
+    });
+    let origin = monitor(main);
     let before_dpi = unsafe { GetDpiForWindow(main) };
-    let work = other_work_area(before).unwrap_or(before);
+    // A single-monitor session moves within its one monitor and exercises no
+    // monitor or DPI transition. The report at the end says which ran.
+    let other = other_monitor(origin);
+    let destination = other.unwrap_or(origin);
+    let work = monitor_work_area(destination);
     let moved = RECT {
         left: work.left + 12,
         top: work.top + 12,
         right: work.right - 12,
         bottom: work.bottom - 12,
     };
-    wait_for("fitted Main before deliberate resize", || {
-        (coordinates(outer_bounds(main)) == coordinates(default)).then_some(())
-    });
     move_for_test(main, moved);
     wait_for("Main on the destination monitor", || {
-        (coordinates(work_area(main)) == coordinates(work)).then_some(())
+        (monitor(main) == destination).then_some(())
     });
     // Windows suggests a new physical extent on a DPI transition. Resize from
     // the new monitor to the bounds we will verify across restarts.
     let dpi = unsafe { GetDpiForWindow(main) };
     assert_ne!(dpi, 0);
     move_for_test(main, moved);
-    wait_for("native resize", || {
-        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
+    let normal = wait_for("native resize", || {
+        let bounds = outer_bounds(main);
+        near(bounds, moved).then_some(bounds)
     });
     system_command(main, SC_MAXIMIZE);
     wait_for("native maximize", || {
@@ -582,16 +577,16 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
             .then_some(())
     });
     assert_eq!(owner.windows(WindowKind::ArchiveManager.title()), [manager]);
-    assert_eq!(
-        store.read().unwrap().window_placement,
-        Some(WindowPlacement {
-            x: moved.left,
-            y: moved.top,
-            width: (moved.right - moved.left) as u32,
-            height: (moved.bottom - moved.top) as u32,
-            maximized: true,
-        })
-    );
+    // The record keeps the normal bounds the window had, and its last
+    // restorable state rather than the minimized one.
+    let saved = WindowPlacement {
+        x: normal.left,
+        y: normal.top,
+        width: (normal.right - normal.left) as u32,
+        height: (normal.bottom - normal.top) as u32,
+        maximized: true,
+    };
+    assert_eq!(store.read().unwrap().window_placement, Some(saved));
     close(manager);
     assert!(owner.exit().success());
 
@@ -602,8 +597,9 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     });
     assert_eq!(unsafe { IsIconic(main) }, 0);
     system_command(main, SC_RESTORE);
+    assert_eq!(monitor(main), destination);
     wait_for("saved normal size and position on restore", || {
-        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
+        near(outer_bounds(main), normal).then_some(())
     });
     let record = root
         .path()
@@ -613,13 +609,13 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     let unreadable = b"{broken";
     fs::write(&record, unreadable).unwrap();
     let new_bounds = RECT {
-        left: moved.left + 6,
-        right: moved.right + 6,
-        ..moved
+        left: normal.left + 6,
+        right: normal.right + 6,
+        ..normal
     };
     move_for_test(main, new_bounds);
     wait_for("changed Main bounds before failure", || {
-        (coordinates(outer_bounds(main)) == coordinates(new_bounds)).then_some(())
+        near(outer_bounds(main), new_bounds).then_some(())
     });
     close(main);
     let warning = wait_for("native preference failure prompt", || {
@@ -641,20 +637,17 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     let settings = wait_for("Settings", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
-    assert_eq!(coordinates(work_area(settings)), coordinates(work));
+    assert_eq!(monitor(settings), destination);
     wait_for("Settings owns activation before resetting Main", || {
         (active_on_thread(settings) == settings).then_some(())
     });
     invoke_ready_button(settings, "Reset window");
     wait_for("live Main returns to default from Settings", || {
         let preferences = store.read().unwrap();
-        let bounds = outer_bounds(main);
         (!preferences.remember_window_placement
             && preferences.window_placement.is_none()
-            && contains(work, bounds)
-            && coordinates(bounds) != coordinates(new_bounds)
-            && unsafe { IsZoomed(main) } == 0)
-            .then_some(())
+            && default_bounds(main).is_some())
+        .then_some(())
     });
     assert_eq!(active_on_thread(settings), settings);
     assert!(!store.read().unwrap().scan_on_startup);
@@ -662,11 +655,56 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     close(manager);
     close(main);
     assert!(owner.exit().success());
-    eprintln!(
-        "Main placement, system menu commands, and reset: {:?} at {before_dpi} DPI to {:?} at {dpi} DPI",
-        coordinates(before),
-        coordinates(work),
-    );
+    match other {
+        None => eprintln!(
+            "Main placement ran on one monitor at {dpi} DPI. Cross-monitor and DPI-change placement were not exercised."
+        ),
+        Some(_) if before_dpi == dpi => eprintln!(
+            "Main placement crossed monitors at {dpi} DPI. A DPI change was not exercised."
+        ),
+        Some(_) => eprintln!("Main placement crossed monitors from {before_dpi} DPI to {dpi} DPI."),
+    }
+}
+
+/// Main's bounds once the host has applied its default placement: restored,
+/// centered in its work area, and at the reference size or as much of it as
+/// fits. `window_geometry` tests the arithmetic. One pixel of tolerance
+/// absorbs rounding between physical and logical units.
+fn default_bounds(main: HWND) -> Option<RECT> {
+    // SAFETY: Reads the show state of the live disposable Main.
+    if unsafe { IsZoomed(main) != 0 || IsIconic(main) != 0 } {
+        return None;
+    }
+    let bounds = outer_bounds(main);
+    let work = work_area(main);
+    let mut client = RECT::default();
+    // SAFETY: Query the live Main into writable storage.
+    let dpi = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(main, &mut client);
+        GetDpiForWindow(main)
+    };
+    let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+    let (reference_width, reference_height) = crate::window_geometry::outer_size(1280, 800, dpi);
+    let (frame_x, frame_y) = (width - client.right, height - client.bottom);
+    // The application title bar replaces the native caption: the client
+    // area starts at the frame's top edge, so the only vertical frame is
+    // the bottom border, half the two side borders.
+    let uncaptioned = (frame_x - 2 * frame_y).abs() <= 1;
+    let sized = (width - reference_width.min(work.right - work.left)).abs() <= 1
+        && (height - reference_height.min(work.bottom - work.top)).abs() <= 1;
+    let centered = ((bounds.left - work.left) - (work.right - bounds.right)).abs() <= 1
+        && ((bounds.top - work.top) - (work.bottom - bounds.bottom)).abs() <= 1;
+    // A visible window can still have GPUI's provisional bounds until the
+    // host's queued placement runs, so callers wait for this geometry.
+    (uncaptioned && sized && centered && contains(work, bounds)).then_some(bounds)
+}
+
+/// Whether each edge of `bounds` is within a pixel of `expected`.
+fn near(bounds: RECT, expected: RECT) -> bool {
+    coordinates(bounds)
+        .into_iter()
+        .zip(coordinates(expected))
+        .all(|(actual, expected)| (actual - expected).abs() <= 1)
 }
 
 fn invoke_ready_button(window: HWND, label: &str) {
@@ -832,9 +870,13 @@ fn outer_bounds(hwnd: HWND) -> RECT {
     bounds
 }
 
-fn work_area(hwnd: HWND) -> RECT {
+fn monitor(hwnd: HWND) -> HMONITOR {
     // SAFETY: Query the live monitor of our test window.
-    monitor_work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
+    unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
+}
+
+fn work_area(hwnd: HWND) -> RECT {
+    monitor_work_area(monitor(hwnd))
 }
 
 fn monitor_work_area(handle: HMONITOR) -> RECT {
@@ -858,7 +900,7 @@ fn coordinates(bounds: RECT) -> [i32; 4] {
     [bounds.left, bounds.top, bounds.right, bounds.bottom]
 }
 
-fn other_work_area(current: RECT) -> Option<RECT> {
+fn other_monitor(current: HMONITOR) -> Option<HMONITOR> {
     unsafe extern "system" fn collect(
         monitor: HMONITOR,
         _: HDC,
@@ -866,11 +908,11 @@ fn other_work_area(current: RECT) -> Option<RECT> {
         context: LPARAM,
     ) -> i32 {
         // SAFETY: EnumDisplayMonitors invokes this on the caller's stack.
-        let areas = unsafe { &mut *(context as *mut Vec<RECT>) };
-        areas.push(monitor_work_area(monitor));
+        let monitors = unsafe { &mut *(context as *mut Vec<HMONITOR>) };
+        monitors.push(monitor);
         1
     }
-    let mut areas = Vec::new();
+    let mut monitors = Vec::new();
     // SAFETY: The callback receives a live vector throughout enumeration.
     assert_ne!(
         unsafe {
@@ -878,14 +920,12 @@ fn other_work_area(current: RECT) -> Option<RECT> {
                 null_mut(),
                 std::ptr::null(),
                 Some(collect),
-                (&mut areas as *mut Vec<RECT>) as LPARAM,
+                (&mut monitors as *mut Vec<HMONITOR>) as LPARAM,
             )
         },
         0
     );
-    areas
-        .into_iter()
-        .find(|area| coordinates(*area) != coordinates(current))
+    monitors.into_iter().find(|monitor| *monitor != current)
 }
 
 fn move_for_test(main: HWND, moved: RECT) {

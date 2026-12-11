@@ -103,10 +103,6 @@ fn shows(window: HWND, text: &str) -> bool {
     })
 }
 
-fn wait_shows(window: HWND, text: &str) {
-    wait_for(text, || shows(window, text).then_some(()));
-}
-
 fn enabled(window: HWND, label: &str) -> bool {
     // SAFETY: Reads a property of an element of the host's window.
     find(
@@ -138,9 +134,11 @@ fn row(window: HWND, archive: &str) -> String {
     )
 }
 
-/// How many books the list flags as missing. A missing book stays in the
-/// list, and in its count, with the flag in its description (LIB-001).
-fn missing(window: HWND) -> usize {
+/// The book rows the list presents, as their accessible descriptions with
+/// `/` separators, sorted. A description is the book's file relative to the
+/// archive, then `Missing` when the archive no longer has it there
+/// (LIB-001). The fixture has no author, so nothing precedes the file.
+fn books(window: HWND) -> Vec<String> {
     with_automation(|automation| {
         // SAFETY: Builds a condition and reads the host's window on this thread.
         unsafe {
@@ -154,20 +152,29 @@ fn missing(window: HWND) -> usize {
                 .ElementFromHandle(AutomationWindow(window))
                 .and_then(|root| root.FindAll(TreeScope_Descendants, &items))
             else {
-                return 0;
+                return Vec::new();
             };
-            (0..all.Length().unwrap_or(0))
+            let mut rows: Vec<String> = (0..all.Length().unwrap_or(0))
                 .filter_map(|index| all.GetElement(index).ok())
                 .filter_map(|item| {
                     let value = item
                         .GetCurrentPropertyValue(UIA_FullDescriptionPropertyId)
                         .ok()?;
-                    Some(BSTR::try_from(&value).ok()?.to_string())
+                    Some(BSTR::try_from(&value).ok()?.to_string().replace('\\', "/"))
                 })
-                .filter(|description| description.ends_with("Missing"))
-                .count()
+                .filter(|description| description.contains(".epub"))
+                .collect();
+            rows.sort();
+            rows
         }
     })
+}
+
+/// Waits until the list presents exactly `expected`.
+fn wait_books(window: HWND, expected: &[&str]) {
+    wait_for(&format!("the books {expected:?}"), || {
+        (books(window) == expected).then_some(())
+    });
 }
 
 #[test]
@@ -224,7 +231,10 @@ fn the_last_archive_opens_directly_and_an_unavailable_one_waits_for_recovery() {
 }
 
 /// Changes made to a real archive folder outside the host reach the
-/// presented Library through the Windows directory watch (ARC-013).
+/// presented Library through the Windows directory watch (ARC-013). An
+/// external move keeps the book's record at its new path instead of leaving
+/// it missing beside a new book, and a deleted file stays listed as missing.
+/// The catalog's identity evidence is covered by the `domain` tests.
 #[test]
 fn external_changes_update_the_presented_library() {
     let root = tempfile::tempdir().unwrap();
@@ -232,18 +242,18 @@ fn external_changes_update_the_presented_library() {
     add_books(&alpha, &["One.epub", "Fiction/Two.epub"]);
     let mut process = Process::spawn(root.path(), &identity("live"));
     let main = only(&process, WindowKind::Main);
-    wait_shows(main, "2 books");
+    wait_books(main, &["Fiction/Two.epub", "One.epub"]);
 
     add_books(&alpha, &["Three.epub"]);
-    wait_shows(main, "3 books");
+    wait_books(main, &["Fiction/Two.epub", "One.epub", "Three.epub"]);
+    assert!(shows(main, "3 books"));
 
     fs::create_dir(alpha.join("Moved")).unwrap();
     fs::rename(alpha.join("Fiction/Two.epub"), alpha.join("Moved/Two.epub")).unwrap();
-    wait_shows(main, "3 books");
-    assert_eq!(missing(main), 0);
+    wait_books(main, &["Moved/Two.epub", "One.epub", "Three.epub"]);
 
     fs::remove_file(alpha.join("One.epub")).unwrap();
-    wait_for("the missing book", || (missing(main) == 1).then_some(()));
+    wait_books(main, &["Moved/Two.epub", "One.epub. Missing", "Three.epub"]);
     assert!(shows(main, "3 books"));
     close(main);
     assert!(process.exit().success());
