@@ -66,8 +66,25 @@ features and locked dependency resolution.
 
 `just test`, `just verify`, `just verify-offline` and a plain
 `cargo test --locked --workspace` are routine. They open no windows, never take
-foreground focus or inject input, and can run while you use the machine. Run
-them for every native change and phase review.
+foreground focus or inject input, and can run while you use the machine.
+
+Choose checks from what a change touches and what it could break:
+
+- For an ordinary change, run the affected packages' tests, such as
+  `cargo test --locked -p domain --test archive_scan`, with
+  `cargo fmt --all --check` and Clippy for the changed packages. Add
+  `cargo clippy --locked -p archeion --all-targets --features native-tests -- -D warnings`
+  when the change touches the host or its real-window tests.
+- Run `just verify` when integrating a branch, and for changes to the
+  workspace graph, toolchain, lockfile, Cargo features, or this verification
+  script. CI runs it on every pull request.
+- Run `just smoke` or `just test-native` only when a change needs evidence
+  that only a real Windows process can give, and only in an isolated session
+  as described below. Otherwise CI provides that evidence.
+
+A passing result stays valid until the code it covers changes. Reviews reuse
+the implementation's results instead of repeating them, and a correction
+reruns only the checks it affects.
 
 Routine tests use GPUI's in-memory test platform for keyboard dispatch,
 focus, and controlled archive work. The real-window
@@ -79,7 +96,11 @@ with the `native-tests` feature. Routine verification lints that target.
 - `just test-native` runs the few behaviors only a real Windows process can
   show: startup routing from saved archives, live refresh from a real folder
   watch, closing the last window without abandoning a pending preference
-  write, and window placement recovery across show states and monitors.
+  write, and Main window placement recovery across show states. With a second
+  monitor it also moves Main across monitors, and across DPI when their
+  scales differ. The test reports which of these it exercised. CI runners
+  have one monitor, so CI does not verify cross-monitor or DPI-change
+  placement.
 
 Every real-window test launches the production host in its own process and
 drives it through UI Automation and window messages. Do not add tests that
@@ -101,9 +122,8 @@ cargo test --locked --release -p archeion --bin archeion --features native-tests
 The native harness launches its ignored child-process entry point with each
 test's own fixtures.
 
-For focused routine runs, use a package command such as
-`cargo test --locked -p domain --test archive_scan` or append a scope to the
-direct command.
+To run one scope, append it to the direct command, such as
+`pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Independent`.
 
 | Scope         | Verification                                                                                                                                                                                                                                                                                 |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -111,7 +131,7 @@ direct command.
 | `Workspace`   | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied (also with `native-tests`), the [routine loading check](#routine-loading-check), non-interactive tests for every package except `domain` and `epub`, and a hashed locked release build. |
 | `Independent` | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                                                                                                                                          |
 | `Smoke`       | The real-window process lifecycle cases behind `just smoke`.                                                                                                                                                                                                                                 |
-| `Native`      | The real-window integration suite behind `just test-native`. It fails unless exactly the listed tests run and pass.                                                                                                                                                                          |
+| `Native`      | The real-window integration suite behind `just test-native`: every `host::tests` case except the smoke cases. It lists the selected tests first and fails if none are selected, any is ignored, or any does not report a pass.                                                               |
 
 To exercise the native launch arguments from a development shell, run
 `cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
@@ -237,15 +257,15 @@ The native host resolves per-user paths through the Windows known folders.
 The installed identity is
 `com.archeion.native`. Development uses `com.archeion.native.dev`.
 
-| Location | Contents |
-| --- | --- |
-| Local AppData / installation identity / `data` | App-wide durable preferences, archive registry, custom themes and installed dictionary resources |
-| Local AppData / installation identity / `cache` | Rebuildable app-wide indexes and cache |
-| Local AppData / installation identity / `logs` | Diagnostics |
-| Local AppData / installation identity / `temp` | Transient work |
-| Roaming AppData / `com.archeion.desktop` | Preserved Tauri application data and settings |
-| Selected archive / `.archeion-native` | Native archive metadata, including durable records and recovery data, with a separate cache area for derived data |
-| Selected archive / `.archeion` | Preserved Tauri archive metadata and backups |
+| Location                                        | Contents                                                                                                          |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Local AppData / installation identity / `data`  | App-wide durable preferences, archive registry, custom themes and installed dictionary resources                  |
+| Local AppData / installation identity / `cache` | Rebuildable app-wide indexes and cache                                                                            |
+| Local AppData / installation identity / `logs`  | Diagnostics                                                                                                       |
+| Local AppData / installation identity / `temp`  | Transient work                                                                                                    |
+| Roaming AppData / `com.archeion.desktop`        | Preserved Tauri application data and settings                                                                     |
+| Selected archive / `.archeion-native`           | Native archive metadata, including durable records and recovery data, with a separate cache area for derived data |
+| Selected archive / `.archeion`                  | Preserved Tauri archive metadata and backups                                                                      |
 
 Select an existing filesystem directory. Native storage initialization
 requires the selected directory and its ancestors to be accessible and rejects
@@ -351,9 +371,9 @@ and version 2 requires both counters. The reader supplies defaults and zero
 counters only for the newly introduced fields. The original bytes stay active
 until the next successful commit.
 
-| File under `records/` | Owner and data |
-| --- | --- |
-| `preferences.json` | One per native installation. General, Window, Appearance, Library, Import, Storage, Reader, and shortcut resets have separate scopes. Books, Folders, and Series have independent view, sort, and card size fields. |
+| File under `records/`   | Owner and data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `preferences.json`      | One per native installation. General, Window, Appearance, Library, Import, Storage, Reader, and shortcut resets have separate scopes. Books, Folders, and Series have independent view, sort, and card size fields.                                                                                                                                                                                                                                                                                                                                                                                   |
 | `reading-<sha256>.json` | One per archive and stable book ID. The filename uses the lowercase SHA-256 of the exact UTF-8 ID and the record repeats the ID for verification. `last_opened_at_ms` is optional UTC Unix epoch milliseconds. `position` is an optional EPUB v1 point for the same book. `progress` is an optional measured value from 0 to 10,000 basis points for that source revision. `layout` is `archeion` or `publisher`. Reading record version 4 requires the Boolean fields `is_favorite` and `manually_marked_read` and a `favorite` revision. Missing and null optional fields represent no saved value. |
 
 Book IDs come from the archive's identity owner and are case-sensitive. They
