@@ -222,22 +222,26 @@ fn the_window_scrollbar_drags_pages_and_scrolls_by_wheel_and_keys_to_the_actual_
     press(shown.window, HOME);
     shown.expect_scrolled("Home", start[1], 0.);
 
-    // A proportional thumb at the top of the track (INT-019).
+    // A proportional thumb at the top of the track (INT-019), which spans
+    // the content area below the title bar.
     let client = shown.client();
-    let track = shown.physical(client[3] - client[1]);
+    let chrome = f32::from(ui::TitleBar::Main.height());
+    let visible = client[3] - client[1] - chrome;
+    let track = shown.physical(visible);
+    let origin = shown.physical(chrome);
     let inset = shown.physical(INSET * scale);
     let (top, bottom) = shown
         .thumb(scale)
         .expect("a thumb while the content overflows");
     assert!(
-        (top as f32 - inset).abs() <= TOLERANCE + 1.,
+        (top as f32 - origin - inset).abs() <= TOLERANCE + 1.,
         "the thumb starts at {top}, not at the top of its track"
     );
 
     // Keys scroll the region holding focus by a line, a page and to the end
     // (INT-018); the end is the actual end of the content.
     let line = BODY_LINE * scale;
-    let page = client[3] - client[1] - line;
+    let page = visible - line;
     press(shown.window, DOWN);
     shown.expect_scrolled("Down", start[1], line);
     press(shown.window, PAGE_DOWN);
@@ -254,7 +258,7 @@ fn the_window_scrollbar_drags_pages_and_scrolls_by_wheel_and_keys_to_the_actual_
     shown.expect_scrolled("End", start[1], end);
     let (end_top, end_bottom) = shown.thumb(scale).unwrap();
     assert!(
-        (end_bottom as f32 - (track - inset)).abs() <= TOLERANCE + 1.,
+        (end_bottom as f32 - origin - (track - inset)).abs() <= TOLERANCE + 1.,
         "the thumb ends at {end_bottom}, not at the end of its {track}-pixel track"
     );
     // The thumb shows the visible part of the actual extent. Its rounded
@@ -296,7 +300,7 @@ fn the_window_scrollbar_drags_pages_and_scrolls_by_wheel_and_keys_to_the_actual_
         dragged > 0. && dragged < end,
         "a short drag scrolled {dragged}"
     );
-    shown.pointer(WM_MOUSEMOVE, MK_LBUTTON, x, track as i32 + 400);
+    shown.pointer(WM_MOUSEMOVE, MK_LBUTTON, x, (origin + track) as i32 + 400);
     shown.expect_scrolled("dragged below the window", start[1], end);
     shown.pointer(WM_MOUSEMOVE, MK_LBUTTON, x - 200, -400);
     shown.expect_scrolled("dragged above the window", start[1], 0.);

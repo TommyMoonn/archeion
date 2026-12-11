@@ -9,8 +9,8 @@
 //!
 //! GPUI's own spacing helpers (`p_1`, `gap_2`, …) already form the 4-pixel
 //! reference scale (LAY-007); this module names only the roles the design
-//! table defines. Window size limits belong to the native frame and the title
-//! bar and caption buttons are drawn by Windows, so neither appears here.
+//! table defines. Window size limits belong to the native frame, and the
+//! title bar's own geometry belongs to [`crate::TitleBar`].
 
 use std::ops::RangeInclusive;
 

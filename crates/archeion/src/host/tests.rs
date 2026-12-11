@@ -23,12 +23,12 @@ use windows_sys::Win32::{
             SetThreadDpiAwarenessContext,
         },
         WindowsAndMessaging::{
-            EnumWindows, GUITHREADINFO, GetGUIThreadInfo, GetTitleBarInfo, GetWindowRect,
-            GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-            PostMessageW, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SPI_SETWORKAREA,
-            SW_MINIMIZE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos,
-            ShowWindowAsync, TITLEBARINFO, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_SETTINGCHANGE,
-            WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+            EnumWindows, GUITHREADINFO, GetGUIThreadInfo, GetWindowRect, GetWindowTextW,
+            GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
+            SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SPI_SETWORKAREA, SW_MINIMIZE,
+            SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos, ShowWindowAsync,
+            WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_SETTINGCHANGE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
+            WS_OVERLAPPEDWINDOW,
         },
     },
 };
@@ -39,6 +39,7 @@ mod accessibility;
 mod appearance;
 mod archives;
 mod choices;
+mod chrome;
 mod commands;
 mod controls;
 mod fonts;
@@ -862,37 +863,30 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
 
     let mut owner = Process::spawn(root.path(), &identity);
     let (manager, main) = open_main(&owner, root.path());
-    let default = wait_for("a visible native caption on a recovered Main", || {
-        let mut caption = TITLEBARINFO {
-            cbSize: std::mem::size_of::<TITLEBARINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: The test queries the live Main and provides writable title-bar info.
-        let visible = unsafe { GetTitleBarInfo(main, &mut caption) } != 0
-            && caption.rcTitleBar.bottom > caption.rcTitleBar.top;
+    let default = wait_for("a recovered Main at its default bounds", || {
         let bounds = outer_bounds(main);
         let work = work_area(main);
-        let dpi = unsafe { GetDpiForWindow(main) };
-        let mut frame = RECT {
-            right: (1280 * dpi as i32 + 48) / 96,
-            bottom: (800 * dpi as i32 + 48) / 96,
-            ..Default::default()
-        };
-        // SAFETY: Windows adjusts a writable rectangle for the standard native frame.
-        assert_ne!(
-            unsafe {
-                AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, WS_EX_APPWINDOW, dpi)
-            },
-            0
-        );
-        let width = (frame.right - frame.left).min(work.right - work.left);
-        let height = (frame.bottom - frame.top).min(work.bottom - work.top);
+        let mut client = RECT::default();
+        // SAFETY: Query the live Main into writable storage.
+        let dpi = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(main, &mut client);
+            GetDpiForWindow(main)
+        } as i32;
+        let scale = |logical: i32| (logical * dpi + 48) / 96;
+        let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+        let (frame_x, frame_y) = (width - client.right, height - client.bottom);
+        // The application title bar replaces the native caption: the client
+        // area starts at the frame's top edge, so the only vertical frame is
+        // the bottom border, half the two side borders.
+        let uncaptioned = (frame_x - 2 * frame_y).abs() <= 1;
+        // The reference client size, or as much of it as fits the work area.
+        let sized = client.right == scale(1280).min(work.right - work.left - frame_x)
+            && client.bottom == scale(800).min(work.bottom - work.top - frame_y);
         let left = work.left + (work.right - work.left - width) / 2;
         let top = work.top + (work.bottom - work.top - height) / 2;
         // A visible window can still have GPUI's provisional bounds until the
         // host's queued placement runs. Wait for the intended native geometry.
-        (visible && coordinates(bounds) == [left, top, left + width, top + height])
-            .then_some(bounds)
+        (uncaptioned && sized && [bounds.left, bounds.top] == [left, top]).then_some(bounds)
     });
     assert_eq!(unsafe { IsZoomed(main) }, 0);
     assert_eq!(unsafe { IsIconic(main) }, 0);

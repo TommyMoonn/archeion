@@ -177,6 +177,7 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
                 input_busy: false,
             },
             |_, _, _| false,
+            super::super::caption(WindowKind::Main),
             window,
             cx,
         )
@@ -189,6 +190,7 @@ fn the_library_owns_live_refresh_only_while_open_and_enabled(cx: &mut TestAppCon
                 website_busy: false,
             },
             |_, _, _| false,
+            super::super::caption(WindowKind::About),
             window,
             cx,
         )

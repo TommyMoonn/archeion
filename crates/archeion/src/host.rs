@@ -14,9 +14,11 @@ use domain::preferences::{
 };
 use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, DisplayId, Global, Pixels, QuitMode, Size,
-    Task, Window, WindowBounds, WindowHandle, WindowId, WindowOptions, px, size,
+    Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId, WindowOptions, px, size,
 };
+use ui::{Caption, CaptionCommand, TitleBar};
 use views::{HostWindow, StandaloneSource, WindowContent, WindowKind, WindowSetting};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE};
 
 use crate::activation::{ExternalFile, Failure, FileIdentity, Request};
 use crate::instance::{Instance, Launch};
@@ -659,13 +661,16 @@ async fn open_external(
         let opened = cx.open_window(
             WindowOptions {
                 focus,
+                titlebar: application_caption(),
                 ..Default::default()
             },
             move |window, cx| {
                 window.set_window_title(&title);
                 apply_text_scale(window, cx.global::<Host>().text_scale);
                 let changes = cx.global::<Host>().appearance_changes.clone();
-                if let Err(error) = Geometry::install(window, false, None, changes) {
+                if let Err(error) =
+                    Geometry::install(window, false, READER_CAPTION.maximizable, None, changes)
+                {
                     eprintln!("Could not set up the Reader window frame: {error}");
                 }
                 SystemAppearance::refresh(read_system, cx);
@@ -675,6 +680,7 @@ async fn open_external(
                     HostWindow::new(
                         WindowContent::Standalone(Box::new(source)),
                         request_window,
+                        READER_CAPTION,
                         window,
                         cx,
                     )
@@ -760,8 +766,10 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
         display_id,
         window_bounds,
         window_min_size,
+        titlebar: application_caption(),
         ..Default::default()
     };
+    let caption = caption(kind);
     let drop_bounds = views::EpubDropBounds::default();
     let content_bounds = Rc::clone(&drop_bounds);
     // GPUI builds the window on a later turn. The content reads the host
@@ -779,7 +787,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
             .filter(|_| main);
         let content = window_content(kind, content_bounds, host);
         let changes = host.appearance_changes.clone();
-        let geometry = match Geometry::install(window, main, saved, changes) {
+        let geometry = match Geometry::install(window, main, caption.maximizable, saved, changes) {
             Ok(geometry) => main.then_some(geometry),
             Err(error) => {
                 eprintln!(
@@ -792,7 +800,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
         SystemAppearance::refresh(read_system, cx);
         Appearance::attach(window, cx);
         track_native_close(window, cx, geometry);
-        cx.new(|cx| HostWindow::new(content, request_window, window, cx))
+        cx.new(|cx| HostWindow::new(content, request_window, caption, window, cx))
     });
     cx.global_mut::<Host>().opening.insert(kind);
     let (opened_tx, opened_rx) = async_channel::bounded(1);
@@ -803,6 +811,50 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
     })
     .detach();
     Some(cx.spawn(async move |_| opened_rx.recv().await.unwrap_or(false)))
+}
+
+/// The shared title bar replaces the visible Windows caption (LAY-001).
+fn application_caption() -> Option<TitlebarOptions> {
+    Some(TitlebarOptions {
+        appears_transparent: true,
+        ..Default::default()
+    })
+}
+
+/// The caption of each window, as its native frame supports it. The main
+/// window and the larger utilities maximize; Archive Manager and About are
+/// compact utilities that do not, as in the reference (SYS-001, LAY-004).
+fn caption(kind: WindowKind) -> Caption {
+    let (bar, maximizable) = match kind {
+        WindowKind::Main => (TitleBar::Main, true),
+        WindowKind::Settings | WindowKind::ThemeManager => (TitleBar::Utility, true),
+        WindowKind::ArchiveManager | WindowKind::About => (TitleBar::Utility, false),
+    };
+    Caption {
+        bar,
+        maximizable,
+        command: caption_command,
+    }
+}
+
+const READER_CAPTION: Caption = Caption {
+    bar: TitleBar::Main,
+    maximizable: true,
+    command: caption_command,
+};
+
+/// Performs an accessible caption button's command as the window's system
+/// menu does, so it has the frame's capabilities and its close handling.
+fn caption_command(command: CaptionCommand, window: &mut Window, _: &mut App) {
+    let command = match command {
+        CaptionCommand::Minimize => SC_MINIMIZE,
+        CaptionCommand::Maximize => SC_MAXIMIZE,
+        CaptionCommand::Restore => SC_RESTORE,
+        CaptionCommand::Close => SC_CLOSE,
+    };
+    if let Err(error) = Geometry::system_command(window, command) {
+        eprintln!("Could not run the caption command: {error}");
+    }
 }
 
 /// The initial and smallest client size of a compact utility window, in

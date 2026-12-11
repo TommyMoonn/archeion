@@ -367,7 +367,7 @@ fn surface(
         .typography(TypeRole::Meta.style(), theme)
         .on_key_down(keys)
         .child(list);
-    popup::place(frame, popup, cx)
+    popup::place(frame, popup, modality, cx)
 }
 
 fn row(

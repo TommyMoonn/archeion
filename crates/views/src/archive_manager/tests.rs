@@ -13,6 +13,7 @@ fn host(cx: &mut TestAppContext, registry: Arc<ArchiveRegistry>) -> WindowHandle
         HostWindow::new(
             WindowContent::ArchiveManager(ArchiveStore::Open(registry)),
             |_, _, _| false,
+            crate::tests::UTILITY,
             window,
             cx,
         )

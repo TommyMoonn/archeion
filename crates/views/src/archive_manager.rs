@@ -481,7 +481,8 @@ impl Render for ArchiveManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let available = self.availability();
-        let viewport = window.viewport_size();
+        // The window's content region, below its title bar.
+        let viewport = self.modality.content_size(window);
         let stacked = viewport.width < STACK_WIDTH.to_pixels(window.rem_size());
         let catalog = self.render_catalog(available, stacked, &theme, window, cx);
         let task = self.render_task(available, viewport.height, &theme, window, cx);

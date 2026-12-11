@@ -536,6 +536,10 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         } else {
             role(Role::Surface)
         }),
+        chrome: hsla(role(Role::Frame)),
+        utility_chrome: hsla(deep),
+        quiet_divider: hsla(derived(DerivedRole::LineSubtle)),
+        chrome_hover: hsla(derived(DerivedRole::ShellHover)),
         text: hsla(role(Role::Text)),
         text_strong: hsla(role(Role::TextStrong)),
         muted: hsla(role(Role::Muted)),
@@ -623,6 +627,12 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         on_accent: hsla(system.highlight_text),
         box_fill: window,
         panel: window,
+        // A plain plane told apart by its boundary; a caption button under
+        // the pointer takes the highlight pair, as the reference does.
+        chrome: window,
+        utility_chrome: window,
+        quiet_divider: hsla(system.window_text),
+        chrome_hover: hsla(system.highlight),
         info: tone,
         success: tone,
         warning: tone,

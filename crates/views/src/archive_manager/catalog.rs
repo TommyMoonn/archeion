@@ -64,22 +64,6 @@ impl ArchiveManager {
             "Saved archives",
             theme,
             &self.modality,
-        )
-        .child(
-            div()
-                .id("archives-heading")
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label("Archives")
-                .flex_none()
-                // Aligned with the rows' text: the list's inset and the
-                // row's own.
-                .px_5()
-                .pt_4()
-                .pb_2()
-                .typography(TypeRole::SmallTitle.style(), theme)
-                .text_color(c.text_strong)
-                .child("Archives"),
         );
         let body = self.render_listing(available, theme, window, cx);
         frame
@@ -236,7 +220,7 @@ impl ArchiveManager {
                 .flex_col()
                 .gap_0p5()
                 .pl_2()
-                .pb_2()
+                .py_2()
                 .children(rows),
         )
         .into_any_element()

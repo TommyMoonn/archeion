@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString, Styled, Svg, prelude::FluentBuilder, svg};
 
-use crate::{ControlSize, Theme, brand};
+use crate::{ControlSize, Theme, brand, chrome};
 
 /// The bundled icon families. Lucide is the default (THM-010).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -176,7 +176,7 @@ fn resolve(family: IconFamily, role: IconRole) -> Option<&'static str> {
         .map(|glyph| glyph.2)
 }
 
-/// Serves the embedded glyphs and brand artwork to GPUI. Install it on the
+/// Serves the embedded glyphs, caption glyphs and brand artwork to GPUI. Install it on the
 /// application before any window renders an icon or the logo.
 pub struct Assets;
 
@@ -186,6 +186,7 @@ impl Assets {
             .iter()
             .map(|glyph| (glyph.2, glyph.3))
             .chain(brand::FILES)
+            .chain(chrome::FILES)
     }
 }
 

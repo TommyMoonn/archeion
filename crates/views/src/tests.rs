@@ -1,6 +1,13 @@
 use gpui::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, black, white};
 use ui::{Palette, Theme, ToneColors};
 
+/// A compact utility caption whose commands do nothing.
+pub(crate) const UTILITY: ui::Caption = ui::Caption {
+    bar: ui::TitleBar::Utility,
+    maximizable: false,
+    command: |_, _, _| {},
+};
+
 pub(crate) fn prepare(cx: &mut TestAppContext) {
     let ink = black();
     let paper = white();
@@ -17,6 +24,10 @@ pub(crate) fn prepare(cx: &mut TestAppContext) {
                 canvas: paper,
                 sidebar: paper,
                 panel: paper,
+                chrome: paper,
+                utility_chrome: paper,
+                quiet_divider: ink,
+                chrome_hover: ink,
                 text: ink,
                 text_strong: ink,
                 muted: ink,

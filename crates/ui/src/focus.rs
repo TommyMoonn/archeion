@@ -3,7 +3,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{Div, FocusHandle, InteractiveElement, Stateful, Window};
+use gpui::{Div, FocusHandle, InteractiveElement, Pixels, Size, Stateful, Window, size};
 
 use crate::{loading, overlay, scroll, tooltip::Tooltips};
 
@@ -21,7 +21,9 @@ use crate::{loading, overlay, scroll, tooltip::Tooltips};
 /// restoration and region navigation (FE-017), so each window has exactly
 /// one owner of its transient state and no state crosses windows. Its scroll
 /// regions keep keyboard focus in view through it, and its loading owners
-/// share its one routine loading indicator (STATE-006).
+/// share its one routine loading indicator (STATE-006). It knows the height
+/// of the window's title bar, which its blocking surfaces and popups leave
+/// clear so the caption keeps working (LAY-001, CMP-021).
 #[derive(Clone, Default)]
 pub struct FocusModality {
     keyboard: Rc<Cell<bool>>,
@@ -31,6 +33,7 @@ pub struct FocusModality {
     overlays: overlay::Owner,
     reveals: scroll::Owner,
     loading: loading::Owner,
+    chrome: Rc<Cell<Pixels>>,
 }
 
 impl FocusModality {
@@ -108,6 +111,26 @@ impl FocusModality {
 
     pub(crate) fn overlays(&self) -> overlay::Owner {
         Rc::clone(&self.overlays)
+    }
+
+    /// The window's client size below its title bar: the area its content,
+    /// blocking surfaces and popups share.
+    pub fn content_size(&self, window: &Window) -> Size<Pixels> {
+        let viewport = window.viewport_size();
+        size(
+            viewport.width,
+            (viewport.height - self.chrome()).max(Pixels::ZERO),
+        )
+    }
+
+    /// The height of the window's title bar, which the title bar records
+    /// each time it is drawn.
+    pub(crate) fn chrome(&self) -> Pixels {
+        self.chrome.get()
+    }
+
+    pub(crate) fn set_chrome(&self, height: Pixels) {
+        self.chrome.set(height);
     }
 
     pub(crate) fn set(&self, visible: bool, window: &mut Window) {

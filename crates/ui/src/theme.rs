@@ -42,6 +42,15 @@ pub struct Palette {
     /// A panel of grouped rows on the canvas, such as a task's entry actions
     /// or a short form, raised just off the canvas behind one divider.
     pub panel: Hsla,
+    /// The title bar of the main and Reader windows, and its boundary is
+    /// [`Self::divider`].
+    pub chrome: Hsla,
+    /// The deeper title bar of a utility window, above the content plane.
+    pub utility_chrome: Hsla,
+    /// The quiet boundary under a utility title bar.
+    pub quiet_divider: Hsla,
+    /// A caption button under the pointer.
+    pub chrome_hover: Hsla,
     pub text: Hsla,
     /// Text and glyphs under the pointer.
     pub text_strong: Hsla,

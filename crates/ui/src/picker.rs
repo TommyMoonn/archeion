@@ -134,7 +134,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
         .aria_label(name)
         .on_key_down(keys)
         .child(list);
-    trigger.child(popup::place(frame, &popup, cx))
+    trigger.child(popup::place(frame, &popup, modality, cx))
 }
 
 /// A picker for a catalog too long to scan, such as installed fonts: a
@@ -344,7 +344,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
     // The reference height, or less when the window is shorter.
     let height = reference(360.)
         .to_pixels(window.rem_size())
-        .min(window.viewport_size().height - px(16.));
+        .min(modality.content_size(window).height - px(16.));
     let options = region(
         div()
             .id("options")
@@ -393,7 +393,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
                         .child(message)
                 }),
         );
-    trigger.child(popup::place(frame, &popup, cx))
+    trigger.child(popup::place(frame, &popup, modality, cx))
 }
 
 /// What committing an option does with its value.

@@ -844,8 +844,8 @@ impl Shown {
         capture.pixels[y as usize * capture.width as usize + x as usize]
     }
 
-    /// The bounds of the open dialog's close button. The window's caption
-    /// has a Close button of its own.
+    /// The bounds of the open dialog's close button. The window's title bar
+    /// has a Close window button of its own.
     fn close_button(&self) -> RECT {
         let client = self.client();
         let mut origin = POINT { x: 0, y: 0 };

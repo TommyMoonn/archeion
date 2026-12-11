@@ -466,6 +466,7 @@ pub(crate) fn attach(
         popup::in_front(
             placed,
             popup::TOOLTIP_LAYER,
+            modality,
             tip(lines, &owner, theme, window),
         )
     });

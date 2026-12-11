@@ -112,7 +112,8 @@ fn probe() {
                         drop_bounds: Default::default(),
                         input_busy: false,
                     };
-                    cx.new(|cx| HostWindow::new(content, |_, _, _| false, window, cx))
+                    let caption = super::super::caption(views::WindowKind::Main);
+                    cx.new(|cx| HostWindow::new(content, |_, _, _| false, caption, window, cx))
                 },
                 cx,
             )
@@ -148,7 +149,7 @@ impl Shown {
     /// fits the work area at this display scale.
     pub(super) fn large(&self) -> (f32, f32) {
         let work = work_area(self.window);
-        // Leaves room for the native frame and caption.
+        // Leaves room for the native frame.
         let fits = |physical: i32, frame: f32| self.logical(physical) - frame;
         (
             fits(work.right - work.left, 32.).min(1280.),

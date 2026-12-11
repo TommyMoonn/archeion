@@ -134,6 +134,9 @@ impl StandaloneSource {
 pub struct HostWindow {
     content: WindowContent,
     open: fn(WindowKind, &mut Window, &mut App) -> bool,
+    /// The capabilities of the native window the host created for this
+    /// content and the operation behind its caption buttons.
+    caption: ui::Caption,
     navigation: FocusHandle,
     modality: FocusModality,
     scroll: Scroll,
@@ -158,6 +161,7 @@ impl HostWindow {
     pub fn new(
         content: WindowContent,
         open: fn(WindowKind, &mut Window, &mut App) -> bool,
+        caption: ui::Caption,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -217,6 +221,7 @@ impl HostWindow {
             },
             content,
             open,
+            caption,
             navigation,
             modality,
             scroll: Scroll::default(),
@@ -400,6 +405,10 @@ impl Render for HostWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The host installs the theme before opening any window.
         let theme = cx.global::<ui::Theme>().clone();
+        // The shared title bar frames the window; the content below it is
+        // the window's single scroll owner (LAY-001, LAY-012). It goes first,
+        // so anything placed below the chrome sees its height in this frame.
+        let title_bar = ui::title_bar(&self.caption, None, &theme, &self.modality, window);
         let text = match &self.content {
             WindowContent::Workspace { archive, .. } => match archive {
                 Some((archive, Library::Ready(_))) => archive.path.display().to_string(),
@@ -475,8 +484,6 @@ impl Render for HostWindow {
             .debug_selector(|| id.into())
         };
         let body = ui::TypeRole::Body.style();
-        // The native caption frames the window; the content below it is the
-        // window's single scroll owner (LAY-001, LAY-012).
         let root = modality.track(div().id("host-window"), &self.navigation);
         let root = match self.command_context() {
             Some(context) => dispatch_commands(root, context, modality, cx, Self::run_command),
@@ -485,6 +492,8 @@ impl Render for HostWindow {
         let root = root
             .tab_group()
             .size_full()
+            .flex()
+            .flex_col()
             .bg(theme.colors.canvas)
             .text_color(theme.colors.text)
             .typography(body, &theme)
@@ -497,11 +506,12 @@ impl Render for HostWindow {
                     }
                     cx.stop_propagation();
                 }
-            });
-        // Archive Manager composes the whole window: its catalog plane
-        // reaches the frame's edges and it owns its scrolling (LAY-004).
+            })
+            .child(title_bar);
+        // Archive Manager composes the whole content region: its catalog
+        // plane reaches the frame's edges and it owns its scrolling (LAY-004).
         if let Some(manager) = self.archive_manager.clone() {
-            return root.child(manager);
+            return root.child(div().flex_1().min_h_0().child(manager));
         }
         let content = div()
             .flex()
@@ -760,8 +770,18 @@ impl Render for HostWindow {
                         ),
                 )
             }));
-        let root = root.p(theme.density.content_inset());
-        ui::scroll_area(root, &self.scroll, &theme, modality, content)
+        let region = div()
+            .id("window-content")
+            .flex_1()
+            .min_h_0()
+            .p(theme.density.content_inset());
+        root.child(ui::scroll_area(
+            region,
+            &self.scroll,
+            &theme,
+            modality,
+            content,
+        ))
     }
 }
 

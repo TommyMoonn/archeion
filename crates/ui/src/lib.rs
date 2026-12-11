@@ -1,6 +1,7 @@
 //! Shared native presentation and interaction components.
 
 mod brand;
+mod chrome;
 mod controls;
 mod dialog;
 mod feedback;
@@ -25,6 +26,7 @@ mod tooltip;
 mod typography;
 
 pub use brand::logo;
+pub use chrome::{Caption, CaptionCommand, TitleBar, caption_commands, title_bar};
 pub use controls::{
     Availability, ButtonVariant, CheckState, Control, RowMark, action_row, button, checkbox, group,
     icon_button, icon_label_button, icon_toggle, list_row, nav_item, preference_row, status,
