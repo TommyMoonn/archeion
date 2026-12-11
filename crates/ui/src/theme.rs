@@ -58,7 +58,9 @@ pub struct Palette {
     pub muted: Hsla,
     /// Focus indicators and other essential highlights.
     pub focus: Hsla,
-    /// The boundary of outlined controls and switch tracks.
+    /// The boundary of outlined controls and switch tracks, and the
+    /// separators inside a menu or picker, whose raised surface can match
+    /// [`Self::divider`].
     pub line: Hsla,
     /// The boundary of ghost controls: invisible, except under a contrast
     /// theme, where every control shows its boundary.
@@ -94,8 +96,8 @@ pub struct Palette {
     /// and glyphs on it.
     pub raised: Hsla,
     pub raised_text: Hsla,
-    /// Subtle dividers between rows and groups, and a segmented control's
-    /// frame.
+    /// Subtle dividers between rows and groups on the canvas and panels, and
+    /// a segmented control's frame.
     pub divider: Hsla,
     /// The surface of a menu or picker, which stays a plain surface under a
     /// contrast theme where [`Self::raised`] becomes the highlight.

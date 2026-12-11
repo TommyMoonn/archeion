@@ -373,7 +373,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
                 .px(popup::PADDING)
                 .pb(popup::PADDING)
                 .border_b(BORDER)
-                .border_color(c.divider)
+                .border_color(c.line)
                 .child(input),
         )
         .child(options)

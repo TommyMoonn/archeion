@@ -366,6 +366,7 @@ impl ArchiveManager {
                         view.request(Busy::Open(id), ArchiveRequest::Open(id), cx)
                     }),
                 )
+                .icon(IconRole::Library)
                 .availability(open),
             ];
             if row.location == Location::Available {
