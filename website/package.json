@@ -16,13 +16,13 @@
     "@docusaurus/preset-classic": "3.10.2",
     "@docusaurus/theme-common": "3.10.2",
     "@mdx-js/react": "^3.0.1",
-    "@radix-ui/react-slot": "^1.5.0",
+    "@radix-ui/react-slot": "^1.5.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.73.0",
+    "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwind-merge": "^3.7.0"
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.10.2",
