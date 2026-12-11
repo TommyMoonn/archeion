@@ -298,7 +298,7 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
 }
 
 /// Tab reaches the sidebar's actions in reading order before the Library
-/// content: Archive Manager, Library, About, then Settings.
+/// content: Archive Manager, Library, Favorites, About, then Settings.
 #[gpui::test]
 fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
@@ -307,7 +307,9 @@ fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
     let (_, mut input) = library(cx, Some((archive, ready)));
     input.run_until_parked();
     crate::tests::press(&mut input, "tab enter");
-    crate::tests::press(&mut input, "tab tab tab enter");
+    crate::tests::press(&mut input, "tab tab enter");
+    assert!(input.debug_bounds("library-no-favorites").is_some());
+    crate::tests::press(&mut input, "tab tab enter");
     cx.read_global(|opened: &Opened, _| {
         assert_eq!(opened.0, [WindowKind::ArchiveManager, WindowKind::Settings]);
     });
@@ -386,6 +388,252 @@ fn search_text(window: WindowHandle<HostWindow>, input: &mut VisualTestContext) 
         .unwrap()
 }
 
+/// The count announced by the rendered header, not a count calculated
+/// from its backing query. This tests the same semantic label a reader uses.
+fn assert_count(input: &mut VisualTestContext, expected: &str) {
+    input.run_until_parked();
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(
+        tree.contains(&format!("\"label\": \"{expected}\"")),
+        "Missing count: {expected}"
+    );
+}
+
+/// Both destinations use the same accepted catalog and durable favorite facts.
+/// Missing favorites stay visible; search and refresh cannot cross destinations.
+#[gpui::test]
+fn favorites_use_saved_records_and_keep_their_scope_on_refresh(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "b.epub", Some("original.epub"));
+    add(&archive.root, "c.epub", Some("other-publication.epub"));
+    let initial = reconcile(&archive.root);
+    let id = initial
+        .scan
+        .books
+        .iter()
+        .zip(&initial.present)
+        .find(|(book, _)| book.path == Path::new("b.epub"))
+        .unwrap()
+        .1
+        .id
+        .clone();
+    let records = ReadingRecords::open(&archive.root).unwrap();
+    records.set_favorite(id.as_str(), true).unwrap();
+    let (window, mut input) = library(cx, Some((archive.clone(), Library::Ready(initial))));
+    input.simulate_resize(size(px(1024.), px(720.)));
+    let search = bounds(&mut input, "library-search");
+    let rescan = bounds(&mut input, "rescan-library");
+    let click = |input: &mut VisualTestContext, selector| {
+        let target = bounds(input, selector);
+        input.simulate_click(target.center(), gpui::Modifiers::none());
+        input.run_until_parked();
+    };
+    input.simulate_accessibility_activation();
+    assert_count(&mut input, "2 books shown");
+    click(&mut input, "nav-favorites");
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    assert_count(&mut input, "1 book shown");
+    assert_eq!(bounds(&mut input, "library-search"), search);
+    assert_eq!(bounds(&mut input, "rescan-library"), rescan);
+
+    click(&mut input, "library-search");
+    input.simulate_input("replacement");
+    input.run_until_parked();
+    assert_count(&mut input, "0 books shown");
+    assert!(input.debug_bounds("library-no-matches").is_some());
+    click(&mut input, "nav-library");
+    assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    click(&mut input, "nav-favorites");
+    click(&mut input, "clear-library-search");
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+
+    fs::remove_file(archive.root.join("b.epub")).unwrap();
+    let next = reconcile(&archive.root);
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_archive(
+                Some((archive.clone(), Library::Ready(next))),
+                Freshness::Current,
+                cx,
+            );
+            let library = host.library().unwrap().read(cx);
+            assert_eq!(library.shown_books().unwrap().result.books.len(), 1);
+        })
+        .unwrap();
+    input.run_until_parked();
+    window
+        .update(&mut input, |host, _, cx| {
+            let books = host.library().unwrap().read(cx).shown_books().unwrap();
+            let book = &books.index.books()[books.result.books[0]];
+            assert_eq!(book.id, id);
+            assert_eq!(book.presence, Presence::Missing);
+        })
+        .unwrap();
+
+    assert_count(&mut input, "1 book shown");
+    records.set_favorite(id.as_str(), false).unwrap();
+    let next = reconcile(&archive.root);
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_archive(
+                Some((archive.clone(), Library::Ready(next))),
+                Freshness::Current,
+                cx,
+            );
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_count(&mut input, "0 books shown");
+    assert!(input.debug_bounds("library-no-favorites").is_some());
+    assert!(input.debug_bounds("library-empty").is_none());
+    assert!(input.debug_bounds("library-no-matches").is_none());
+}
+
+/// A failed record read is not an empty Favorites collection. The ordinary
+/// catalog is still usable and restoring the record permits a real refresh.
+#[gpui::test]
+fn unreadable_favorite_records_do_not_publish_a_false_empty_collection(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "b.epub", Some("original.epub"));
+    let initial = reconcile(&archive.root);
+    let records = ReadingRecords::open(&archive.root).unwrap();
+    records
+        .set_favorite(initial.present[0].id.as_str(), true)
+        .unwrap();
+    let path = fs::read_dir(archive.root.join(".archeion-native/records"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("reading-")
+        })
+        .unwrap();
+    let saved = fs::read(&path).unwrap();
+
+    let (window, mut input) = library(cx, Some((archive.clone(), Library::Ready(initial))));
+    input.run_until_parked();
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    // Ordinary Books must not resolve favorite records ahead of demand.
+    fs::write(&path, b"invalid record").unwrap();
+    let favorites = bounds(&mut input, "nav-favorites");
+    input.simulate_click(favorites.center(), gpui::Modifiers::none());
+    input.run_until_parked();
+    assert_eq!(shown(window, &mut input), None);
+    assert!(input.debug_bounds("favorites-failure").is_some());
+    assert!(input.debug_bounds("library-no-favorites").is_none());
+
+    fs::write(path, saved).unwrap();
+    let next = reconcile(&archive.root);
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_archive(
+                Some((archive.clone(), Library::Ready(next))),
+                Freshness::Current,
+                cx,
+            );
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    assert!(input.debug_bounds("favorites-failure").is_none());
+}
+
+/// A partial scan is not proof that an archive or its Favorites is empty.
+#[gpui::test]
+fn an_incomplete_scan_does_not_claim_empty_collections(cx: &mut TestAppContext) {
+    use domain::archive_scan::{IssueKind, ScanIssue};
+
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    let mut snapshot = reconcile(&archive.root);
+    // Supply a controlled listing failure at the accepted-snapshot boundary.
+    Arc::get_mut(&mut snapshot)
+        .unwrap()
+        .scan
+        .issues
+        .push(ScanIssue {
+            path: "unavailable".into(),
+            kind: IssueKind::Unreadable(io::ErrorKind::PermissionDenied),
+        });
+    let (_, mut input) = library(cx, Some((archive, Library::Ready(snapshot))));
+    input.simulate_accessibility_activation();
+    let assert_incomplete = |input: &mut VisualTestContext| {
+        input.run_until_parked();
+        let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        assert!(tree.contains("Some folders or files could not be read"));
+        assert!(!tree.contains("0 books shown"));
+        assert!(input.debug_bounds("library-empty").is_none());
+        assert!(input.debug_bounds("library-no-favorites").is_none());
+    };
+    assert_incomplete(&mut input);
+    let favorites = bounds(&mut input, "nav-favorites");
+    input.simulate_click(favorites.center(), gpui::Modifiers::none());
+    assert_incomplete(&mut input);
+}
+
+/// Navigation while Favorites is unresolved must not publish a result from
+/// the departed archive, and returning to an interrupted destination must
+/// actually start its requested work.
+#[gpui::test]
+fn leaving_pending_favorites_restarts_only_the_current_archive(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let alpha = active(root.path());
+    add(&alpha.root, "b.epub", Some("original.epub"));
+    let first = reconcile(&alpha.root);
+    ReadingRecords::open(&alpha.root)
+        .unwrap()
+        .set_favorite(first.present[0].id.as_str(), true)
+        .unwrap();
+    let beta = named_archive(root.path(), "Beta");
+    add(&beta.root, "c.epub", Some("other-publication.epub"));
+    let next = reconcile(&beta.root);
+    ReadingRecords::open(&beta.root)
+        .unwrap()
+        .set_favorite(next.present[0].id.as_str(), true)
+        .unwrap();
+    let (window, mut input) = library(cx, Some((alpha.clone(), Library::Ready(first))));
+    input.run_until_parked();
+    // Issue both destination requests in a single update, before the
+    // executor can publish the first. Do not rely on timing or sleeps.
+    window
+        .update(&mut input, |host, _, cx| {
+            let library = host.library().unwrap().clone();
+            library.update(cx, |view, cx| {
+                view.navigate(Collection::Favorites, cx);
+                assert!(view.shown_books().is_none());
+                view.navigate(Collection::Library, cx);
+                view.navigate(Collection::Favorites, cx);
+            });
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+
+    // Start another Favorites request and replace its archive before
+    // either request publishes. No earlier accepted value crosses the switch.
+    let refreshed = reconcile(&alpha.root);
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_archive(
+                Some((alpha, Library::Ready(refreshed))),
+                Freshness::Current,
+                cx,
+            );
+            assert!(host.library().unwrap().read(cx).shown_books().is_some());
+            host.set_archive(Some((beta, Library::Ready(next))), Freshness::Current, cx);
+            assert!(host.library().unwrap().read(cx).shown_books().is_none());
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    input.simulate_accessibility_activation();
+    assert_count(&mut input, "1 book shown");
+}
+
 /// Searching narrows the Books list and its count together, a search
 /// without matches says so instead of claiming an empty archive, and
 /// clearing restores the whole collection. The header, search field and
@@ -461,28 +709,31 @@ fn a_held_query_keeps_the_last_result_until_the_latest_one_publishes(cx: &mut Te
     let (window, mut input) = library(cx, Some((archive, ready)));
     input.run_until_parked();
     let header = bounds(&mut input, "library-header");
-    let before = window
+    input.simulate_accessibility_activation();
+    window
         .update(&mut input, |host, window, cx| {
             let library = host.library().unwrap().clone();
             let search = library.read(cx).search.clone();
-            let before = library.read(cx).shown_books().unwrap();
-            // Two queries in a row, neither resolved yet.
+            // Both requests are issued before the executor can publish.
             search.update(cx, |search, cx| search.set_text("orig", window, cx));
             library.update(cx, |library, cx| library.request_books(cx));
             search.update(cx, |search, cx| search.set_text("repl", window, cx));
             library.update(cx, |library, cx| library.request_books(cx));
-            let held = library.read(cx).shown_books().unwrap();
-            assert!(Arc::ptr_eq(&before, &held), "the last result stays");
-            assert!(matches!(
-                library.read(cx).books.readiness(),
-                Readiness::Pending
-            ));
-            before.result.books.len()
         })
         .unwrap();
-    assert_eq!(before, 2);
+    assert_eq!(
+        titles_shown(window, &mut input),
+        ["Original", "Replacement"]
+    );
+    // Draw the pending frame without advancing the executor to completion.
+    let tree = input.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    assert!(tree.contains("2 books shown from previous search"));
     input.run_until_parked();
     assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    assert_count(&mut input, "1 book shown");
     assert_eq!(bounds(&mut input, "library-header"), header);
 }
 

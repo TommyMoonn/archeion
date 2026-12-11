@@ -10,7 +10,7 @@
 
 use std::{
     cmp::{Ordering, Reverse},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -266,7 +266,7 @@ impl BookFilters {
             | retain(&mut self.publishers, &options.publishers, value_key)
     }
 
-    fn matches(&self, book: &IndexedBook) -> bool {
+    fn matches(&self, book: &IndexedBook, favorite: bool) -> bool {
         let one_of = |chosen: &[String], value: Option<&str>, key: fn(&str) -> String| {
             chosen.is_empty()
                 || named(value).is_some_and(|value| chosen.iter().any(|c| key(c) == key(value)))
@@ -281,7 +281,7 @@ impl BookFilters {
             && one_of(&self.languages, metadata.language.as_deref(), value_key)
             && one_of(&self.publishers, metadata.publisher.as_deref(), value_key)
             && (self.statuses.is_empty() || self.statuses.contains(&book.status()))
-            && (!self.favorites_only || book.facts.favorite)
+            && (!self.favorites_only || favorite)
             && (!self.missing_metadata || book.missing_metadata())
             && (!self.missing_cover || book.facts.missing_cover)
     }
@@ -409,15 +409,29 @@ impl BookIndex {
     /// them; with it, relevance does and the sort orders equally relevant
     /// books (LIB-009).
     pub fn query(&self, query: &BookQuery) -> QueryResult {
-        let in_collection = |book: &&IndexedBook| match query.collection {
-            Collection::Library => true,
-            Collection::Favorites => book.facts.favorite,
-        };
+        self.query_with_membership(query, |book| book.facts.favorite)
+    }
+
+    /// Queries with favorite membership resolved separately from the catalog.
+    /// The same prepared search and ordering keys serve both collections.
+    pub fn query_with_favorites(
+        &self,
+        query: &BookQuery,
+        favorites: &HashSet<BookId>,
+    ) -> QueryResult {
+        self.query_with_membership(query, |book| favorites.contains(&book.id))
+    }
+
+    fn query_with_membership(
+        &self,
+        query: &BookQuery,
+        favorite: impl Fn(&IndexedBook) -> bool,
+    ) -> QueryResult {
         let mut collection = self
             .books
             .iter()
             .enumerate()
-            .filter(|(_, book)| in_collection(book))
+            .filter(|(_, book)| query.collection == Collection::Library || favorite(book))
             .peekable();
         if collection.peek().is_none() {
             return QueryResult {
@@ -426,7 +440,11 @@ impl BookIndex {
             };
         }
         let filtered: Vec<usize> = collection
-            .filter(|(_, book)| query.filters.matches(book))
+            .filter(|(_, book)| {
+                query
+                    .filters
+                    .matches(book, !query.filters.favorites_only || favorite(book))
+            })
             .map(|(at, _)| at)
             .collect();
         if filtered.is_empty() {

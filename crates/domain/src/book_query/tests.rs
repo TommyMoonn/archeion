@@ -420,6 +420,37 @@ fn empty_results_say_why() {
     assert_eq!(found.books.len(), 2);
 }
 
+/// A lazy membership set must restrict collection and filter outcomes
+/// without changing the prepared catalog's ordinary search results.
+#[test]
+fn resolved_favorites_scope_search_and_filters_on_the_same_catalog() {
+    let index = BookIndex::new([
+        book(1, "a.epub", Some("Alpha"), None),
+        book(2, "b.epub", Some("Beta"), None),
+    ]);
+    let favorites = HashSet::from([id(2)]);
+    let mut scoped = query("alpha");
+    scoped.collection = Collection::Favorites;
+    assert_eq!(
+        index.query_with_favorites(&scoped, &favorites).outcome,
+        Outcome::NoSearchMatches
+    );
+    scoped.text.clear();
+    let result = index.query_with_favorites(&scoped, &favorites);
+    assert_eq!(
+        result
+            .books
+            .iter()
+            .map(|&at| &index.books()[at].id)
+            .collect::<Vec<_>>(),
+        [&id(2)]
+    );
+    scoped.collection = Collection::Library;
+    scoped.filters.favorites_only = true;
+    assert_eq!(index.query_with_favorites(&scoped, &favorites), result);
+    assert_eq!(titles(&index, &query("")), ["Alpha", "Beta"]);
+}
+
 /// Reference workload: the same fixture and query as the Tauri
 /// `libraryPerformanceEvidence` measurement. Run with
 /// `cargo test --locked -p domain --release measures_library_query_workloads -- --ignored --nocapture`.

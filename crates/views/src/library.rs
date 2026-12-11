@@ -1,18 +1,21 @@
 //! The Library: the main window's archive navigation and its Books
-//! collection (DLIB-001, LAY-002).
+//! and Favorites collections (DLIB-001, LAY-002).
 //!
 //! The host owns reconciliation and publishes the archive with one of the
 //! [`Library`] states, so a count or an empty result is never shown before
 //! the archive's accepted snapshot exists (STATE-008, STATE-050). This view
-//! indexes that snapshot once, off the UI thread, and derives the Books
-//! collection from it for the current search (LIB-005, LIB-007, BE-010).
+//! indexes that snapshot once, off the UI thread, and derives Books and
+//! Favorites from it for the current search (LIB-005, LIB-007, BE-010).
 //! Only the latest query publishes, and its books and count publish
 //! together (STATE-027).
 
 use std::{
     collections::{HashMap, HashSet},
-    convert::Infallible,
-    sync::{Arc, OnceLock},
+    io,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use domain::{
@@ -22,6 +25,7 @@ use domain::{
         QueryResult,
     },
     preferences::{BookSort, BookView, CardSize},
+    reading_records::ReadingRecords,
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
@@ -138,10 +142,52 @@ struct Presented {
     library: Library,
     /// The ready snapshot's index, built once by the first query that needs
     /// it.
-    index: Arc<OnceLock<Arc<BookIndex>>>,
+    index: Arc<SnapshotIndex>,
 }
 
-/// The question a Books result answers: one query of one snapshot.
+/// One catalog index per accepted snapshot. Only a query that needs
+/// favorites reads the durable records; ordinary Books readiness never waits
+/// for that I/O. The cached membership is scoped to this same snapshot.
+#[derive(Default)]
+struct SnapshotIndex {
+    books: OnceLock<Arc<BookIndex>>,
+    favorites: OnceLock<Result<HashSet<BookId>, Arc<io::Error>>>,
+    retired: AtomicBool,
+}
+
+fn read_favorites(
+    root: &std::path::Path,
+    index: &BookIndex,
+    retired: &AtomicBool,
+) -> io::Result<HashSet<BookId>> {
+    if retired.load(Ordering::Relaxed) {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if index.books().is_empty() {
+        return Ok(HashSet::new());
+    }
+    let records = ReadingRecords::open(root)?;
+    let mut favorites = HashSet::new();
+    for book in index.books() {
+        if retired.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let record = records.read(book.id.as_str()).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Reading record for {}: {error}", book.id.as_str()),
+            )
+        })?;
+        if record.is_some_and(|record| record.is_favorite) {
+            favorites.insert(book.id.clone());
+        }
+    }
+    Ok(favorites)
+}
+
+type CollectionResult = Scoped<BooksScope, Arc<Books>, Arc<io::Error>>;
+
+/// The question a collection result answers: one query of one snapshot.
 #[derive(Clone)]
 struct BooksScope {
     snapshot: Arc<Reconciliation>,
@@ -170,9 +216,10 @@ pub struct LibraryView {
     focus: Focus,
     search: Entity<TextInput>,
     _search: Subscription,
-    /// The Books result of the presented archive. Another archive starts a
-    /// new one, so no result of the previous archive is ever retained.
-    books: Scoped<BooksScope, Arc<Books>, Infallible>,
+    destination: Collection,
+    /// Each destination retains its own result within the presented archive.
+    books: CollectionResult,
+    favorites: CollectionResult,
     books_scroll: Scroll,
     state_scroll: Scroll,
     covers: covers::Covers,
@@ -203,6 +250,7 @@ struct Focus {
     /// The workspace's loading owner.
     owner: FocusHandle,
     library: FocusHandle,
+    favorites: FocusHandle,
     switcher: FocusHandle,
     about: FocusHandle,
     settings: FocusHandle,
@@ -229,6 +277,7 @@ impl LibraryView {
         let stop = || cx.focus_handle().tab_stop(true);
         let focus = Focus {
             library: stop(),
+            favorites: stop(),
             switcher: stop(),
             about: stop(),
             settings: stop(),
@@ -269,7 +318,9 @@ impl LibraryView {
             focus,
             search,
             _search: subscription,
+            destination: Collection::Library,
             books: Scoped::default(),
+            favorites: Scoped::default(),
             books_scroll: Scroll::default(),
             state_scroll: Scroll::default(),
             covers: covers::Covers::default(),
@@ -311,14 +362,16 @@ impl LibraryView {
         };
         self.freshness = freshness;
         if !unchanged {
-            if !same {
-                self.selected.clear();
-            }
+            self.books.cancel();
+            self.favorites.cancel();
             // The same archive found at another folder is another
             // collection: it starts at its top too.
             if !same_folder {
+                self.selected.clear();
                 self.books_scroll = Scroll::default();
                 self.books = Scoped::default();
+                self.favorites = Scoped::default();
+                self.state_scroll = Scroll::default();
                 self.anchor = None;
             }
             self.present(archive);
@@ -331,19 +384,26 @@ impl LibraryView {
     /// same one, such as after a rename.
     fn present(&mut self, archive: Option<(ActiveArchive, Library)>) {
         let current = self.presented.take();
-        self.presented = archive.map(|(archive, library)| {
-            let index = current
-                .filter(|current| match (&current.library, &library) {
-                    (Library::Ready(current), Library::Ready(next)) => Arc::ptr_eq(current, next),
-                    _ => false,
-                })
-                .map(|current| current.index)
-                .unwrap_or_default();
-            Presented {
-                archive,
-                library,
-                index,
+        let same_snapshot = current.as_ref().zip(archive.as_ref()).is_some_and(
+            |(current, (archive, library))| {
+                current.archive.id == archive.id
+                    && current.archive.root == archive.root
+                    && matches!((&current.library, library),
+                        (Library::Ready(current), Library::Ready(next)) if Arc::ptr_eq(current, next))
+            },
+        );
+        let index = if same_snapshot {
+            current.map(|current| current.index).unwrap_or_default()
+        } else {
+            if let Some(current) = current {
+                current.index.retired.store(true, Ordering::Relaxed);
             }
+            Arc::default()
+        };
+        self.presented = archive.map(|(archive, library)| Presented {
+            archive,
+            library,
+            index,
         });
     }
 
@@ -416,48 +476,108 @@ impl LibraryView {
         window.focus(&focus, cx);
     }
 
-    /// The Books query the controls ask for now. Filters and the saved sort
+    /// The collection query the controls ask for now. Filters and the saved sort
     /// join it with their controls.
     fn query(&self, cx: &App) -> BookQuery {
         BookQuery {
-            collection: Collection::Library,
+            collection: self.destination,
             text: self.search.read(cx).text().to_owned(),
             filters: BookFilters::default(),
             sort: BookSort::Title,
         }
     }
 
-    /// Requests the Books result for the presented snapshot and the current
-    /// query, unless it is already the current request. Indexing and the
-    /// query run off the UI thread; a later request supersedes this one.
+    fn current_result(&self) -> &CollectionResult {
+        match self.destination {
+            Collection::Library => &self.books,
+            Collection::Favorites => &self.favorites,
+        }
+    }
+
+    fn current_result_mut(&mut self) -> &mut CollectionResult {
+        match self.destination {
+            Collection::Library => &mut self.books,
+            Collection::Favorites => &mut self.favorites,
+        }
+    }
+
+    fn navigate(&mut self, destination: Collection, cx: &mut Context<Self>) {
+        if self.destination == destination {
+            return;
+        }
+        self.current_result_mut().cancel();
+        self.destination = destination;
+        self.selected.clear();
+        self.books_scroll = Scroll::default();
+        self.state_scroll = Scroll::default();
+        self.anchor = None;
+        self.request_books(cx);
+        cx.notify();
+    }
+
+    fn heading(&self) -> &'static str {
+        match self.destination {
+            Collection::Library => "Library",
+            Collection::Favorites => "Favorites",
+        }
+    }
+
+    /// Requests the current destination. Both destinations share the index
+    /// but retain their own results; a late result cannot cross destinations.
     fn request_books(&mut self, cx: &mut Context<Self>) {
-        let Some((snapshot, index)) =
+        let Some((snapshot, index, root)) =
             self.presented
                 .as_ref()
                 .and_then(|presented| match &presented.library {
-                    Library::Ready(snapshot) => Some((snapshot.clone(), presented.index.clone())),
+                    Library::Ready(snapshot) => Some((
+                        snapshot.clone(),
+                        presented.index.clone(),
+                        presented.archive.root.clone(),
+                    )),
                     Library::Pending | Library::Failed(_) => None,
                 })
         else {
-            self.books.cancel();
+            self.books = Scoped::default();
+            self.favorites = Scoped::default();
             return;
         };
         let scope = BooksScope {
             snapshot,
             query: self.query(cx),
         };
-        if self.books.scope() == Some(&scope) {
+        if self.current_result().scope() == Some(&scope)
+            && !matches!(self.current_result().readiness(), Readiness::Idle)
+        {
             return;
         }
+        self.current_result_mut().cancel();
         let (snapshot, query) = (scope.snapshot.clone(), scope.query.clone());
         let work = cx.background_spawn(async move {
-            // Reading records and covers join the facts with their owners.
-            let index = index
+            let books = index
+                .books
                 .get_or_init(|| {
                     Arc::new(BookIndex::of_snapshot(&snapshot, |_| BookFacts::default()))
                 })
                 .clone();
-            let result = index.query(&query);
+            let result =
+                if query.collection == Collection::Favorites || query.filters.favorites_only {
+                    let favorites = index
+                        .favorites
+                        .get_or_init(|| {
+                            read_favorites(&root, &books, &index.retired).map_err(|error| {
+                                if !index.retired.load(Ordering::Relaxed) {
+                                    eprintln!("Could not load archive favorites: {error}");
+                                }
+                                Arc::new(error)
+                            })
+                        })
+                        .as_ref()
+                        .map_err(Arc::clone)?;
+                    books.query_with_favorites(&query, favorites)
+                } else {
+                    books.query(&query)
+                };
+            let index = books;
             let positions = result
                 .books
                 .iter()
@@ -470,17 +590,50 @@ impl LibraryView {
                 positions,
             }))
         });
-        self.books
-            .load(scope, work, |view: &mut Self| &mut view.books, cx);
+        match self.destination {
+            Collection::Library => {
+                self.books
+                    .load(scope, work, |view: &mut Self| &mut view.books, cx)
+            }
+            Collection::Favorites => {
+                self.favorites
+                    .load(scope, work, |view: &mut Self| &mut view.favorites, cx)
+            }
+        }
     }
 
-    /// The Books result to show: the current query's, or while it is
-    /// pending the last one of the same archive (STATE-025, STATE-027).
+    /// A previous query may remain visible during search, but never its
+    /// empty state, and its count must identify it as a previous result.
     fn shown_books(&self) -> Option<Arc<Books>> {
-        match self.books.readiness() {
+        let result = self.current_result();
+        match result.readiness() {
             Readiness::Ready(current) => Some(current.value.clone()),
-            _ => self.books.retained().map(|(_, books)| books.clone()),
+            Readiness::Pending | Readiness::Failed(_) => {
+                let (scope, books) = result.retained()?;
+                let same_query = result
+                    .scope()
+                    .is_some_and(|current| current.query == scope.query);
+                if same_query
+                    || (matches!(result.readiness(), Readiness::Pending)
+                        && books.result.outcome == Outcome::Found)
+                {
+                    Some(books.clone())
+                } else {
+                    None
+                }
+            }
+            Readiness::Idle => None,
         }
+    }
+
+    fn showing_previous_search(&self) -> bool {
+        let result = self.current_result();
+        matches!(result.readiness(), Readiness::Pending)
+            && result.retained().is_some_and(|(scope, _)| {
+                result
+                    .scope()
+                    .is_some_and(|current| current.query != scope.query)
+            })
     }
 
     /// The Library's title-bar plane: the product name above the sidebar,
@@ -520,6 +673,7 @@ impl LibraryView {
         revealed: bool,
         theme: &Theme,
         window: &Window,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let c = &theme.colors;
         let m = &self.modality;
@@ -529,20 +683,40 @@ impl LibraryView {
                 open(kind, window, cx);
             }
         };
-        let library = ui::nav_item(
-            Control {
-                id: "nav-library",
-                label: "Library".into(),
-                description: None,
-                focus: &self.focus.library,
-                availability: Availability::Available,
-            },
+        let nav = |id: &'static str, label: &'static str, icon, focus, destination| {
+            let view = cx.entity().downgrade();
+            ui::nav_item(
+                Control {
+                    id,
+                    label: label.into(),
+                    description: None,
+                    focus,
+                    availability: Availability::Available,
+                },
+                icon,
+                self.destination == destination,
+                theme,
+                m,
+                window,
+                move |_, cx| {
+                    let _ = view.update(cx, |view, cx| view.navigate(destination, cx));
+                },
+            )
+            .debug_selector(move || id.into())
+        };
+        let library = nav(
+            "nav-library",
+            "Library",
             IconRole::Library,
-            true,
-            theme,
-            m,
-            window,
-            |_, _| {},
+            &self.focus.library,
+            Collection::Library,
+        );
+        let favorites = nav(
+            "nav-favorites",
+            "Favorites",
+            IconRole::Favorite,
+            &self.focus.favorites,
+            Collection::Favorites,
         );
         // The archive the Library presents, with the way to another. The
         // name appears with the archive's books or its failure, never
@@ -641,7 +815,8 @@ impl LibraryView {
                     .gap_1()
                     .px_3()
                     .py_2()
-                    .child(library),
+                    .child(library)
+                    .child(favorites),
             )
             .child(div().flex_1().min_h_0())
             .child(
@@ -685,6 +860,14 @@ fn same_library(current: &Library, next: &Library) -> bool {
     }
 }
 
+impl Drop for LibraryView {
+    fn drop(&mut self) {
+        if let Some(presented) = &self.presented {
+            presented.index.retired.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
@@ -692,7 +875,14 @@ impl Render for LibraryView {
         let sidebar = sidebar_width(content.width);
         let workspace = content.width - sidebar;
         let books = self.shown_books();
-        let revealed = books.is_some()
+        let has_result = |result: &CollectionResult| {
+            matches!(
+                result.readiness(),
+                Readiness::Ready(_) | Readiness::Failed(_)
+            ) || result.retained().is_some()
+        };
+        let revealed = has_result(&self.books)
+            || has_result(&self.favorites)
             || self
                 .presented
                 .as_ref()
@@ -704,7 +894,7 @@ impl Render for LibraryView {
         for image in self.covers.begin_frame(root.as_deref()) {
             cx.drop_image(image, Some(window));
         }
-        let sidebar = self.render_sidebar(sidebar, revealed, &theme, window);
+        let sidebar = self.render_sidebar(sidebar, revealed, &theme, window, cx);
         let workspace = self.render_workspace(workspace, content.width, books, &theme, window, cx);
         for image in self.covers.end_frame() {
             cx.drop_image(image, Some(window));
@@ -762,7 +952,7 @@ fn page_padding(window: &Window, density: ui::Density) -> (Pixels, Pixels) {
 const CONTROL_ROW: Pixels = px(48.);
 
 impl LibraryView {
-    /// The Books destination: its header with the search, the actions and
+    /// The current destination: its header with the search, the actions and
     /// the count, then the list or the state that stands in for it. The
     /// header keeps its geometry in every state and for every query
     /// (DLIB-004, DLIB-009, LAY-006).
@@ -784,9 +974,15 @@ impl LibraryView {
                 Library::Ready(snapshot) => Some(snapshot),
                 _ => None,
             });
-        let count = books
-            .as_ref()
-            .map(|books| counted(books.result.books.len()));
+        let previous_search = self.showing_previous_search();
+        let count = books.as_ref().and_then(|books| {
+            let count = books.result.books.len();
+            // A partial scan cannot establish that there are no matching books.
+            if count == 0 && ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
+                return None;
+            }
+            Some(counted(count))
+        });
         let freshness = match self.freshness {
             _ if ready.is_none() => None,
             Freshness::Current => None,
@@ -805,6 +1001,13 @@ impl LibraryView {
         // Whether the books shown are current outranks a view choice.
         let status = if let Some(message) = freshness {
             Some((Tone::Warning, message.into()))
+        } else if books.is_some()
+            && matches!(self.current_result().readiness(), Readiness::Failed(_))
+        {
+            Some((
+                Tone::Warning,
+                "Favorites could not be refreshed. Rescan to try again.".into(),
+            ))
         } else if self.presentation.unsaved {
             Some((
                 Tone::Warning,
@@ -886,11 +1089,11 @@ impl LibraryView {
                     .id("library-heading")
                     .role(Role::Heading)
                     .aria_level(1)
-                    .aria_label("Library")
+                    .aria_label(self.heading())
                     .truncate()
                     .typography(TypeRole::PageTitle.style(), theme)
                     .text_color(c.text_strong)
-                    .child("Library"),
+                    .child(self.heading()),
             );
         let header = div()
             .id("library-header")
@@ -935,7 +1138,12 @@ impl LibraryView {
                             .typography(TypeRole::Meta.style(), theme)
                             .text_color(c.muted)
                             .when_some(count, |slot, count| {
-                                slot.aria_label(format!("{count} shown")).child(count)
+                                if previous_search {
+                                    slot.aria_label(format!("{count} shown from previous search"))
+                                        .child(format!("{count} · Previous search"))
+                                } else {
+                                    slot.aria_label(format!("{count} shown")).child(count)
+                                }
                             }),
                     )
                     .child(self.render_display(theme, window)),
@@ -945,7 +1153,7 @@ impl LibraryView {
             .id("library-workspace")
             .debug_selector(|| "library-workspace".into())
             .role(Role::Main)
-            .aria_label("Books")
+            .aria_label(self.heading())
             .flex()
             .flex_col()
             .flex_1()
@@ -1051,6 +1259,22 @@ impl LibraryView {
         };
         let library = presented.library.clone();
         let name = presented.archive.name.clone();
+        if books.is_none() && matches!(self.current_result().readiness(), Readiness::Failed(_)) {
+            return region
+                .child(
+                    ui::failure_state(
+                        "favorites-failure",
+                        "Could not load favorites",
+                        Some("Rescan the archive to try again.".into()),
+                        Vec::new(),
+                        &self.state_scroll,
+                        theme,
+                        m,
+                    )
+                    .debug_selector(|| "favorites-failure".into()),
+                )
+                .into_any_element();
+        }
         let region = match (&library, books.as_ref()) {
             (Library::Failed(problem), _) => region.child(ui::failure_state(
                 "library-failure",
@@ -1092,9 +1316,18 @@ impl LibraryView {
                 Outcome::Found => {
                     region.child(self.render_collection(books, width, window_width, theme, window, cx))
                 }
-                // A listing with unread folders may hide books, so it is
-                // not confirmed empty; the status line says so.
-                Outcome::Empty if !snapshot.scan.issues.is_empty() => region,
+                // A partial scan can hide books, including favorites or matches.
+                _ if !snapshot.scan.issues.is_empty() => region,
+                Outcome::Empty if self.destination == Collection::Favorites => region.child(ui::empty_state(
+                    "library-no-favorites",
+                    "No favorites yet",
+                    Some("Mark books as favorites to keep them here.".into()),
+                    Some(IconRole::Favorite),
+                    Vec::new(),
+                    &self.state_scroll,
+                    theme,
+                    m,
+                ).debug_selector(|| "library-no-favorites".into())),
                 Outcome::Empty => region.child(ui::empty_state(
                     "library-empty",
                     "No books in this archive",
