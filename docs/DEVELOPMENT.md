@@ -62,6 +62,22 @@ The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps
 Both use the root toolchain and the Windows x64 target with the same Cargo
 features and locked dependency resolution.
 
+### Workspace utilities
+
+| Command | Purpose |
+| --- | --- |
+| `just zip` | Export the filtered workspace, including local plans and reference assets. |
+| `just zip-repo` | Export committed source only. |
+| `just apply --dry-run` | Preview a changed-files ZIP import; omit `--dry-run` to apply. |
+| `just review --files` | Review working-tree changes and list individual paths. |
+| `just package task-name` | Package current changes; the name defaults to `changes`. |
+| `just restore --dry-run` | Preview restoring an import backup. |
+| `just clean --dry-run` | Preview generated-output cleanup. Add `--rust` to include native and legacy Rust build caches. |
+
+These recipes forward arguments to the existing [project scripts](../scripts/README.md).
+Offline preparation remains separate from the recipes; `just verify-offline` uses
+already prepared inputs.
+
 ### Routine and interactive verification
 
 `just test`, `just verify`, `just verify-offline` and a plain
