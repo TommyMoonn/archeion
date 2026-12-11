@@ -94,6 +94,9 @@ impl ControlSize {
 /// pixel (LAY-011).
 pub const BORDER: Pixels = px(1.);
 
+/// The stable gutter reserved by an ordinary vertical scroll area.
+pub const SCROLL_GUTTER: Rems = reference(10.);
+
 /// Corner radius roles (LAY-010). Use the smallest that fits; capsules use
 /// GPUI's `rounded_full` and only for tags, status markers, switches and
 /// progress tracks.

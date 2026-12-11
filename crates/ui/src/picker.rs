@@ -511,8 +511,8 @@ fn trigger(
     let unavailable = !available;
     let look = Look {
         rest: Paint::new(c.field, c.divider, c.text),
-        hover: Paint::new(c.hover, c.line, c.text_strong),
-        pressed: Paint::new(c.pressed, c.line, c.text_strong),
+        hover: Paint::new(c.hover, theme.control_line(), c.text_strong),
+        pressed: Paint::new(c.pressed, theme.control_line(), c.text_strong),
     };
     let shown = value.clone().unwrap_or_default();
     let own = control.focus.clone();

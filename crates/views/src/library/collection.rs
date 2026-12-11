@@ -214,14 +214,16 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rem = window.rem_size();
-        let inset = super::HEADER_INSET;
-        let layout = Layout::new(
+        let (inset, content_width) = super::collection_geometry(width, window_width, rem);
+        let mut layout = Layout::new(
             self.presentation.view,
             self.presentation.card_size,
-            (width - inset * 2.).max(px(1.)),
+            content_width,
             theme.density,
             rem,
         );
+        let (_, bottom) = super::page_padding(window, theme.density);
+        layout.bottom += bottom;
         let positions = &books.result.books;
         let count = positions.len();
         let measured = self.books_scroll.viewport().size.height;
@@ -820,7 +822,7 @@ fn cover(
         .rounded(radius)
         .border(ui::layout::BORDER)
         .border_color(c.line)
-        .group_hover("book-card", |cover| cover.border_color(c.box_line))
+        .group_hover("book-card", |cover| cover.border_color(c.line))
         .bg(c.panel)
         .map(|cover| match shown {
             Shown::Image(image) => cover.child(

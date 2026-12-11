@@ -57,6 +57,7 @@ Desktop.ini
 *.log
 *.tmp
 *.zip
+*.ttf
 
 # Browser and test runner output
 playwright-report

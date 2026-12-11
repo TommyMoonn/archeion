@@ -526,6 +526,28 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         fill: hsla(derived(fill)),
         line: hsla(derived(line)),
     };
+    // Keep unchecked controls quieter in dark palettes without losing their
+    // identifying edge. Custom palettes that cannot support the softer edge
+    // keep their original role, as do Windows contrast themes.
+    let box_line = role(Role::MutedSoft);
+    let box_line = if theme.base() == BuiltinTheme::Dark && theme.system_contrast_colors().is_none()
+    {
+        let softer = box_line.mix(role(Role::LineStrong), 0.30);
+        let canvas = role(Role::Canvas);
+        if [Role::Canvas, Role::Surface, Role::SurfaceRaised]
+            .into_iter()
+            .all(|surface| {
+                let surface = role(surface).over(canvas);
+                softer.over(surface).contrast_ratio(surface) >= 3.0
+            })
+        {
+            softer
+        } else {
+            box_line
+        }
+    } else {
+        box_line
+    };
     let colors = ui::Palette {
         canvas: hsla(role(Role::Canvas)),
         sidebar: hsla(role(Role::Sidebar)),
@@ -570,7 +592,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         divider: hsla(role(Role::Line)),
         popup: hsla(role(Role::SurfaceRaised)),
         dialog: hsla(role(Role::Surface)),
-        box_line: hsla(role(Role::MutedSoft)),
+        box_line: hsla(box_line),
         box_fill: hsla(if theme.base() == BuiltinTheme::Dark {
             role(Role::LineStrong)
         } else {

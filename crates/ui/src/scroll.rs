@@ -33,8 +33,8 @@ use gpui::{
 
 use crate::{FocusModality, Theme, layout::reference, text_input::text_entry_focused};
 
-/// The width of the scrollbar, which a region reserves as a gutter.
-pub(crate) const GUTTER: gpui::Rems = reference(10.);
+pub(crate) use crate::layout::SCROLL_GUTTER as GUTTER;
+
 /// The clear space around the drawn thumb inside the scrollbar.
 const THUMB_INSET: gpui::Rems = reference(3.);
 /// The shortest thumb, so a long document keeps a usable target.

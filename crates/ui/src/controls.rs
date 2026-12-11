@@ -121,8 +121,8 @@ fn labelled(
     };
     let neutral = |line| Look {
         rest: Paint::new(transparent(), line, c.text),
-        hover: Paint::new(c.hover, c.line, c.text_strong),
-        pressed: Paint::new(c.pressed, c.line, c.text_strong),
+        hover: Paint::new(c.hover, theme.control_line(), c.text_strong),
+        pressed: Paint::new(c.pressed, theme.control_line(), c.text_strong),
     };
     let unavailable = control.availability.reason().is_some();
     let look = match variant {
@@ -130,7 +130,7 @@ fn labelled(
         ButtonVariant::Destructive => {
             filled(c.danger, c.danger_strong, c.danger_pressed, c.on_danger)
         }
-        ButtonVariant::Secondary => neutral(c.line),
+        ButtonVariant::Secondary => neutral(theme.control_line()),
         ButtonVariant::Ghost => neutral(c.quiet_line),
     };
     let label = control.label.clone();

@@ -838,15 +838,14 @@ impl TextInput {
         let c = &theme.colors;
         let line = if self.error.is_some() {
             c.error
-        } else if focused {
-            // The field's own edge shows focus, as in a code editor, and the
-            // caret shows where typing goes; a separate ring over a bordered
-            // field reads as a doubled frame (A11Y-003).
+        } else if focused && (self.modality.keyboard() || c.contrast) {
             c.focus
-        } else {
-            // The boundary alone identifies the field, so it needs the
-            // stronger box edge rather than the outline of a labelled button.
+        } else if c.contrast {
             c.box_line
+        } else {
+            // Match other outlined controls. Pointer focus is shown by the
+            // caret, while keyboard focus retains its distinct indicator.
+            theme.control_line()
         };
         match self.availability {
             Availability::Unavailable(_) if c.contrast => (c.disabled, c.disabled, c.field),

@@ -731,8 +731,33 @@ const STACKED_WINDOW: Pixels = px(1100.);
 const STACKED_HEADER: Pixels = px(900.);
 const HEADER_TITLE_MIN: Pixels = px(180.);
 const HEADER_GAP: Pixels = px(24.);
-/// The workspace's inline inset, which the header and the collection share.
-const HEADER_INSET: Pixels = px(24.);
+/// Match the retained Tauri page-shell and collection width, measured inside
+/// the stable scrollbar gutter. Header and virtual rows use the same region.
+fn collection_geometry(width: Pixels, window_width: Pixels, rem: Pixels) -> (Pixels, Pixels) {
+    let available = (width - ui::layout::SCROLL_GUTTER.to_pixels(rem)).max(px(1.));
+    let padding = if window_width <= px(560.) {
+        px(18.)
+    } else if window_width <= NARROW_WINDOW {
+        px(24.)
+    } else {
+        (window_width * 0.025).clamp(px(20.), px(40.))
+    };
+    let content = (available - padding * 2.).clamp(px(1.), px(1440.));
+    ((available - content) / 2., content)
+}
+
+/// The page-shell's vertical padding in the retained web implementation.
+fn page_padding(window: &Window, density: ui::Density) -> (Pixels, Pixels) {
+    if density == ui::Density::Compact {
+        (px(30.), px(28.))
+    } else if window.viewport_size().width <= px(560.) {
+        (px(34.), px(28.))
+    } else if window.viewport_size().height <= px(640.) {
+        (px(28.), px(26.))
+    } else {
+        (px(42.), px(36.))
+    }
+}
 /// The control row under the title, which holds the count.
 const CONTROL_ROW: Pixels = px(48.);
 
@@ -817,7 +842,9 @@ impl LibraryView {
         // title and move below it in a window or header too narrow for
         // both, at the reference's thresholds.
         let actions_width = (window_width * HEADER_ACTIONS_SHARE).min(HEADER_ACTIONS);
-        let stacked = window_width <= STACKED_WINDOW || width - HEADER_INSET * 2. <= STACKED_HEADER;
+        let (inset, content_width) = collection_geometry(width, window_width, window.rem_size());
+        let (top, _) = page_padding(window, theme.density);
+        let stacked = window_width <= STACKED_WINDOW || content_width <= STACKED_HEADER;
         let actions = div()
             .id("library-actions")
             .flex()
@@ -872,8 +899,9 @@ impl LibraryView {
             .flex_col()
             .flex_none()
             .gap_1()
-            .px(HEADER_INSET)
-            .pt_5()
+            .w(content_width)
+            .ml(inset)
+            .pt(top)
             .child(
                 div()
                     .flex()
