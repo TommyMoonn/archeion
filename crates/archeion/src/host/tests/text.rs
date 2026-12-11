@@ -503,7 +503,6 @@ fn search_clears_in_place_and_keeps_focus_in_the_query() {
         Some(())
     });
     let query = bounds(window, SEARCH);
-    // Pointer focus shows no keyboard focus indicator.
     click_into(window, SEARCH);
     post_text(window, "Việt");
     with_named_element(window, "Query “Việt”", |_| Some(()));
@@ -520,7 +519,8 @@ fn search_clears_in_place_and_keeps_focus_in_the_query() {
         bottom: rect.bottom + 8,
     };
     let snapshot = || wait_for("a capture", || capture(window));
-    assert_eq!(count(&snapshot(), around(query), FOCUS), 0);
+    // Pointer focus shows the field's own one-pixel edge.
+    let pointer = count(&snapshot(), around(query), FOCUS);
 
     // Tab reaches the clear action with a visible indicator; it empties the
     // query, disappears and leaves typing in the field.
@@ -535,6 +535,10 @@ fn search_clears_in_place_and_keeps_focus_in_the_query() {
         coordinates(query),
         "the query did not move"
     );
+    // Keyboard focus came back to the field, which doubles its edge.
+    wait_for("the keyboard focus edge on the query", || {
+        (count(&snapshot(), around(query), FOCUS) > pointer * 3 / 2).then_some(())
+    });
     post_text(window, "X");
     with_named_element(window, "Query “X”", |_| Some(()));
     close(window);
@@ -665,7 +669,7 @@ fn click_into(window: HWND, label: &str) {
     let field = outline(bounds(window, label));
     wait_for("the focused border", || {
         let shot = wait_for("a capture", || capture(window));
-        (count(&shot, field, ACCENT) > 40).then_some(())
+        (count(&shot, field, FOCUS) > 40).then_some(())
     });
 }
 

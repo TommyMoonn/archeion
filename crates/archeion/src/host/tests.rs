@@ -939,9 +939,11 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     wait_for("maximized Main before opening Settings", || {
         (unsafe { IsZoomed(main) } != 0).then_some(())
     });
-    // Opening Archive Manager from Main left focus on its button, so one Tab
-    // reaches Settings.
-    press(main, 0x09);
+    // Opening Archive Manager from Main left focus on its button, so Tab
+    // passes Library and About to reach Settings.
+    for _ in 0..3 {
+        press(main, 0x09);
+    }
     press(main, 0x0d);
     let settings = wait_for("Settings", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
