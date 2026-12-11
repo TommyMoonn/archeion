@@ -19,7 +19,7 @@ use windows_sys::Win32::{
     },
     UI::{
         HiDpi::{
-            AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
             SetThreadDpiAwarenessContext,
         },
         WindowsAndMessaging::{
@@ -27,37 +27,34 @@ use windows_sys::Win32::{
             GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
             SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SMTO_ABORTIFHUNG, SPI_SETWORKAREA, SW_MINIMIZE,
             SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW, SetWindowPos, ShowWindowAsync,
-            WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_SETTINGCHANGE, WM_SYSCOMMAND, WS_EX_APPWINDOW,
-            WS_OVERLAPPEDWINDOW,
+            WM_CLOSE, WM_SETTINGCHANGE, WM_SYSCOMMAND,
         },
     },
 };
 
+use windows::{
+    Win32::{
+        Foundation::HWND as AutomationWindow,
+        System::{
+            Com::{
+                CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+                CoUninitialize,
+            },
+            Variant::VARIANT,
+        },
+        UI::Accessibility::{
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+            IUIAutomationTogglePattern, TreeScope_Descendants, UIA_CONTROLTYPE_ID,
+            UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId,
+            UIA_TogglePatternId,
+        },
+    },
+    core::BSTR,
+};
+
 use super::*;
 
-mod accessibility;
-mod appearance;
 mod archives;
-mod choices;
-mod chrome;
-mod commands;
-mod controls;
-mod fonts;
-mod icons;
-mod layout;
-mod loading;
-mod menus;
-mod outcomes;
-mod overlays;
-mod readiness;
-mod scrolling;
-mod selection;
-mod text;
-mod tooltips;
-mod watching;
-
-pub(super) use appearance::{start_appearance_commands, system_appearance};
-pub(super) use icons::open_icon_specimen;
 
 const TEST_ROOT: &str = "ARCHEION_HOST_TEST_ROOT";
 const TEST_ID: &str = "ARCHEION_HOST_TEST_ID";
@@ -66,15 +63,6 @@ const STARTUP_FAILURE: i32 = 17;
 
 pub(super) fn wait_for_placement_write_permission() -> io::Result<()> {
     wait_for_job("placement-write").map(|_| ())
-}
-
-/// A test that must observe a deferred close outlast its own waits holds the
-/// close deadline with `hold-close-deadline`.
-pub(super) fn close_write_wait(wait: Duration) -> Duration {
-    match std::env::var_os(TEST_ROOT).map(PathBuf::from) {
-        Some(root) if root.join("hold-close-deadline").exists() => Duration::from_secs(3600),
-        _ => wait,
-    }
 }
 
 pub(super) fn wait_for_job(name: &str) -> io::Result<bool> {
@@ -96,26 +84,11 @@ pub(super) fn wait_for_job(name: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Counts every request a view delivers to its owner, including requests the
-/// owner then refuses, so tests observe the control's own activation.
-pub(super) fn record_activation(name: &str) {
-    if let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from) {
-        use std::io::Write;
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(root.join(format!("{name}-activations")))
-            .and_then(|mut log| log.write_all(b"."))
-            .unwrap();
-    }
-}
-
 /// A scripted Windows picker: `pick-folder` holds the path it returns,
 /// `pick-cancel` dismisses it and `pick-fail` fails to show it. Each file is
-/// consumed by one pick, and the pick is recorded as `picker-activations`.
+/// consumed by one pick.
 pub(super) fn scripted_pick() -> Option<io::Result<Option<PathBuf>>> {
     let root = PathBuf::from(std::env::var_os(TEST_ROOT)?);
-    record_activation("picker");
     let script = |name: &str| {
         let path = root.join(name);
         let text = fs::read_to_string(&path).ok()?;
@@ -132,14 +105,6 @@ pub(super) fn scripted_pick() -> Option<io::Result<Option<PathBuf>>> {
         return Some(Err(io::Error::other("scripted picker failure")));
     }
     None
-}
-
-pub(super) fn record_placement_write_completion() {
-    if let Some(root) = std::env::var_os(TEST_ROOT).map(PathBuf::from)
-        && root.join("hold-placement-write").exists()
-    {
-        fs::write(root.join("placement-write-finished"), []).unwrap();
-    }
 }
 
 #[test]
@@ -159,17 +124,6 @@ fn child() {
         eprintln!("Standalone host: {error}");
         std::process::exit(STARTUP_FAILURE);
     }
-}
-
-/// Opens a probe window. GPUI opens windows asynchronously, so a failure
-/// ends the probe process rather than leaving its parent waiting.
-fn open_probe<V: gpui::Render>(
-    options: WindowOptions,
-    build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V> + 'static,
-    cx: &mut App,
-) -> Task<WindowHandle<V>> {
-    let opened = cx.open_window(options, build);
-    cx.spawn(async move |_| opened.await.expect("open the probe window"))
 }
 
 struct Process(Child);
@@ -223,80 +177,6 @@ fn last_window_close_times_out_without_abandoning_the_write() {
     assert!(process.exit().success());
 }
 
-#[test]
-fn first_main_close_times_out_and_reports_a_late_placement_failure() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.main-timeout.{}",
-        std::process::id()
-    );
-    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    store
-        .update(PreferenceChange::RememberWindowPlacement(true))
-        .unwrap();
-    fs::write(root.path().join("hold-placement-write"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let main = open_library(&process, root.path());
-    let bounds = outer_bounds(main);
-    let moved = RECT {
-        left: bounds.left + 8,
-        right: bounds.right + 8,
-        ..bounds
-    };
-    move_for_test(main, moved);
-    wait_for("new Main placement", || {
-        (coordinates(outer_bounds(main)) == coordinates(moved)).then_some(())
-    });
-    close(main);
-    wait_for("Main placement write started", || {
-        root.path()
-            .join("placement-write-started")
-            .exists()
-            .then_some(())
-    });
-    Process::spawn(root.path(), &identity).expect_error("Archeion is starting or closing");
-    let notice = wait_for("first Main close timeout warning", || {
-        process.windows("Warning").first().copied()
-    });
-    invoke_ready_button(notice, "OK");
-    wait_for("Main timeout warning dismissed", || {
-        process.windows("Warning").is_empty().then_some(())
-    });
-    let record = root
-        .path()
-        .join(Installation::Development.identity())
-        .join("data/records/preferences.json");
-    let good = fs::read(&record).unwrap();
-    fs::write(&record, b"{broken").unwrap();
-    fs::remove_file(root.path().join("hold-placement-write")).unwrap();
-    fs::write(root.path().join("resume-placement-write"), []).unwrap();
-    let failure = wait_for("late Main placement failure is reported", || {
-        process.windows("Warning").first().copied()
-    });
-    assert_eq!(fs::read(&record).unwrap(), b"{broken");
-    assert_eq!(process.windows(WindowKind::Main.title()), [main]);
-    fs::write(&record, good).unwrap();
-    invoke_ready_button(failure, "Keep open");
-    // Main refuses to close until the dismissed prompt's callback clears its guard, which
-    // follows the dialog window's destruction asynchronously.
-    let status = wait_for("Main closes after its failure prompt settles", || {
-        let status = process.0.try_wait().expect("child status");
-        if status.is_none() {
-            // SAFETY: The test owns this window; posting to a destroyed handle only fails.
-            unsafe { PostMessageW(main, WM_CLOSE, 0, 0) };
-        }
-        status
-    });
-    assert!(status.success());
-    assert!(
-        store
-            .read()
-            .unwrap()
-            .window_placement
-            .is_some_and(|bounds| bounds.x == moved.left)
-    );
-}
-
 fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, Process, HWND) {
     let root = tempfile::tempdir().unwrap();
     let identity = format!("com.archeion.native.test.{case}.{}", std::process::id());
@@ -344,180 +224,6 @@ fn close_last_settings_during_write(case: &str) -> (tempfile::TempDir, String, P
         0
     );
     (root, identity, process, settings)
-}
-
-#[test]
-fn settings_write_survives_closing_and_reopening_its_origin() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.settings-lifetime.{}",
-        std::process::id()
-    );
-    fs::write(root.path().join("hold-placement-write"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process, root.path());
-    invoke_ready_button(main, "Settings");
-    let settings = wait_for("first Settings window", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    toggle_ready_switch(settings, "Remember window size and position");
-    wait_for("preference write entered its worker", || {
-        root.path()
-            .join("placement-write-started")
-            .exists()
-            .then_some(())
-    });
-    close(settings);
-    wait_for("first Settings window closed", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .is_empty()
-            .then_some(())
-    });
-    invoke_ready_button(main, "Settings");
-    let replacement = wait_for("replacement Settings window", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    fs::write(root.path().join("resume-placement-write"), []).unwrap();
-    let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    wait_for("accepted write settles after Settings reopens", || {
-        reopened
-            .read()
-            .unwrap()
-            .remember_window_placement
-            .then_some(())
-    });
-    assert_eq!(process.windows(WindowKind::Settings.title()), [replacement]);
-    close(replacement);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn reopened_settings_shows_a_failure_after_its_origin_closed() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.settings-failure.{}",
-        std::process::id()
-    );
-    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    store
-        .update(PreferenceChange::ScanOnStartup(false))
-        .unwrap();
-    let record = root
-        .path()
-        .join(Installation::Development.identity())
-        .join("data/records/preferences.json");
-    let good = fs::read(&record).unwrap();
-    fs::write(root.path().join("hold-placement-write"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process, root.path());
-    invoke_ready_button(main, "Settings");
-    let settings = wait_for("first Settings window", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    toggle_ready_switch(settings, "Remember window size and position");
-    wait_for("preference write started", || {
-        root.path()
-            .join("placement-write-started")
-            .exists()
-            .then_some(())
-    });
-    close(settings);
-    wait_for("first Settings closed", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .is_empty()
-            .then_some(())
-    });
-    fs::write(&record, b"{broken").unwrap();
-    fs::write(root.path().join("resume-placement-write"), []).unwrap();
-    wait_for("failed preference write settles before reopening", || {
-        root.path()
-            .join("placement-write-finished")
-            .exists()
-            .then_some(())
-    });
-    assert_eq!(fs::read(&record).unwrap(), b"{broken");
-    fs::write(&record, good).unwrap();
-    invoke_ready_button(main, "Settings");
-    let replacement = wait_for("replacement Settings", || {
-        process
-            .windows(WindowKind::Settings.title())
-            .first()
-            .copied()
-    });
-    with_named_element(
-        replacement,
-        "Could not save this setting. Try again.",
-        |_| Some(()),
-    );
-    close(replacement);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn reopened_about_tracks_the_previous_window_operation_until_it_settles() {
-    use windows::Win32::UI::Accessibility::{IUIAutomationInvokePattern, UIA_InvokePatternId};
-
-    let root = tempfile::tempdir().unwrap();
-    let identity = format!(
-        "com.archeion.native.test.about-lifetime.{}",
-        std::process::id()
-    );
-    fs::write(root.path().join("hold-website"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let (manager, main) = open_main(&process, root.path());
-    invoke_ready_button(main, "About Archeion");
-    let about = wait_for("first About window", || {
-        process.windows(WindowKind::About.title()).first().copied()
-    });
-    invoke_ready_button(about, "Website");
-    wait_for("website worker started", || {
-        root.path().join("website-started").exists().then_some(())
-    });
-    close(about);
-    wait_for("first About closed", || {
-        process
-            .windows(WindowKind::About.title())
-            .is_empty()
-            .then_some(())
-    });
-    invoke_ready_button(main, "About Archeion");
-    let replacement = wait_for("replacement About", || {
-        process.windows(WindowKind::About.title()).first().copied()
-    });
-    with_named_element(replacement, "Website", |element| {
-        assert!(
-            unsafe {
-                element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-            }
-            .is_err()
-        );
-        Some(())
-    });
-    fs::write(root.path().join("resume-website"), []).unwrap();
-    with_named_element(replacement, "Website", |element| {
-        unsafe { element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }
-            .ok()
-            .map(|_| ())
-    });
-    close(replacement);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
 }
 
 impl Process {
@@ -731,14 +437,6 @@ fn close(window: HWND) {
     assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0);
 }
 
-fn press(window: HWND, key: usize) {
-    // SAFETY: The test posts an ordinary key event to its own test window.
-    unsafe {
-        assert_ne!(PostMessageW(window, WM_KEYDOWN, key, 1), 0);
-        assert_ne!(PostMessageW(window, WM_KEYUP, key, 1), 0);
-    }
-}
-
 #[test]
 fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() {
     // SAFETY: This test owns its worker thread and reads physical pixels.
@@ -939,12 +637,7 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
     wait_for("maximized Main before opening Settings", || {
         (unsafe { IsZoomed(main) } != 0).then_some(())
     });
-    // Opening Archive Manager from Main left focus on its button, so Tab
-    // passes Library and About to reach Settings.
-    for _ in 0..3 {
-        press(main, 0x09);
-    }
-    press(main, 0x0d);
+    invoke_ready_button(main, "Settings");
     let settings = wait_for("Settings", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
@@ -977,9 +670,7 @@ fn main_window_recovers_and_remembers_normal_bounds_across_native_show_states() 
 }
 
 fn invoke_ready_button(window: HWND, label: &str) {
-    use windows::Win32::UI::Accessibility::{IUIAutomationInvokePattern, UIA_InvokePatternId};
-
-    with_named_element(window, label, |button| unsafe {
+    find(window, label, None, |button| unsafe {
         let invoke: IUIAutomationInvokePattern =
             button.GetCurrentPatternAs(UIA_InvokePatternId).ok()?;
         invoke.Invoke().unwrap();
@@ -988,66 +679,74 @@ fn invoke_ready_button(window: HWND, label: &str) {
 }
 
 fn toggle_ready_switch(window: HWND, label: &str) {
-    use windows::Win32::UI::Accessibility::{IUIAutomationTogglePattern, UIA_TogglePatternId};
-
-    with_named_element(window, label, |switch| unsafe {
+    find(window, label, None, |switch| unsafe {
         let toggle: IUIAutomationTogglePattern =
             switch.GetCurrentPatternAs(UIA_TogglePatternId).ok()?;
         toggle.Toggle().ok()
     });
 }
 
-fn with_named_element<T>(
-    window: HWND,
-    label: &str,
-    mut inspect: impl FnMut(windows::Win32::UI::Accessibility::IUIAutomationElement) -> Option<T>,
-) -> T {
-    use windows::{
-        Win32::{
-            Foundation::HWND as AutomationWindow,
-            System::{
-                Com::{
-                    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-                    CoUninitialize,
-                },
-                Variant::VARIANT,
-            },
-            UI::Accessibility::{
-                CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_NamePropertyId,
-            },
-        },
-        core::BSTR,
-    };
-
+/// Runs `query` with UI Automation in a COM apartment on this test thread.
+fn with_automation<T>(query: impl FnOnce(&IUIAutomation) -> T) -> T {
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
-            // SAFETY: This test-owned worker thread initialized one COM apartment.
+            // SAFETY: This test-owned thread initialized one COM apartment.
             unsafe { CoUninitialize() };
         }
     }
 
-    // SAFETY: The test initializes COM on its own worker, retaining the apartment
-    // until the UI Automation interfaces are released.
+    // SAFETY: The test initializes COM on its own thread, retaining the
+    // apartment until the UI Automation interfaces are released.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
     let _apartment = Apartment;
-    // SAFETY: These interfaces are created and used on the same test worker.
+    // SAFETY: These interfaces are created and used on the same test thread.
     let automation: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap() };
-    let name = VARIANT::from(BSTR::from(label));
-    let condition =
-        unsafe { automation.CreatePropertyCondition(UIA_NamePropertyId, &name) }.unwrap();
-    // A visible HWND can precede the GPUI frame and any pending modal
-    // settlement. A preference row shares its control's name, so the first
-    // element of that name that `inspect` accepts is the one.
-    wait_for(label, || unsafe {
-        let root = automation
-            .ElementFromHandle(AutomationWindow(window))
-            .ok()?;
-        let all = root.FindAll(TreeScope_Descendants, &condition).ok()?;
-        (0..all.Length().ok()?)
-            .filter_map(|index| all.GetElement(index).ok())
-            .find_map(&mut inspect)
+    query(&automation)
+}
+
+/// Waits for an element named `label`, of `control_type` when given, that
+/// `inspect` accepts.
+fn find<T>(
+    window: HWND,
+    label: &str,
+    control_type: Option<UIA_CONTROLTYPE_ID>,
+    mut inspect: impl FnMut(IUIAutomationElement) -> Option<T>,
+) -> T {
+    with_automation(|automation| {
+        // SAFETY: Builds conditions on the thread that owns `automation`.
+        let condition = unsafe {
+            let name = automation
+                .CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(label)))
+                .unwrap();
+            match control_type {
+                Some(control_type) => automation
+                    .CreateAndCondition(
+                        &name,
+                        &automation
+                            .CreatePropertyCondition(
+                                UIA_ControlTypePropertyId,
+                                &VARIANT::from(control_type.0),
+                            )
+                            .unwrap(),
+                    )
+                    .unwrap(),
+                None => name,
+            }
+        };
+        // A visible HWND can precede the GPUI frame and any pending modal
+        // settlement. A preference row shares its control's name, so the
+        // first element of that name that `inspect` accepts is the one.
+        wait_for(label, || unsafe {
+            let root = automation
+                .ElementFromHandle(AutomationWindow(window))
+                .ok()?;
+            let all = root.FindAll(TreeScope_Descendants, &condition).ok()?;
+            (0..all.Length().ok()?)
+                .filter_map(|index| all.GetElement(index).ok())
+                .find_map(&mut inspect)
+        })
     })
 }
 
@@ -1251,16 +950,12 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
     let main = select_archive(owner, manager, root.path());
     assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
     assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
-    // Tab past Archive Manager, Library and About to Settings, then open it
-    // through the view.
-    for _ in 0..4 {
-        press(main, 0x09);
-    }
-    press(main, 0x0d);
+    invoke_ready_button(main, "Settings");
     let settings_window = wait_for("Settings through the workspace action", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
-    press(main, 0x0d);
+    // A second request focuses the open Settings instead of adding one.
+    invoke_ready_button(main, "Settings");
     close(main);
     wait_for("close Main while Settings remains open", || {
         owner

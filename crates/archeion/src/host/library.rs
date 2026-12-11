@@ -301,8 +301,6 @@ pub(super) fn rescan(_: &mut gpui::Window, cx: &mut App) {
 
 /// Prepares a failed Library again (ARC-012).
 pub(super) fn retry(_: &mut gpui::Window, cx: &mut App) {
-    #[cfg(all(test, feature = "native-tests"))]
-    super::tests::record_activation("library-retry");
     if let Ok(services) = &mut cx.global_mut::<Host>().services
         && matches!(services.archives.library, Library::Failed(_))
     {
@@ -351,29 +349,9 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
     let work = cx.background_spawn({
         let cancel = Arc::clone(&cancel);
         async move {
-            // A test holds one archive's work by its folder name.
-            #[cfg(all(test, feature = "native-tests"))]
-            {
-                let name = root.file_name().unwrap_or_default().to_string_lossy();
-                let stage = format!("library-scan-{name}");
-                if let Err(error) = super::tests::wait_for_job(&stage) {
-                    eprintln!("Test hold for {stage} failed: {error}");
-                }
-            }
-            #[cfg(all(test, feature = "native-tests"))]
-            let stage = format!(
-                "library-watch-{}",
-                root.file_name().unwrap_or_default().to_string_lossy()
-            );
             // A full channel already holds a wake for the same news.
             let wake = watch.then_some(move || {
                 let _ = wake.try_send(());
-                // Let the host consume this wake while the next notifications
-                // accumulate in the kernel.
-                #[cfg(all(test, feature = "native-tests"))]
-                if let Err(error) = super::tests::wait_for_job(&stage) {
-                    eprintln!("Test hold for {stage} failed: {error}");
-                }
             });
             prepare(&root, &cancel, wake)
         }
@@ -462,8 +440,6 @@ type StartedWatch = (io::Result<ArchiveWatch>, async_channel::Receiver<()>);
 /// Delivers a finished reconciliation to its waiters and, if the Library
 /// still presents its scope, to the Library.
 fn settle(cancel: &Arc<AtomicBool>, outcome: Outcome, watch: Option<StartedWatch>, cx: &mut App) {
-    #[cfg(all(test, feature = "native-tests"))]
-    super::tests::record_activation("library-settled");
     cx.global_mut::<Host>().archive_work -= 1;
     deliver(cancel, outcome, watch, cx);
     quit_if_settled(cx);
@@ -624,8 +600,6 @@ fn observe(scope: &Scope, woken: &async_channel::Receiver<()>, cx: &mut App) {
     };
     let observed = watch.take();
     if observed.overflowed {
-        #[cfg(all(test, feature = "native-tests"))]
-        super::tests::record_activation("library-overflow");
         eprintln!("Live refresh missed changes; reconciling the whole archive");
     }
     let interrupted = observed.interrupted.is_some();
@@ -637,10 +611,6 @@ fn observe(scope: &Scope, woken: &async_channel::Receiver<()>, cx: &mut App) {
     // that is still being opened is reconciled once it is presented.
     let changed = observed.changed || interrupted;
     if !presented {
-        #[cfg(all(test, feature = "native-tests"))]
-        if changed {
-            super::tests::record_activation("library-held-change");
-        }
         watching.behind |= changed;
         return;
     }

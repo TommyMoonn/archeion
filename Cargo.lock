@@ -163,8 +163,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "raw-window-handle",
- "renderer",
- "serde_json",
  "tempfile",
  "ui",
  "url",

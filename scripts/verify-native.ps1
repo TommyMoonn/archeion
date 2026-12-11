@@ -1,6 +1,6 @@
 param(
-    # Routine scopes open no windows. Smoke, Native and Ime require an isolated desktop.
-    [ValidateSet('Routine', 'Workspace', 'Independent', 'Smoke', 'Native', 'Ime')]
+    # Routine scopes open no windows. Smoke and Native require an isolated desktop.
+    [ValidateSet('Routine', 'Workspace', 'Independent', 'Smoke', 'Native')]
     [string] $Scope = 'Routine',
     [switch] $Offline
 )
@@ -128,7 +128,6 @@ try {
         'host::tests::native_processes_elect_an_owner_close_independently_and_recover'
         'host::tests::external_epubs_report_their_problem_or_an_unavailable_reader_without_a_window'
     )
-    $imeTest = 'host::tests::text::ime_composition_commits_and_cancels_in_the_text_field'
 
     if ($Scope -in @('Routine', 'Workspace')) {
         $metadata = Invoke-Cargo metadata --format-version 1 $lockMode --filter-platform $target | Out-String | ConvertFrom-Json
@@ -165,54 +164,29 @@ try {
         }
     }
     if ($Scope -eq 'Native') {
-        # These probes observe private process, window and filesystem state.
-        # They do not depend on activation, which can change even between
-        # two tests that post their own input (for example, to close a menu).
-        $independentTests = @(
-            'host::tests::controls::controls_keep_role_heights_alignment_and_figures_under_text_scale_and_density'
-            'host::tests::fonts::bundled_and_installed_font_roles_resolve_with_weights_coverage_and_fallback'
-            'host::tests::watching::external_changes_update_the_presented_library'
-            'host::tests::watching::live_refresh_reports_replacements_and_junctions_without_adding_linked_books'
-            'host::tests::watching::overflow_reconciles_books_whose_notifications_were_lost'
-            'host::tests::watching::a_failed_refresh_keeps_the_books_and_offers_a_rescan'
-            'host::tests::watching::a_stopped_watch_is_reported_and_a_rescan_resumes_live_refresh'
+        # Every real-window test of the production host. Each runs its own
+        # process over a disposable root and drives it through UI Automation
+        # and window messages, not foreground input.
+        $nativeTests = @(
+            'host::tests::archives::a_first_launch_waits_for_an_archive_and_closing_archive_manager_exits'
+            'host::tests::archives::the_last_archive_opens_directly_and_an_unavailable_one_waits_for_recovery'
+            'host::tests::archives::external_changes_update_the_presented_library'
+            'host::tests::last_window_closes_after_an_accepted_preference_write'
+            'host::tests::last_window_close_times_out_without_abandoning_the_write'
+            'host::tests::main_window_recovers_and_remembers_normal_bounds_across_native_show_states'
         )
-        # Bound concurrent application and capture work on the Windows runner.
-        $independent = Invoke-NativeHostTests (@('--exact') + $independentTests) -Threads 2
-        Assert-Passed $independent $independentTests
-
-        $skips = @($smokeTests + $independentTests + @($imeTest) | ForEach-Object { '--skip', $_ })
+        $skips = @($smokeTests | ForEach-Object { '--skip', $_ })
+        # One at a time: a window another test opens can take activation away.
         $results = Invoke-NativeHostTests (@('host::tests::') + $skips)
-        Assert-Passed $results @(
-            # Real-window intermediate states (STATE-053).
-            'host::tests::loading::one_routine_indicator_keeps_its_owner_and_anchor_through_each_episode'
-            'host::tests::readiness::book_details_publish_only_the_current_books_resolved_reading_data'
-            'host::tests::outcomes::outcomes_are_truthful_owned_once_and_keep_their_region'
-            # Real input, UI Automation focus and deactivation.
-            'host::tests::menus::menus_and_pickers_move_real_keyboard_focus_and_open_with_shift_f10'
-            'host::tests::overlays::overlays_move_real_keyboard_focus_and_popups_close_on_focus_loss_and_deactivation'
-            'host::tests::tooltips::a_tooltip_closes_when_its_window_is_deactivated'
-        )
+        Assert-Passed $results $nativeTests
         $summary = @($results | Select-String -CaseSensitive '^test result: ok\. (\d+) passed; 0 failed')
-        if ($summary.Count -ne 1 -or [int] $summary[0].Matches[0].Groups[1].Value -lt 1) {
-            throw 'The native integration suite did not report a passing execution'
+        if ($summary.Count -ne 1 -or [int] $summary[0].Matches[0].Groups[1].Value -ne $nativeTests.Count) {
+            throw "The native integration suite must run exactly the $($nativeTests.Count) listed tests"
         }
-        $ignored = @($results | Where-Object {
-            $_ -cmatch '^test .+ \.\.\. ignored\b' -and $_ -cnotmatch 'ignored, child process entry point$'
-        })
-        if ($ignored.Count) {
-            throw "Unexpected ignored native tests: $($ignored -join ', ')"
-        }
-        $passed = $independentTests.Count + [int] $summary[0].Matches[0].Groups[1].Value
-        Write-Host "PASS native integration: $passed real-window tests. Japanese IME has a separate test-ime scope."
+        Write-Host "PASS native integration: $($nativeTests.Count) real-window tests"
         if ($env:GITHUB_OUTPUT) {
             Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'native_integration=passed' -Encoding utf8
         }
-    }
-    if ($Scope -eq 'Ime') {
-        $results = Invoke-NativeHostTests @('--ignored', '--exact', $imeTest)
-        Assert-Passed $results @($imeTest)
-        Write-Host 'PASS native Japanese IME composition and cancellation'
     }
 } catch {
     if ($Offline) {

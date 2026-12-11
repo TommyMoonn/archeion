@@ -173,8 +173,6 @@ fn request_operation(
     request: ArchiveRequest,
     cx: &mut App,
 ) {
-    #[cfg(all(test, feature = "native-tests"))]
-    super::tests::record_activation("archive-request");
     let host = cx.global::<Host>();
     let Ok(services) = &host.services else {
         return;
@@ -217,7 +215,7 @@ async fn perform(
 ) -> (ArchiveResult, Effect) {
     let Some(registry) = registry else {
         let reset = matches!(request, ArchiveRequest::Reset);
-        let outcome = background(cx, "archive-store", move || {
+        let outcome = background(cx, move || {
             let (registry, kept) = if reset {
                 ArchiveRegistry::reset(&local_app_data, installation)?
             } else {
@@ -246,7 +244,7 @@ async fn perform(
         ArchiveRequest::Open(id) => {
             let ticket = switch.ticket();
             let open = move |_: &ArchiveRegistry| Ok((id, false));
-            open_archive(registry, switch, ticket, "archive-open", open, cx).await
+            open_archive(registry, switch, ticket, open, cx).await
         }
         ArchiveRequest::OpenFolder => match pick_folder(owner, None, cx).await {
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
@@ -257,7 +255,7 @@ async fn perform(
                     let registration = registry.register(&folder)?;
                     Ok((registration.id, registration.added))
                 };
-                open_archive(registry, switch, ticket, "archive-open", add, cx).await
+                open_archive(registry, switch, ticket, add, cx).await
             }
             Err(_) => (Err(ArchiveFailure::Picker), Effect::None),
         },
@@ -267,7 +265,7 @@ async fn perform(
                 let registration = registry.create(&parent, &name)?;
                 Ok((registration.id, registration.added))
             };
-            open_archive(registry, switch, ticket, "archive-create", add, cx).await
+            open_archive(registry, switch, ticket, add, cx).await
         }
         ArchiveRequest::ChooseParent(initial) => match pick_folder(owner, initial, cx).await {
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
@@ -277,7 +275,7 @@ async fn perform(
         ArchiveRequest::Locate(id) => match pick_folder(owner, None, cx).await {
             Ok(None) => (Ok(ArchiveDone::Cancelled), Effect::None),
             Ok(Some(folder)) => {
-                let changed = background(cx, "archive-change", move || {
+                let changed = background(cx, move || {
                     // An open of this archive never commits its old folder.
                     let _commit = switch.lock();
                     registry.reconnect(id, &folder)?;
@@ -292,7 +290,7 @@ async fn perform(
             Err(_) => (Err(ArchiveFailure::Picker), Effect::None),
         },
         ArchiveRequest::Rename(id, name) => {
-            let changed = background(cx, "archive-change", move || {
+            let changed = background(cx, move || {
                 registry.rename(id, &name)?;
                 Ok(registry_active(&registry))
             })
@@ -303,7 +301,7 @@ async fn perform(
             }
         }
         ArchiveRequest::Forget(id) => {
-            let changed = background(cx, "archive-change", move || {
+            let changed = background(cx, move || {
                 registry.forget(id)?;
                 Ok(registry_active(&registry))
             })
@@ -314,7 +312,7 @@ async fn perform(
             }
         }
         ArchiveRequest::Reveal(id) => {
-            let revealed = background(cx, "archive-reveal", move || {
+            let revealed = background(cx, move || {
                 let folder = registry.reveal_target(id).map_err(Err)?;
                 shell::open_folder(&folder).map_err(Ok)
             })
@@ -358,11 +356,10 @@ async fn open_archive(
     registry: Arc<ArchiveRegistry>,
     switch: Arc<Switch>,
     ticket: u64,
-    stage: &'static str,
     add: impl FnOnce(&ArchiveRegistry) -> Result<(ArchiveId, bool), ArchiveError> + Send + 'static,
     cx: &mut AsyncApp,
 ) -> (ArchiveResult, Effect) {
-    let found = background(cx, stage, {
+    let found = background(cx, {
         let registry = Arc::clone(&registry);
         move || {
             let (id, added) = add(&registry).map_err(|error| (error, false))?;
@@ -398,7 +395,7 @@ async fn open_archive(
             return (Ok(ArchiveDone::Cancelled), effect(added));
         }
     };
-    let commit = background(cx, "archive-commit", move || {
+    let commit = background(cx, move || {
         commit_selection(&registry, &switch, ticket, &archive)
     })
     .await;
@@ -458,22 +455,12 @@ fn usable(registry: &ArchiveRegistry, id: ArchiveId) -> Result<ActiveArchive, Ar
     }
 }
 
-/// Runs blocking registry work off the UI thread. A test may hold it at
-/// `name` to observe the pending state.
+/// Runs blocking registry work off the UI thread.
 async fn background<T: Send + 'static>(
     cx: &mut AsyncApp,
-    #[cfg_attr(not(all(test, feature = "native-tests")), allow(unused_variables))]
-    name: &'static str,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> T {
-    cx.background_spawn(async move {
-        #[cfg(all(test, feature = "native-tests"))]
-        if let Err(error) = super::tests::wait_for_job(name) {
-            eprintln!("Test hold for {name} failed: {error}");
-        }
-        work()
-    })
-    .await
+    cx.background_spawn(async move { work() }).await
 }
 
 /// Shows the Windows folder picker over Archive Manager. Closing the window

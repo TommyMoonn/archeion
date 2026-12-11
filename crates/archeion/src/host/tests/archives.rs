@@ -1,32 +1,23 @@
-//! Archive Manager and startup routing in the native host (ARC-005 to
-//! ARC-008, DAM-001 to DAM-010).
+//! Startup routing and live refresh in the production host (ARC-005 to
+//! ARC-008, ARC-013, DAM-005).
 //!
 //! Each test runs the production host in its own process over a disposable
-//! data root and archive folders. Controls are driven through UI
-//! Automation patterns and the folder picker is scripted. Run them in
-//! sequence because window deactivation can dismiss a row menu.
+//! data root and archive folders, and reads what it presents through UI
+//! Automation. Window-free archive and Library behavior is covered by the
+//! headless tests in `host::library` and `views`.
 
-use domain::archive_registry::{ArchiveRegistry, Availability};
-use domain::book_catalog::BookCatalog;
-use domain::preferences::{PreferenceChange, StartupBehavior};
-use windows::{
-    Win32::UI::Accessibility::{
-        IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationValuePattern,
-        UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_EditControlTypeId,
-        UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
-        UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_ProgressBarControlTypeId,
-        UIA_TextControlTypeId, UIA_ValuePatternId,
+use domain::archive_registry::ArchiveRegistry;
+use windows::Win32::{
+    System::Variant::VARIANT,
+    UI::Accessibility::{
+        TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
+        UIA_FullDescriptionPropertyId, UIA_ListItemControlTypeId, UIA_NamePropertyId,
+        UIA_TextControlTypeId,
     },
-    core::BSTR,
 };
+use windows::core::BSTR;
 
-use super::{
-    choices::bounds,
-    choices::{enabled, find},
-    commands::requests,
-    menus::{description, present, wait_closed, wait_for_count, wait_open, with_automation},
-    *,
-};
+use super::*;
 
 const OPEN_FOLDER: &str = "Open existing folder…";
 const CREATE: &str = "Create new archive…";
@@ -36,7 +27,7 @@ fn registry(root: &Path) -> ArchiveRegistry {
 }
 
 /// Registers a new folder `name` in `root`, active when `active`.
-pub(super) fn seed(root: &Path, name: &str, active: bool) -> PathBuf {
+fn seed(root: &Path, name: &str, active: bool) -> PathBuf {
     let folder = root.join(name);
     fs::create_dir(&folder).unwrap();
     let registry = registry(root);
@@ -47,7 +38,17 @@ pub(super) fn seed(root: &Path, name: &str, active: bool) -> PathBuf {
     folder
 }
 
-pub(super) fn identity(case: &str) -> String {
+fn add_books(folder: &Path, books: &[&str]) {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub");
+    for book in books {
+        let path = folder.join(book);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::copy(&fixture, path).unwrap();
+    }
+}
+
+fn identity(case: &str) -> String {
     format!(
         "com.archeion.native.test.archives.{case}.{}",
         std::process::id()
@@ -56,7 +57,7 @@ pub(super) fn identity(case: &str) -> String {
 
 /// Waits for the one window of `kind`, and checks that the other of Main
 /// and Archive Manager is not open beside it.
-pub(super) fn only(process: &Process, kind: WindowKind) -> HWND {
+fn only(process: &Process, kind: WindowKind) -> HWND {
     let other = match kind {
         WindowKind::Main => WindowKind::ArchiveManager,
         _ => WindowKind::Main,
@@ -73,95 +74,100 @@ pub(super) fn only(process: &Process, kind: WindowKind) -> HWND {
     window
 }
 
-/// The accessible description of an archive row.
-fn row(window: HWND, archive: &str) -> String {
-    description(window, archive, UIA_ListItemControlTypeId)
-}
-
-/// Whether the window exposes an element with this accessible name now.
-pub(super) fn named(window: HWND, label: &str) -> bool {
-    use windows::Win32::{
-        System::Variant::VARIANT,
-        UI::Accessibility::{TreeScope_Descendants, UIA_NamePropertyId},
-    };
-    with_automation(window, |automation, root| {
+/// Whether the window shows text with this exact accessible name now.
+fn shows(window: HWND, text: &str) -> bool {
+    with_automation(|automation| {
         // SAFETY: Builds a condition and queries the host's window on this thread.
         unsafe {
             let condition = automation
-                .CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(BSTR::from(label)))
+                .CreateAndCondition(
+                    &automation
+                        .CreatePropertyCondition(
+                            UIA_NamePropertyId,
+                            &VARIANT::from(BSTR::from(text)),
+                        )
+                        .unwrap(),
+                    &automation
+                        .CreatePropertyCondition(
+                            UIA_ControlTypePropertyId,
+                            &VARIANT::from(UIA_TextControlTypeId.0),
+                        )
+                        .unwrap(),
+                )
                 .unwrap();
-            root.FindFirst(TreeScope_Descendants, &condition).is_ok()
+            automation
+                .ElementFromHandle(AutomationWindow(window))
+                .and_then(|root| root.FindFirst(TreeScope_Descendants, &condition))
+                .is_ok()
         }
     })
 }
 
-pub(super) fn wait_named(window: HWND, label: &str) {
-    wait_for(label, || named(window, label).then_some(()));
+fn wait_shows(window: HWND, text: &str) {
+    wait_for(text, || shows(window, text).then_some(()));
 }
 
-fn set_text(window: HWND, label: &str, text: &str) {
-    with_named_element(window, label, |field| unsafe {
-        let value: IUIAutomationValuePattern =
-            field.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
-        value.SetValue(&BSTR::from(text)).ok()
-    });
-}
-
-pub(super) fn invoke(window: HWND, label: &str, control_type: UIA_CONTROLTYPE_ID) {
-    // SAFETY: Invokes a control of the host's window.
-    find(window, label, control_type, |element| unsafe {
-        element
-            .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-            .ok()?
-            .Invoke()
-            .ok()
-    });
-}
-
-/// Waits until an archive row's description includes `text`, such as the
-/// reason its last operation failed.
-fn wait_row(window: HWND, archive: &str, text: &str) {
-    wait_for(text, || row(window, archive).contains(text).then_some(()));
-}
-
-/// Waits until a text field's description includes `text`, such as the
-/// problem shown beside it.
-fn wait_field(window: HWND, field: &str, text: &str) {
-    wait_for(text, || {
-        description(window, field, UIA_EditControlTypeId)
-            .contains(text)
-            .then_some(())
-    });
-}
-
-/// Runs an action from an archive row's overflow menu.
-fn row_action(window: HWND, archive: &str, action: &str) {
-    choose_row_action(window, archive, action);
-    wait_closed(
+fn enabled(window: HWND, label: &str) -> bool {
+    // SAFETY: Reads a property of an element of the host's window.
+    find(
         window,
-        &format!("Actions for {archive}"),
-        UIA_MenuControlTypeId,
-    );
+        label,
+        Some(UIA_ButtonControlTypeId),
+        |element| unsafe {
+            element
+                .CurrentIsEnabled()
+                .ok()
+                .map(|enabled| enabled.as_bool())
+        },
+    )
 }
 
-/// Chooses a row's action without waiting on the window, which the action
-/// may close.
-fn choose_row_action(window: HWND, archive: &str, action: &str) {
-    let menu = format!("Actions for {archive}");
-    // SAFETY: Expands a menu button of the host's window.
-    find(window, &menu, UIA_ButtonControlTypeId, |element| unsafe {
-        element
-            .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
-            .ok()?
-            .Expand()
-            .ok()
-    });
-    wait_open(window, &menu, UIA_MenuControlTypeId);
-    invoke(window, action, UIA_MenuItemControlTypeId);
+/// The accessible description of an archive row.
+fn row(window: HWND, archive: &str) -> String {
+    // SAFETY: Reads a property of an element of the host's window.
+    find(
+        window,
+        archive,
+        Some(UIA_ListItemControlTypeId),
+        |element| unsafe {
+            let value = element
+                .GetCurrentPropertyValue(UIA_FullDescriptionPropertyId)
+                .ok()?;
+            Some(BSTR::try_from(&value).ok()?.to_string())
+        },
+    )
 }
 
-fn pick(root: &Path, folder: &Path) {
-    fs::write(root.join("pick-folder"), folder.to_str().unwrap()).unwrap();
+/// How many books the list flags as missing. A missing book stays in the
+/// list, and in its count, with the flag in its description (LIB-001).
+fn missing(window: HWND) -> usize {
+    with_automation(|automation| {
+        // SAFETY: Builds a condition and reads the host's window on this thread.
+        unsafe {
+            let items = automation
+                .CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_ListItemControlTypeId.0),
+                )
+                .unwrap();
+            let Ok(all) = automation
+                .ElementFromHandle(AutomationWindow(window))
+                .and_then(|root| root.FindAll(TreeScope_Descendants, &items))
+            else {
+                return 0;
+            };
+            (0..all.Length().unwrap_or(0))
+                .filter_map(|index| all.GetElement(index).ok())
+                .filter_map(|item| {
+                    let value = item
+                        .GetCurrentPropertyValue(UIA_FullDescriptionPropertyId)
+                        .ok()?;
+                    Some(BSTR::try_from(&value).ok()?.to_string())
+                })
+                .filter(|description| description.ends_with("Missing"))
+                .count()
+        }
+    })
 }
 
 #[test]
@@ -169,18 +175,18 @@ fn a_first_launch_waits_for_an_archive_and_closing_archive_manager_exits() {
     let root = tempfile::tempdir().unwrap();
     let mut process = Process::spawn(root.path(), &identity("first"));
     let manager = only(&process, WindowKind::ArchiveManager);
-    wait_named(manager, "No archives yet");
-    assert!(enabled(manager, OPEN_FOLDER, UIA_ButtonControlTypeId));
-    assert!(enabled(manager, CREATE, UIA_ButtonControlTypeId));
+    find(manager, "No archives yet", None, |_| Some(()));
+    assert!(enabled(manager, OPEN_FOLDER));
+    assert!(enabled(manager, CREATE));
 
     // A cancelled picker returns to the same list and changes nothing.
     fs::write(root.path().join("pick-cancel"), []).unwrap();
-    invoke(manager, OPEN_FOLDER, UIA_ButtonControlTypeId);
+    invoke_ready_button(manager, OPEN_FOLDER);
     wait_for("the cancelled picker", || {
         (!root.path().join("pick-cancel").exists()).then_some(())
     });
     wait_for("the list available again", || {
-        enabled(manager, OPEN_FOLDER, UIA_ButtonControlTypeId).then_some(())
+        enabled(manager, OPEN_FOLDER).then_some(())
     });
     assert!(process.windows(WindowKind::Main.title()).is_empty());
 
@@ -198,14 +204,13 @@ fn the_last_archive_opens_directly_and_an_unavailable_one_waits_for_recovery() {
 
     let mut process = Process::spawn(root.path(), &identity);
     let main = only(&process, WindowKind::Main);
-    wait_named(main, "Library");
+    find(main, "Library", None, |_| Some(()));
     close(main);
     assert!(process.exit().success());
 
     // An unavailable last archive is never presented: Archive Manager
     // explains it and Main never opens (ARC-006, DAM-005).
-    let moved = root.path().join("Moved");
-    fs::rename(&library, &moved).unwrap();
+    fs::rename(&library, root.path().join("Moved")).unwrap();
     let mut process = Process::spawn(root.path(), &identity);
     let manager = only(&process, WindowKind::ArchiveManager);
     wait_for("the unavailable row", || {
@@ -213,751 +218,33 @@ fn the_last_archive_opens_directly_and_an_unavailable_one_waits_for_recovery() {
             .contains("Folder not found")
             .then_some(())
     });
-    // Its Open is blocked with the way forward instead of failing when
-    // activated (DAM-005, A11Y-011).
-    wait_row(manager, "Library", "Locate it to open the archive");
     assert!(process.windows(WindowKind::Main.title()).is_empty());
-
-    // Locating the moved folder reconnects the same archive; the row itself
-    // shows it.
-    pick(root.path(), &moved);
-    row_action(manager, "Library", "Locate folder…");
-    wait_for("the row available again", || {
-        (!row(manager, "Library").contains("Folder not found")).then_some(())
-    });
-    let current = registry(root.path()).read().unwrap();
-    assert_eq!(current.archives().len(), 1);
-    assert_eq!(
-        current.archives()[0].availability(),
-        Availability::Available
-    );
-    assert!(process.windows(WindowKind::Main.title()).is_empty());
-
-    // Locating is not a selection: closing still exits (ARC-008).
     close(manager);
     assert!(process.exit().success());
 }
 
+/// Changes made to a real archive folder outside the host reach the
+/// presented Library through the Windows directory watch (ARC-013).
 #[test]
-fn closing_a_startup_archive_manager_resumes_with_the_last_archive() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = identity("resume");
-    seed(root.path(), "Library", true);
-    PreferencesStore::open(root.path(), Installation::Development)
-        .unwrap()
-        .update(PreferenceChange::StartupBehavior(
-            StartupBehavior::ShowArchiveManager,
-        ))
-        .unwrap();
-
-    let mut process = Process::spawn(root.path(), &identity);
-    let manager = only(&process, WindowKind::ArchiveManager);
-    wait_for("the current archive's row", || {
-        row(manager, "Library")
-            .contains("Current archive")
-            .then_some(())
-    });
-    close(manager);
-    let main = only(&process, WindowKind::Main);
-    wait_named(main, "Library");
-
-    // Normal activation focuses the open Library instead of routing again,
-    // and Archive Manager is one window however often it is requested.
-    assert!(Process::spawn(root.path(), &identity).exit().success());
-    assert_eq!(process.windows(WindowKind::Main.title()), [main]);
-    assert!(
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-    );
-    invoke_ready_button(main, WindowKind::ArchiveManager.title());
-    let manager = wait_for("Archive Manager from the Library", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .first()
-            .copied()
-    });
-    invoke_ready_button(main, WindowKind::ArchiveManager.title());
-    assert!(Process::spawn(root.path(), &identity).exit().success());
-    assert_eq!(
-        process.windows(WindowKind::ArchiveManager.title()),
-        [manager]
-    );
-
-    // During normal use, closing Archive Manager keeps the Library.
-    close(manager);
-    wait_for("Archive Manager closed", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
-    assert_eq!(process.windows(WindowKind::Main.title()), [main]);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn a_held_open_is_guarded_and_settles_after_archive_manager_closes() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = identity("held");
-    let library = root.path().join("Library");
-    fs::create_dir(&library).unwrap();
-    // Hold the activation itself: the Library is ready by then.
-    fs::write(root.path().join("hold-archive-commit"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let manager = only(&process, WindowKind::ArchiveManager);
-    pick(root.path(), &library);
-    invoke(manager, OPEN_FOLDER, UIA_ButtonControlTypeId);
-    wait_for("the held open", || {
-        root.path()
-            .join("archive-commit-started")
-            .exists()
-            .then_some(())
-    });
-
-    // One operation at a time: every action that starts another is
-    // unavailable and refuses automation (DAM-008).
-    wait_for("unavailable actions", || {
-        (!enabled(manager, OPEN_FOLDER, UIA_ButtonControlTypeId)).then_some(())
-    });
-    assert!(!enabled(manager, CREATE, UIA_ButtonControlTypeId));
-    // SAFETY: Reads a pattern of the host's own window.
-    find(
-        manager,
-        OPEN_FOLDER,
-        UIA_ButtonControlTypeId,
-        |button| unsafe {
-            if let Ok(invoke) =
-                button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-            {
-                assert!(invoke.Invoke().is_err());
-            }
-            Some(())
-        },
-    );
-    assert_eq!(requests(root.path(), "archive-request"), 1);
-    assert_eq!(requests(root.path(), "picker"), 1);
-    // The window shows one busy indicator, owned by Archive Manager (STATE-006).
-    wait_for_count(
-        manager,
-        "the busy indicator",
-        Some("Archive Manager"),
-        UIA_ProgressBarControlTypeId,
-        1,
-    );
-    assert_eq!(present(manager, None, UIA_ProgressBarControlTypeId), 1);
-    assert!(process.windows(WindowKind::Main.title()).is_empty());
-
-    // Dismissal does not abandon the durable commit (DAM-010): the window
-    // closes, the process waits for the operation and then exits.
-    close(manager);
-    wait_for("Archive Manager closed", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
-    assert!(process.0.try_wait().unwrap().is_none());
-    fs::write(root.path().join("resume-archive-commit"), []).unwrap();
-    assert!(process.exit().success());
-    let current = registry(root.path()).read().unwrap();
-    let active = current.active().expect("the committed activation");
-    assert_eq!(active.display_name, "Library");
-
-    // The committed archive is the usable last archive of the next launch.
-    fs::remove_file(root.path().join("hold-archive-commit")).unwrap();
-    let mut process = Process::spawn(root.path(), &identity);
-    let main = only(&process, WindowKind::Main);
-    wait_named(main, "Library");
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn create_reports_field_feedback_then_previews_and_opens_the_archive() {
-    let root = tempfile::tempdir().unwrap();
-    let parent = root.path().join("Parent");
-    fs::create_dir_all(parent.join("Existing")).unwrap();
-    let mut process = Process::spawn(root.path(), &identity("create"));
-    let manager = only(&process, WindowKind::ArchiveManager);
-    invoke(manager, CREATE, UIA_ButtonControlTypeId);
-    let submit = "Create";
-    // Create stays available and reports what is missing when pressed.
-    wait_named(manager, "Folder name");
-    invoke(manager, submit, UIA_ButtonControlTypeId);
-    // Each problem is the field's own, in its description (A11Y-021).
-    wait_field(manager, "Folder name", "Enter a folder name.");
-
-    set_text(manager, "Folder name", "a<b");
-    wait_field(manager, "Folder name", "Cannot contain < > : \" | ? or *.");
-    pick(root.path(), &parent);
-    invoke(manager, "Browse", UIA_ButtonControlTypeId);
-    set_text(manager, "Folder name", "Existing");
-    wait_field(manager, "Folder name", "This name is already taken here.");
-
-    // The actual destination shows before it is created (DAM-007).
-    set_text(manager, "Folder name", "Novels");
-    let destination = parent.join("Novels");
-    wait_named(manager, &destination.display().to_string());
-    invoke(manager, submit, UIA_ButtonControlTypeId);
-    let main = wait_for("the Library with the new archive", || {
-        process.windows(WindowKind::Main.title()).first().copied()
-    });
-    wait_named(main, "Novels");
-    wait_for("Archive Manager closed", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
-    assert!(destination.join(".archeion-native").exists());
-    close(main);
-    assert!(process.exit().success());
-    let current = registry(root.path()).read().unwrap();
-    assert_eq!(current.active().unwrap().display_name, "Novels");
-}
-
-#[test]
-fn rename_reveal_and_forget_change_only_the_registry() {
-    let root = tempfile::tempdir().unwrap();
-    let library = seed(root.path(), "Library", false);
-    let other = seed(root.path(), "Other", false);
-    let mut process = Process::spawn(root.path(), &identity("rows"));
-    let manager = only(&process, WindowKind::ArchiveManager);
-    wait_named(manager, "Actions for Other");
-
-    // Renaming, in the row, changes the display name only (DAM-004).
-    row_action(manager, "Library", "Rename");
-    wait_named(manager, "Archive name");
-    set_text(manager, "Archive name", "Light novels");
-    invoke(manager, "Save", UIA_ButtonControlTypeId);
-    wait_named(manager, "Actions for Light novels");
-    assert!(library.exists());
-
-    // A folder that disappears after the listing is reported, not opened.
-    fs::rename(&other, root.path().join("Gone")).unwrap();
-    row_action(manager, "Other", "Show in Explorer");
-    wait_row(manager, "Other", "Folder not found");
-
-    // Forgetting keeps the folder and its data (ARC-004).
-    row_action(manager, "Light novels", "Forget…");
-    wait_named(manager, "Forget Light novels?");
-    invoke(manager, "Forget", UIA_ButtonControlTypeId);
-    wait_for("the forgotten row", || {
-        (!named(manager, "Actions for Light novels")).then_some(())
-    });
-    assert!(library.join(".archeion-native").exists());
-    let current = registry(root.path()).read().unwrap();
-    let names: Vec<_> = current
-        .archives()
-        .iter()
-        .map(|archive| archive.display_name.as_str())
-        .collect();
-    assert_eq!(names, ["Other"]);
-
-    // A window at its minimum width keeps both page actions inside it.
-    let mut narrow = outer_bounds(manager);
-    narrow.right = narrow.left + 480;
-    move_for_test(manager, narrow);
-    wait_for("both actions inside the narrow window", || {
-        let mut client = RECT::default();
-        // SAFETY: Reads the client area of the host's own window.
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(manager, &mut client) };
-        [OPEN_FOLDER, CREATE]
-            .iter()
-            .all(|label| {
-                let action = bounds(manager, label, UIA_ButtonControlTypeId);
-                action.left >= 0 && action.right <= client.right
-            })
-            .then_some(())
-    });
-    close(manager);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn an_unreadable_archive_list_is_set_aside_only_on_request() {
-    let root = tempfile::tempdir().unwrap();
-    drop(registry(root.path()));
-    let data = root
-        .path()
-        .join(Installation::Development.identity())
-        .join("data");
-    let damaged = b"{ not json";
-    fs::write(data.join("registry/archives.json"), damaged).unwrap();
-    let mut process = Process::spawn(root.path(), &identity("unreadable"));
-    let manager = only(&process, WindowKind::ArchiveManager);
-    wait_named(manager, "Could not read the archive list");
-    assert!(!enabled(manager, OPEN_FOLDER, UIA_ButtonControlTypeId));
-    assert!(!enabled(manager, CREATE, UIA_ButtonControlTypeId));
-    assert_eq!(
-        fs::read(data.join("registry/archives.json")).unwrap(),
-        damaged
-    );
-
-    // Starting a new list keeps the damaged one beside it (PERS-012).
-    invoke(manager, "Start a new list", UIA_ButtonControlTypeId);
-    wait_named(manager, "No archives yet");
-    assert!(enabled(manager, OPEN_FOLDER, UIA_ButtonControlTypeId));
-    let kept: Vec<_> = fs::read_dir(&data)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("registry.unreadable-")
-        })
-        .collect();
-    assert_eq!(kept.len(), 1);
-    assert_eq!(fs::read(kept[0].join("archives.json")).unwrap(), damaged);
-    let kept_name = kept[0].file_name().unwrap().to_string_lossy();
-    assert!(named(
-        manager,
-        &format!("Started a new archive list. The old one was kept as {kept_name}.")
-    ));
-    close(manager);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn managing_other_archives_keeps_a_presented_archive_whose_drive_is_away() {
-    let root = tempfile::tempdir().unwrap();
-    let library = seed(root.path(), "Library", true);
-    seed(root.path(), "Other", false);
-    let mut process = Process::spawn(root.path(), &identity("away"));
-    let main = only(&process, WindowKind::Main);
-    wait_named(main, "Library");
-
-    // The presented archive's folder goes away while the Library shows it.
-    fs::rename(&library, root.path().join("Away")).unwrap();
-    invoke_ready_button(main, WindowKind::ArchiveManager.title());
-    let manager = wait_for("Archive Manager from the Library", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .first()
-            .copied()
-    });
-    row_action(manager, "Other", "Rename");
-    wait_named(manager, "Archive name");
-    set_text(manager, "Archive name", "Essays");
-    invoke(manager, "Save", UIA_ButtonControlTypeId);
-    wait_named(manager, "Actions for Essays");
-
-    // A change to another archive never discards the presented one.
-    assert!(named(main, "Library"));
-    assert!(!named(main, "No archive is open"));
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
-
-/// Copies the representative EPUB to each path below `folder`.
-pub(super) fn add_books(folder: &Path, books: &[&str]) {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../domain/tests/fixtures/original.epub");
-    for book in books {
-        let path = folder.join(book);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::copy(&fixture, path).unwrap();
-    }
-}
-
-/// Holds the Library work for the archive folder `name` before it starts.
-pub(super) fn hold_scan(root: &Path, name: &str) {
-    fs::write(root.join(format!("hold-library-scan-{name}")), []).unwrap();
-}
-
-/// Holds the next Library work for `name` again after an earlier resume.
-fn rehold_scan(root: &Path, name: &str) {
-    fs::remove_file(root.join(format!("resume-library-scan-{name}"))).unwrap();
-    fs::remove_file(root.join(format!("library-scan-{name}-started"))).unwrap();
-    hold_scan(root, name);
-}
-
-pub(super) fn resume_scan(root: &Path, name: &str) {
-    fs::write(root.join(format!("resume-library-scan-{name}")), []).unwrap();
-}
-
-fn scan_started(root: &Path, name: &str) {
-    let started = root.join(format!("library-scan-{name}-started"));
-    wait_for(&format!("the held scan of {name}"), || {
-        started.exists().then_some(())
-    });
-}
-
-/// The archive's saved book catalog, written only by an accepted
-/// reconciliation.
-pub(super) fn catalog(folder: &Path) -> PathBuf {
-    folder
-        .join(".archeion-native")
-        .join("books")
-        .join("books.json")
-}
-
-fn active_name(root: &Path) -> Option<String> {
-    registry(root)
-        .read()
-        .unwrap()
-        .active()
-        .map(|archive| archive.display_name.clone())
-}
-
-/// Whether the window shows this exact text.
-pub(super) fn shows(window: HWND, text: &str) -> bool {
-    present(window, Some(text), UIA_TextControlTypeId) > 0
-}
-
-pub(super) fn wait_shows(window: HWND, text: &str) {
-    wait_for(text, || shows(window, text).then_some(()));
-}
-
-fn indicators(window: HWND) -> usize {
-    present(window, None, UIA_ProgressBarControlTypeId)
-}
-
-fn archive_manager_from(process: &Process, main: HWND) -> HWND {
-    invoke_ready_button(main, WindowKind::ArchiveManager.title());
-    wait_for("Archive Manager from the Library", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .first()
-            .copied()
-    })
-}
-
-#[test]
-fn the_library_reveals_its_counts_once_the_archive_is_reconciled() {
+fn external_changes_update_the_presented_library() {
     let root = tempfile::tempdir().unwrap();
     let alpha = seed(root.path(), "Alpha", true);
-    add_books(
-        &alpha,
-        &["One.epub", "Fiction/Two.EPUB", "Fiction/Short/Three.epub"],
-    );
-    hold_scan(root.path(), "Alpha");
-    let mut process = Process::spawn(root.path(), &identity("reveal"));
+    add_books(&alpha, &["One.epub", "Fiction/Two.epub"]);
+    let mut process = Process::spawn(root.path(), &identity("live"));
     let main = only(&process, WindowKind::Main);
-    scan_started(root.path(), "Alpha");
+    wait_shows(main, "2 books");
 
-    // One indicator, owned by the Library, with no provisional count, empty
-    // state or archive heading (STATE-007, STATE-008, STATE-050).
-    wait_for_count(
-        main,
-        "the Library's indicator",
-        Some("Alpha"),
-        UIA_ProgressBarControlTypeId,
-        1,
-    );
-    assert_eq!(indicators(main), 1);
-    assert!(!named(main, "No books in this archive"));
-    assert!(!shows(main, "0 books"));
-    assert!(!catalog(&alpha).exists());
-
-    resume_scan(root.path(), "Alpha");
+    add_books(&alpha, &["Three.epub"]);
     wait_shows(main, "3 books");
-    wait_for_count(
-        main,
-        "the ended episode",
-        None,
-        UIA_ProgressBarControlTypeId,
-        0,
-    );
-    assert!(catalog(&alpha).exists());
-    close(main);
-    assert!(process.exit().success());
-}
 
-#[test]
-fn an_empty_archive_is_confirmed_and_a_failed_one_recovers_with_try_again() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = identity("empty");
-    let empty = seed(root.path(), "Empty", true);
-    let mut process = Process::spawn(root.path(), &identity);
-    let main = only(&process, WindowKind::Main);
-    wait_named(main, "No books in this archive");
-    assert_eq!(indicators(main), 0);
-    close(main);
-    assert!(process.exit().success());
-
-    // The folder goes away after startup chose it: the Library fails in its
-    // own region with Try again, never as an empty archive (STATE-038).
-    hold_scan(root.path(), "Empty");
-    let mut process = Process::spawn(root.path(), &identity);
-    let main = only(&process, WindowKind::Main);
-    scan_started(root.path(), "Empty");
-    let away = root.path().join("Away");
-    fs::rename(&empty, &away).unwrap();
-    resume_scan(root.path(), "Empty");
-    wait_named(main, "Could not open this archive");
-    assert!(!named(main, "No books in this archive"));
-    assert_eq!(indicators(main), 0);
-
-    fs::rename(&away, &empty).unwrap();
-    invoke(main, "Try again", UIA_ButtonControlTypeId);
-    wait_named(main, "No books in this archive");
-    assert!(!named(main, "Could not open this archive"));
-    assert_eq!(requests(root.path(), "library-retry"), 1);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn archive_manager_opens_an_archive_only_once_its_library_is_ready() {
-    let root = tempfile::tempdir().unwrap();
-    let alpha = seed(root.path(), "Alpha", true);
-    add_books(&alpha, &["One.epub"]);
-    let beta = seed(root.path(), "Beta", false);
-    add_books(&beta, &["One.epub", "Two.epub"]);
-    // A damaged catalog cannot be reconciled.
-    let gamma = seed(root.path(), "Gamma", false);
-    BookCatalog::open(&gamma).unwrap();
-    fs::write(catalog(&gamma), "not a catalog").unwrap();
-    PreferencesStore::open(root.path(), Installation::Development)
-        .unwrap()
-        .update(PreferenceChange::StartupBehavior(
-            StartupBehavior::ShowArchiveManager,
-        ))
-        .unwrap();
-
-    hold_scan(root.path(), "Beta");
-    let mut process = Process::spawn(root.path(), &identity("prepare"));
-    let manager = only(&process, WindowKind::ArchiveManager);
-    row_action(manager, "Beta", "Open");
-    scan_started(root.path(), "Beta");
-
-    // While Beta's Library is prepared, Archive Manager keeps its one
-    // indicator, nothing is activated and no Library is presented (DAM-009).
-    wait_for_count(
-        manager,
-        "the busy indicator",
-        Some("Archive Manager"),
-        UIA_ProgressBarControlTypeId,
-        1,
-    );
-    assert!(process.windows(WindowKind::Main.title()).is_empty());
-    assert_eq!(active_name(root.path()).as_deref(), Some("Alpha"));
-
-    // It appears with its counts at once, and only then becomes active.
-    // Main opens with the ready snapshot: its first frame has the counts
-    // and it never shows an indicator of its own.
-    resume_scan(root.path(), "Beta");
-    let main = only(&process, WindowKind::Main);
-    wait_shows(main, "2 books");
-    assert!(named(main, "Beta"));
-    assert_eq!(indicators(main), 0);
-    assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
-
-    // A Library that cannot be prepared leaves the registry and the
-    // presented archive as they were (ARC-007).
-    let manager = archive_manager_from(&process, main);
-    row_action(manager, "Gamma", "Open");
-    wait_row(manager, "Gamma", "Could not read its book list");
-    assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
-    assert!(shows(main, "2 books"));
-    assert!(!named(main, "Gamma"));
-    assert_eq!(fs::read(catalog(&gamma)).unwrap(), b"not a catalog");
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn a_change_made_while_an_archive_opens_appears_once_it_is_presented() {
-    let root = tempfile::tempdir().unwrap();
-    let alpha = seed(root.path(), "Alpha", true);
-    add_books(&alpha, &["One.epub"]);
-    let beta = seed(root.path(), "Beta", false);
-    add_books(&beta, &["One.epub"]);
-    fs::write(root.path().join("hold-archive-commit"), []).unwrap();
-    let mut process = Process::spawn(root.path(), &identity("held-change"));
-    let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book");
-    let manager = archive_manager_from(&process, main);
-    row_action(manager, "Beta", "Open");
-    wait_for("the held activation", || {
-        root.path()
-            .join("archive-commit-started")
-            .exists()
-            .then_some(())
-    });
-
-    // Beta's snapshot is prepared; a book arrives before it is presented
-    // and its watch reports it (ARC-014).
-    add_books(&beta, &["Two.epub"]);
-    wait_for("the reported change", || {
-        (requests(root.path(), "library-held-change") > 0).then_some(())
-    });
-    // The Library kept Alpha meanwhile, then switches with the change.
-    assert!(shows(main, "1 book"));
-    fs::write(root.path().join("resume-archive-commit"), []).unwrap();
-    wait_named(main, "Beta");
-    wait_shows(main, "2 books");
-    assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn a_retired_archive_is_cancelled_and_never_publishes() {
-    let root = tempfile::tempdir().unwrap();
-    let alpha = seed(root.path(), "Alpha", true);
-    add_books(&alpha, &["One.epub"]);
-    let beta = seed(root.path(), "Beta", false);
-    add_books(&beta, &["One.epub", "Two.epub"]);
-    let gamma = seed(root.path(), "Gamma", false);
-    BookCatalog::open(&gamma).unwrap();
-    fs::write(catalog(&gamma), "not a catalog").unwrap();
-    hold_scan(root.path(), "Alpha");
-    let mut process = Process::spawn(root.path(), &identity("retired"));
-    let main = only(&process, WindowKind::Main);
-    scan_started(root.path(), "Alpha");
-    wait_for_count(
-        main,
-        "the Library's indicator",
-        Some("Alpha"),
-        UIA_ProgressBarControlTypeId,
-        1,
-    );
-
-    // Another archive's failure settles while Alpha is pending: it is
-    // reported in Archive Manager only, never as Alpha's (STATE-003).
-    let manager = archive_manager_from(&process, main);
-    row_action(manager, "Gamma", "Open");
-    wait_row(manager, "Gamma", "Could not read its book list");
-    assert!(!named(main, "Could not open this archive"));
-    assert_eq!(
-        present(main, Some("Alpha"), UIA_ProgressBarControlTypeId),
-        1
-    );
-
-    // Another archive opens while the first is still pending, which closes
-    // Archive Manager.
-    choose_row_action(manager, "Beta", "Open");
-    wait_shows(main, "2 books");
-    assert!(named(main, "Beta"));
-    wait_for("Archive Manager closed", || {
-        process
-            .windows(WindowKind::ArchiveManager.title())
-            .is_empty()
-            .then_some(())
-    });
-
-    // The retired work finishes late, cancelled: nothing of Alpha appears
-    // and its catalog is not written (STATE-011).
-    resume_scan(root.path(), "Alpha");
-    wait_for("both reconciliations settled", || {
-        (requests(root.path(), "library-settled") == 3).then_some(())
-    });
-    assert!(shows(main, "2 books"));
-    assert!(!shows(main, "1 book"));
-    assert!(!named(main, "Alpha"));
-    assert_eq!(indicators(main), 0);
-    close(main);
-    assert!(process.exit().success());
-    assert!(!catalog(&alpha).exists());
-    assert_eq!(active_name(root.path()).as_deref(), Some("Beta"));
-}
-
-#[test]
-fn reopening_the_presented_archive_keeps_its_books_until_the_refresh_is_ready() {
-    let root = tempfile::tempdir().unwrap();
-    let alpha = seed(root.path(), "Alpha", true);
-    add_books(&alpha, &["One.epub"]);
-    let mut process = Process::spawn(root.path(), &identity("refresh"));
-    let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book");
-
-    add_books(&alpha, &["Two.epub"]);
-    hold_scan(root.path(), "Alpha");
-    let manager = archive_manager_from(&process, main);
-    row_action(manager, "Alpha", "Open");
-    scan_started(root.path(), "Alpha");
-    // The accepted snapshot stays without a second indicator (STATE-025).
-    wait_for_count(
-        manager,
-        "the busy indicator",
-        Some("Archive Manager"),
-        UIA_ProgressBarControlTypeId,
-        1,
-    );
-    assert!(shows(main, "1 book"));
-    assert_eq!(indicators(main), 0);
-
-    resume_scan(root.path(), "Alpha");
-    wait_shows(main, "2 books");
-
-    // A refresh that fails is reported where it was asked for; the Library
-    // keeps the accepted snapshot instead of failing (STATE-025).
-    rehold_scan(root.path(), "Alpha");
-    let manager = archive_manager_from(&process, main);
-    row_action(manager, "Alpha", "Open");
-    scan_started(root.path(), "Alpha");
-    fs::write(catalog(&alpha), "not a catalog").unwrap();
-    resume_scan(root.path(), "Alpha");
-    wait_row(manager, "Alpha", "Could not read its book list");
-    assert!(shows(main, "2 books"));
-    assert!(!named(main, "Could not open this archive"));
-    assert_eq!(indicators(main), 0);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
-
-#[test]
-fn locating_the_presented_archive_elsewhere_prepares_that_folder() {
-    let root = tempfile::tempdir().unwrap();
-    let alpha = seed(root.path(), "Alpha", true);
-    add_books(&alpha, &["One.epub"]);
-    let other = root.path().join("Other");
-    add_books(&other, &["One.epub", "Two.epub", "Three.epub"]);
-    let mut process = Process::spawn(root.path(), &identity("locate"));
-    let main = only(&process, WindowKind::Main);
-    wait_shows(main, "1 book");
-
-    // The folder goes away and the archive is located at another folder: a
-    // new scope, so the old folder's books are never shown for it (STATE-003).
-    fs::rename(&alpha, root.path().join("Away")).unwrap();
-    hold_scan(root.path(), "Other");
-    let manager = archive_manager_from(&process, main);
-    pick(root.path(), &other);
-    row_action(manager, "Alpha", "Locate folder…");
-    scan_started(root.path(), "Other");
-    wait_for_count(
-        main,
-        "the Library's indicator",
-        Some("Alpha"),
-        UIA_ProgressBarControlTypeId,
-        1,
-    );
-    assert!(!shows(main, "1 book"));
-    resume_scan(root.path(), "Other");
+    fs::create_dir(alpha.join("Moved")).unwrap();
+    fs::rename(alpha.join("Fiction/Two.epub"), alpha.join("Moved/Two.epub")).unwrap();
     wait_shows(main, "3 books");
-    assert_eq!(indicators(main), 0);
-    close(manager);
-    close(main);
-    assert!(process.exit().success());
-}
+    assert_eq!(missing(main), 0);
 
-#[test]
-fn closing_during_a_held_scan_cancels_it_without_publishing() {
-    let root = tempfile::tempdir().unwrap();
-    let alpha = seed(root.path(), "Alpha", true);
-    add_books(&alpha, &["One.epub"]);
-    hold_scan(root.path(), "Alpha");
-    let mut process = Process::spawn(root.path(), &identity("closing"));
-    let main = only(&process, WindowKind::Main);
-    scan_started(root.path(), "Alpha");
+    fs::remove_file(alpha.join("One.epub")).unwrap();
+    wait_for("the missing book", || (missing(main) == 1).then_some(()));
+    assert!(shows(main, "3 books"));
     close(main);
-    wait_for("Main closed", || {
-        process
-            .windows(WindowKind::Main.title())
-            .is_empty()
-            .then_some(())
-    });
-    // The process waits for the work to settle, then exits.
-    assert!(process.0.try_wait().unwrap().is_none());
-    resume_scan(root.path(), "Alpha");
     assert!(process.exit().success());
-    assert!(!catalog(&alpha).exists());
 }

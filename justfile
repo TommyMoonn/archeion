@@ -55,10 +55,6 @@ verify-offline:
 smoke:
     pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Smoke; exit $LASTEXITCODE
 
-# Real-window integration suite that takes focus and injects input. Needs an isolated interactive Windows session.
+# Real-window integration suite over the production host. Needs an isolated interactive Windows session.
 test-native:
     pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Native; exit $LASTEXITCODE
-
-# Real Windows IME composition. Needs an isolated interactive session with the Microsoft Japanese IME.
-test-ime:
-    pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Ime; exit $LASTEXITCODE

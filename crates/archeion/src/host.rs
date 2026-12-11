@@ -142,13 +142,16 @@ pub(crate) fn run(
                 eprintln!("Archeion preferences initialization failed: {error}");
             }
             cx.update(|cx| {
-                let (appearance, appearance_changes) =
-                    SystemAppearance::observe(read_system, Appearance::system_notified, cx);
+                let (appearance, appearance_changes) = SystemAppearance::observe(
+                    SystemAppearance::read,
+                    Appearance::system_notified,
+                    cx,
+                );
                 let (preferences, store) = match &services {
                     Ok(services) => (&services.preferences, Some(Arc::clone(&services.store))),
                     Err(_) => (&Preferences::default(), None),
                 };
-                SystemAppearance::refresh(read_system, cx);
+                SystemAppearance::refresh(SystemAppearance::read, cx);
                 // Without a reading, follow the default Dark appearance until
                 // the first native notification.
                 let system =
@@ -180,10 +183,6 @@ pub(crate) fn run(
                     _system_appearance: appearance,
                 });
                 start_text_scale(cx);
-                #[cfg(all(test, feature = "native-tests"))]
-                tests::start_appearance_commands(cx);
-                #[cfg(all(test, feature = "native-tests"))]
-                tests::open_icon_specimen(cx);
             });
             match request {
                 Request::Normal => {
@@ -240,15 +239,6 @@ pub(crate) fn run(
     started
         .take()
         .unwrap_or_else(|| Err(io::Error::other("Archeion closed during startup")))
-}
-
-/// The Windows appearance, or controlled values in an isolated test.
-fn read_system() -> io::Result<SystemAppearance> {
-    #[cfg(all(test, feature = "native-tests"))]
-    if let Some(appearance) = tests::system_appearance()? {
-        return Ok(appearance);
-    }
-    SystemAppearance::read()
 }
 
 fn retire_window(cx: &mut App, closed: WindowId) {
@@ -430,13 +420,7 @@ fn open_link(link: AboutLink, window: &mut Window, cx: &mut App) {
             return;
         }
         let result = cx
-            .background_spawn(async move {
-                #[cfg(all(test, feature = "native-tests"))]
-                if tests::wait_for_job("website")? {
-                    return Ok(());
-                }
-                archeion::shell::open_confirmed_http(link.url())
-            })
+            .background_spawn(async move { archeion::shell::open_confirmed_http(link.url()) })
             .await;
         if let Err(error) = &result {
             eprintln!("Could not open {}: {error}", link.url());
@@ -673,7 +657,7 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
                 None
             }
         };
-        SystemAppearance::refresh(read_system, cx);
+        SystemAppearance::refresh(SystemAppearance::read, cx);
         Appearance::attach(window, cx);
         track_native_close(window, cx, geometry);
         cx.new(|cx| HostWindow::new(content, request_window, caption, window, cx))
@@ -835,20 +819,15 @@ fn request_window(kind: WindowKind, window: &mut Window, cx: &mut App) -> bool {
         .deferred_close
         .as_ref()
         .is_some_and(|close| close.window == window.window_handle());
-    let opened = !retiring
+    !retiring
         && open(kind, window.display(cx).map(|display| display.id()), cx)
             .map(Task::detach)
-            .is_some();
-    #[cfg(all(test, feature = "native-tests"))]
-    tests::record_activation(&format!("open-{}", kind.title()));
-    opened
+            .is_some()
 }
 
 /// Commits a change from Settings. One settings write runs at a time, and
 /// Settings shows the saved values once it settles (SET-003).
 fn change_setting(setting: Setting, cx: &mut App) {
-    #[cfg(all(test, feature = "native-tests"))]
-    tests::record_activation("window-setting");
     let host = cx.global::<Host>();
     if host.placement_busy || host.placement_prompt {
         return;
@@ -914,8 +893,6 @@ fn change_setting(setting: Setting, cx: &mut App) {
             project_settings(cx);
             complete_pending_close(cx, saved);
             quit_if_settled(cx);
-            #[cfg(all(test, feature = "native-tests"))]
-            tests::record_placement_write_completion();
         });
     }).detach();
 }
@@ -968,11 +945,7 @@ fn defer_close_for_write(window: AnyWindowHandle, cx: &mut App) {
     {
         return;
     }
-    #[cfg(all(test, feature = "native-tests"))]
-    let wait = tests::close_write_wait(CLOSE_WRITE_WAIT);
-    #[cfg(not(all(test, feature = "native-tests")))]
-    let wait = CLOSE_WRITE_WAIT;
-    let deadline = cx.background_executor().timer(wait);
+    let deadline = cx.background_executor().timer(CLOSE_WRITE_WAIT);
     let task = cx.spawn(async move |cx| {
         deadline.await;
         cx.update(|cx| {
