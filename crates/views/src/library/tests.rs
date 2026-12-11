@@ -242,18 +242,30 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
         "{first:?} in {workspace:?}"
     );
 
-    // Scroll the list, then refresh the same archive.
-    let pitch = bounds(&mut input, "book-1").top() - first.top();
+    // Scroll the list, then identify a book actually visible in the viewport.
+    // A particular row is not guaranteed to be drawn after Page Down: the
+    // viewport, row height and virtualization overscan determine that.
     let list = bounds(&mut input, "library-list-region");
-    input.simulate_click(list.center(), gpui::Modifiers::none());
+    let view = library_view(window, &mut input);
+    let offset =
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).books_scroll.offset());
+    let before = offset(&mut input);
+    input.simulate_click(first.center(), gpui::Modifiers::none());
     crate::tests::press(&mut input, "pagedown");
-    let scrolled = bounds(&mut input, "book-10");
-    assert!(
-        scrolled.top() < first.top() + pitch * 10.,
-        "the list scrolled"
-    );
+    input.run_until_parked();
+    let position = offset(&mut input);
+    assert!(position > before, "Page Down must move the viewport");
+    let (selector, scrolled) = drawn(&mut input, 30)
+        .into_iter()
+        .find_map(|at| {
+            let selector: &'static str = format!("book-{at}").leak();
+            let row = input.debug_bounds(selector)?;
+            (row.top() >= list.top() && row.bottom() <= list.bottom()).then_some((selector, row))
+        })
+        .expect("a scrolled list must contain visible books");
     present(window, &archive, &mut input);
-    assert_eq!(bounds(&mut input, "book-10"), scrolled);
+    assert_eq!(bounds(&mut input, selector), scrolled);
+    assert_eq!(offset(&mut input), position);
     assert_eq!(bounds(&mut input, "library-header"), header);
     assert_eq!(bounds(&mut input, "rescan-library"), rescan);
 
@@ -268,7 +280,8 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
             Freshness::RefreshFailed(problem),
             &mut input,
         );
-        assert_eq!(bounds(&mut input, "book-10"), scrolled);
+        assert_eq!(bounds(&mut input, selector), scrolled);
+        assert_eq!(offset(&mut input), position);
         assert_eq!(bounds(&mut input, "library-header"), header);
         assert_eq!(bounds(&mut input, "rescan-library"), rescan);
     }
@@ -278,6 +291,7 @@ fn snapshot_changes_keep_the_header_and_the_scroll_position(cx: &mut TestAppCont
     add(&other.root, "Only.epub", Some("original.epub"));
     present(window, &other, &mut input);
     assert_eq!(bounds(&mut input, "book-0"), first);
+    assert_eq!(offset(&mut input), px(0.));
     input.run_until_parked();
     assert!(input.debug_bounds("book-1").is_none());
     assert_eq!(bounds(&mut input, "library-header"), header);
@@ -684,6 +698,49 @@ fn library_view(
     window
         .update(input, |host, _, _| host.library().unwrap().clone())
         .unwrap()
+}
+
+/// Ordinary wheel scrolling stays continuous with decorative animations off
+/// (INT-018, INT-024). Drive the real wheel handler and display-frame callback
+/// using the test clock, rather than testing an easing implementation.
+#[gpui::test]
+fn wheel_scroll_glides_with_decorative_animations_disabled(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = many_books(cx, 60, LIST);
+    let region = bounds(&mut input, "library-list-region");
+    let view = library_view(window, &mut input);
+    input.update(|_, cx| cx.set_reduce_motion(false));
+    let offset =
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).books_scroll.offset());
+    let start = offset(&mut input);
+    input.simulate_mouse_move(region.center(), None, gpui::Modifiers::none());
+    input.simulate_event(gpui::ScrollEvent {
+        position: region.center(),
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., -3.)),
+        ..Default::default()
+    });
+    let target = input.update(|_, cx| view.read(cx).books_scroll.destination());
+    assert!(target > start, "the wheel must move the collection");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    input.update(|window, cx| window.simulate_next_frame(cx));
+    input.run_until_parked();
+    let intermediate = offset(&mut input);
+    assert!(
+        intermediate > start && intermediate < target,
+        "wheel motion must pass through intermediate positions, not jump to its destination"
+    );
+    // A bounded simulated clock is a guard against motion that never settles,
+    // not an assertion about a particular easing curve or frame count.
+    for _ in 0..120 {
+        if offset(&mut input) == target {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        input.update(|window, cx| window.simulate_next_frame(cx));
+        input.run_until_parked();
+    }
+    assert_eq!(offset(&mut input), target);
 }
 
 /// A large collection draws only the books in and near the view, in Grid

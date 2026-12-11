@@ -176,6 +176,7 @@ pub struct LibraryView {
     books_scroll: Scroll,
     state_scroll: Scroll,
     covers: covers::Covers,
+    cover_redraw_pending: bool,
     /// The focus and text measurements of the books drawn, by identity.
     items: HashMap<BookId, Item>,
     item_frame: u64,
@@ -272,6 +273,7 @@ impl LibraryView {
             books_scroll: Scroll::default(),
             state_scroll: Scroll::default(),
             covers: covers::Covers::default(),
+            cover_redraw_pending: false,
             items: HashMap::new(),
             item_frame: 0,
             selected: HashSet::new(),
@@ -369,9 +371,9 @@ impl LibraryView {
 
     /// Fills the bounded worker pool from the latest frame, visible covers
     /// first. Each worker reuses its open catalog while work remains.
-    fn read_covers(&mut self, cx: &mut Context<Self>) {
+    fn read_covers(&mut self, window: &Window, cx: &mut Context<Self>) {
         while let Some(first) = self.covers.next() {
-            cx.spawn(async move |view, cx| {
+            cx.spawn_in(window, async move |view, cx| {
                 let mut request = first;
                 let mut catalog = None;
                 loop {
@@ -379,16 +381,29 @@ impl LibraryView {
                         .background_spawn(async move { covers::read(request, catalog) })
                         .await;
                     catalog = open;
-                    let next = view.update(cx, |view, cx| {
-                        if view.covers.finish(loaded) {
-                            cx.notify();
+                    let Ok((next, redraw)) = view.update(cx, |view, _| {
+                        let redraw = view.covers.finish(loaded) && !view.cover_redraw_pending;
+                        if redraw {
+                            view.cover_redraw_pending = true;
                         }
-                        view.covers.next()
-                    });
-                    match next {
-                        Ok(Some(next)) => request = next,
-                        _ => break,
+                        (view.covers.next(), redraw)
+                    }) else {
+                        break;
+                    };
+                    if redraw {
+                        // Several workers can finish between two display frames.
+                        // Publish their images together rather than rebuilding
+                        // the collection separately for each completed cover.
+                        let view = view.clone();
+                        cx.on_next_frame(move |_, cx| {
+                            let _ = view.update(cx, |view, cx| {
+                                view.cover_redraw_pending = false;
+                                cx.notify();
+                            });
+                        });
                     }
+                    let Some(next) = next else { break };
+                    request = next;
                 }
             })
             .detach();
@@ -695,7 +710,7 @@ impl Render for LibraryView {
             cx.drop_image(image, Some(window));
         }
         if self.covers.idle_with_work() {
-            self.read_covers(cx);
+            self.read_covers(window, cx);
         }
         div()
             .id("library")

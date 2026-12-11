@@ -62,7 +62,9 @@ struct Bar {
     line: Cell<Pixels>,
     motion: Cell<Option<WheelMotion>>,
     frame_pending: Cell<bool>,
-    animate: Cell<bool>,
+    /// Last presented position, synchronized after native layout and explicit jumps.
+    shown: Cell<Pixels>,
+    owner: Cell<Option<gpui::EntityId>>,
 }
 
 /// A single accumulated wheel destination. Pixel input, scrollbar drags and
@@ -105,9 +107,11 @@ impl WheelMotion {
             .as_secs_f32();
         let remaining = self.target - current;
         // Like Sonora’s shared glide, approach the destination using elapsed
-        // time rather than a fixed distance per frame. End exactly at
+        // time rather than a fixed distance per frame. Limit catch-up after
+        // a missed frame so the viewport does not lurch toward the target. End exactly at
         // the destination rather than scheduling subpixel tail frames.
-        let next = self.target - remaining * (-elapsed / 0.040).exp();
+        let ease = 1. - (1.0_f32 - 0.12).powf(elapsed * 180.);
+        let next = current + remaining * ease;
         if (self.target - next).abs() <= px(0.5) || (elapsed > 0. && next == current) {
             self.target
         } else {
@@ -132,6 +136,7 @@ impl Scroll {
     fn set_position(&self, y: Pixels) -> bool {
         let offset = self.handle.offset();
         let y = y.clamp(-self.handle.max_offset().y, Pixels::ZERO);
+        self.bar.shown.set(y);
         if y == offset.y {
             return false;
         }
@@ -163,7 +168,7 @@ impl Scroll {
             motion.target = motion
                 .target
                 .clamp(-scroll.handle.max_offset().y, Pixels::ZERO);
-            let next = if scroll.bar.animate.get() && !cx.reduce_motion() {
+            let next = if !cx.reduce_motion() {
                 motion.step(current, now)
             } else {
                 motion.target
@@ -213,8 +218,9 @@ impl Scroll {
     pub fn scroll_to(&self, offset: Pixels) {
         self.bar.motion.set(None);
         let current = self.handle.offset();
-        self.handle
-            .set_offset(point(current.x, -offset.max(Pixels::ZERO)));
+        let y = -offset.max(Pixels::ZERO);
+        self.bar.shown.set(y);
+        self.handle.set_offset(point(current.x, y));
     }
 }
 
@@ -299,7 +305,7 @@ fn scrollable(
     let active = if c.contrast { c.selected } else { c.box_line };
     let enter = (scroll.clone(), modality.reveals());
     let wheel = scroll.clone();
-    let animate = theme.animate;
+    let sync = scroll.clone();
     let leave = (scroll.clone(), modality.reveals());
     let measured = scroll.clone();
     let painted = (scroll.clone(), modality.clone());
@@ -308,18 +314,21 @@ fn scrollable(
         .track_scroll(&scroll.handle)
         // Horizontal wheel input would otherwise move the content vertically.
         .restrict_scroll_to_axis()
+        // GPUI applies its native scroll listener before this bubble listener.
+        // As in Apollo and Sonora, replace that provisional position with a
+        // frame-clocked glide for discrete wheel input only.
+        .on_scroll(move |event, window, cx| scroll_wheel(&wheel, event, window, cx))
         .scrollbar_width(match placement {
             Placement::Gutter => GUTTER,
             Placement::Overlay => gpui::rems(0.),
         })
         .child(
             canvas(
-                move |_, window, _| {
+                move |_, _, _| {
                     let (scroll, reveals) = &enter;
                     reveals.borrow_mut().open.push(scroll.key());
-                    window.insert_hitbox(scroll.handle.bounds(), HitboxBehavior::Normal)
                 },
-                move |_, region, window, _| listen_for_wheel(&wheel, region, animate, window),
+                move |_, _, window, _| sync_wheel(&sync, window),
             )
             .absolute()
             .size_0(),
@@ -438,51 +447,72 @@ fn reveal(viewport: Bounds<Pixels>, target: Bounds<Pixels>) -> Pixels {
     }
 }
 
-/// Moves the region under the pointer by wheel and touchpad input.
-///
-/// It listens before the region's content is drawn, so it runs after the
-/// listeners of nested regions and before the region's own, which it
-/// replaces when it moves the content.
-fn listen_for_wheel(scroll: &Scroll, region: Hitbox, animate: bool, window: &mut Window) {
+/// Synchronize after layout, like Apollo's native scroll surface. A native
+/// clamp or focus reveal takes precedence over an outstanding wheel target.
+fn sync_wheel(scroll: &Scroll, window: &mut Window) {
     scroll.bar.line.set(window.line_height());
-    let owner = window.current_view();
-    scroll.bar.animate.set(animate);
-    if scroll.bar.motion.get().is_some() {
-        scroll.schedule_frame(owner, window);
+    scroll.bar.owner.set(Some(window.current_view()));
+    let position = scroll.handle.offset().y;
+    if scroll.bar.shown.replace(position) != position {
+        scroll.bar.motion.set(None);
     }
-    let wheel = scroll.clone();
-    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-        if !phase.bubble() || !region.should_handle_scroll(window) {
-            return;
-        }
-        let distance = wheel_distance(event.delta, wheel.bar.line.get(), page(&wheel));
-        if distance == Pixels::ZERO {
-            return;
-        }
-        if animate && !cx.reduce_motion() && matches!(event.delta, ScrollDelta::Lines(_)) {
-            let current = wheel.handle.offset().y;
-            let pending = wheel.bar.motion.get();
-            let motion = WheelMotion::retarget(
-                current,
-                pending,
-                distance,
-                wheel.handle.max_offset().y,
-                cx.background_executor().now(),
-            );
-            wheel.bar.motion.set(motion);
-            if motion.is_none() {
-                if pending.is_some_and(|motion| motion.shown == current) {
-                    cx.stop_propagation();
-                }
-                return;
-            }
-            wheel.schedule_frame(owner, window);
-            cx.stop_propagation();
-        } else if wheel.move_by(distance) {
+}
+
+/// The native scroll listener has already applied the event. Retain precise
+/// platform movement, but turn wheel lines into an accumulated destination
+/// before the next frame can paint the provisional offset.
+fn scroll_wheel(scroll: &Scroll, event: &ScrollEvent, window: &mut Window, cx: &mut gpui::App) {
+    let Some(owner) = scroll.bar.owner.get() else {
+        return;
+    };
+    let before = scroll.bar.shown.get();
+    let landed = scroll.handle.offset().y;
+    let native_delta = landed - before;
+    let max = scroll.handle.max_offset().y;
+    if event.delta.precise() {
+        // Respect native axis filtering and touchpad momentum. Cancel any
+        // outstanding wheel glide, including a zero-delta gesture start.
+        scroll.bar.motion.set(None);
+        let position = landed.clamp(-max, Pixels::ZERO);
+        scroll.set_position(position);
+        if position != before {
             cx.stop_propagation();
             cx.notify(owner);
         }
-    });
+        return;
+    }
+    if native_delta == Pixels::ZERO {
+        return;
+    }
+    let distance = wheel_distance(event.delta, scroll.bar.line.get(), page(scroll));
+    scroll.set_position(before);
+    if distance == Pixels::ZERO {
+        return;
+    }
+    if cx.reduce_motion() {
+        if scroll.move_by(distance) {
+            cx.stop_propagation();
+            cx.notify(owner);
+        }
+        return;
+    }
+    let current = scroll.handle.offset().y;
+    let pending = scroll.bar.motion.get();
+    let motion = WheelMotion::retarget(
+        current,
+        pending,
+        distance,
+        max,
+        cx.background_executor().now(),
+    );
+    scroll.bar.motion.set(motion);
+    if motion.is_some() {
+        scroll.schedule_frame(owner, window);
+        cx.stop_propagation();
+    } else if pending.is_some_and(|motion| motion.shown == current) {
+        // An opposing notch may cancel a glide exactly at its current position.
+        cx.stop_propagation();
+    }
 }
 
 /// Paints the scrollbar in `bar` and listens for the presses and drags on

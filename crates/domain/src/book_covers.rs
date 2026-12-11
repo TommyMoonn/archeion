@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
 pub use crate::cover_thumbnail::{COVER_HEIGHT, COVER_WIDTH};
 use crate::cover_thumbnail::{decode_cached, encode_cached, png_bytes};
@@ -178,20 +178,25 @@ fn thumbnail(bytes: &[u8]) -> Option<DynamicImage> {
             ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::Gif | ImageFormat::WebP
         )
     })?;
-    let reader = || {
-        let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(MAX_DIMENSION);
-        limits.max_image_height = Some(MAX_DIMENSION);
-        limits.max_alloc = Some(MAX_DECODE_ALLOC);
-        reader.limits(limits);
-        reader
-    };
-    let (width, height) = reader().into_dimensions().ok()?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits.clone());
+    // Inspect and decode with the same decoder. Previously into_dimensions
+    // constructed one decoder and decode constructed another, repeating
+    // format initialization for every cold cover.
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
         return None;
     }
-    let mut image = reader().decode().ok()?;
+    // Preserve ImageReader::decode's allocation accounting when taking
+    // ownership of its decoder directly.
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
     if width > COVER_WIDTH || height > COVER_HEIGHT {
         image = image.thumbnail(COVER_WIDTH, COVER_HEIGHT);
     }

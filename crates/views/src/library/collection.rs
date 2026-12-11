@@ -335,8 +335,15 @@ impl LibraryView {
                 .iter()
                 .map(|&at| &books.index.books()[at]),
         );
-        // Read the next viewport's artwork without creating or measuring
-        // offscreen cards. Follow an active glide's destination first.
+        // Read artwork without creating or measuring offscreen cards. A
+        // large wheel burst can move the destination beyond the next viewport:
+        // queue its landing viewport before the ordinary directional lookahead.
+        let destination_rows = layout.drawn(count, destination, viewport);
+        for row in destination_rows.clone().filter(|row| !drawn.contains(row)) {
+            for &at in &positions[row * layout.columns..((row + 1) * layout.columns).min(count)] {
+                self.covers.prefetch(&books.index.books()[at]);
+            }
+        }
         let ahead = if backwards {
             layout.row_at((offset - viewport).max(Pixels::ZERO))..drawn.start
         } else {
@@ -344,10 +351,8 @@ impl LibraryView {
         };
         let start = ahead.start.min(layout.rows(count));
         let end = ahead.end.min(layout.rows(count));
-        if start < end {
-            for &at in
-                &positions[(start * layout.columns).min(count)..(end * layout.columns).min(count)]
-            {
+        for row in (start..end).filter(|row| !destination_rows.contains(row)) {
+            for &at in &positions[row * layout.columns..((row + 1) * layout.columns).min(count)] {
                 self.covers.prefetch(&books.index.books()[at]);
             }
         }
@@ -360,9 +365,6 @@ impl LibraryView {
             .flex()
             .flex_col()
             .gap(layout.gap.height)
-            .when(layout.mode == BookView::List && drawn.start == 0, |list| {
-                list.border_t(ui::layout::BORDER).border_color(c.divider)
-            })
             .children(rows.into_iter().map(|row| {
                 div()
                     .flex()
@@ -379,6 +381,23 @@ impl LibraryView {
             .w_full()
             .h(layout.extent(count))
             .child(block)
+            // Keep the leading divider out of row layout. Adding a border
+            // to the first virtual block shifted every row when overscan
+            // crossed from row zero to row one.
+            .when(
+                layout.mode == BookView::List && drawn.start == 0,
+                |content| {
+                    content.child(
+                        div()
+                            .absolute()
+                            .left(inset)
+                            .top(layout.top)
+                            .w(layout.span())
+                            .h(ui::layout::BORDER)
+                            .bg(c.divider),
+                    )
+                },
+            )
             .children(away);
         ui::scroll_area(
             div()
