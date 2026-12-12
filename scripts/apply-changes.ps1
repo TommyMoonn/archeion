@@ -497,6 +497,8 @@ try {
         $targetParent = Split-Path $operation.TargetPath -Parent
         New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
         Copy-Item -LiteralPath $operation.SourcePath -Destination $operation.TargetPath -Force
+        # Cargo uses source modification times to invalidate cached builds.
+        [System.IO.File]::SetLastWriteTimeUtc($operation.TargetPath, [DateTime]::UtcNow)
         $copiedCount++
         Write-CliStatus -Label "COPY" -Message $operation.RelativePath -Tone 'Important'
     }

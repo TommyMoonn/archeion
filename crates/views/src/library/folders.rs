@@ -669,6 +669,12 @@ fn folder_item(
     window: &Window,
 ) -> gpui::Stateful<gpui::Div> {
     let c = &theme.colors;
+    // Match the legacy folder-card tint over the workspace, not the recessed panel.
+    let (card_fill, card_line) = if c.contrast {
+        (c.panel, c.line)
+    } else {
+        (c.text_strong.opacity(0.018), c.divider)
+    };
     let count = if folder.complete {
         counted(folder.book_count)
     } else {
@@ -767,8 +773,8 @@ fn folder_item(
             .px(rems(12. / 16.))
             .rounded(ui::layout::radius::CARD)
             .border(ui::layout::BORDER)
-            .border_color(c.line)
-            .bg(c.panel)
+            .border_color(card_line)
+            .bg(card_fill)
             .hover({
                 let fill = c.hover;
                 move |style| style.bg(fill)
@@ -791,8 +797,8 @@ fn folder_item(
             .p(rems(inset / 16.))
             .rounded(ui::layout::radius::CARD)
             .border(ui::layout::BORDER)
-            .border_color(c.line)
-            .bg(c.panel)
+            .border_color(card_line)
+            .bg(card_fill)
             .child(
                 div()
                     .flex()

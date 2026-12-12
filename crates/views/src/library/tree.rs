@@ -2,6 +2,7 @@
 //! or identity guesses take place here.
 use super::*;
 use domain::book_query::FolderIndex;
+use gpui::{Bounds, ClickEvent, canvas};
 
 #[derive(Debug, Default)]
 pub(super) struct Navigation {
@@ -167,28 +168,6 @@ impl LibraryView {
         }
         self.request_books(cx);
         cx.notify();
-    }
-
-    /// Row activation opens the folder and reveals its immediate children.
-    /// A second activation of the current branch toggles without requerying.
-    fn activate_tree_folder(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let has_children = self.folder_index().is_some_and(|index| {
-            !index
-                .children(path, self.presentation.folder_sort)
-                .is_empty()
-        });
-        if self.destination == Collection::Folders
-            && self.folder_navigation.current.as_deref() == Some(path)
-        {
-            if has_children {
-                self.toggle_folder(path, window, cx);
-            }
-            return;
-        }
-        if has_children {
-            self.folder_navigation.expanded.insert(path.to_path_buf());
-        }
-        self.open_folder(Some(path.to_path_buf()), window, cx);
     }
 
     pub(super) fn open_parent_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -550,12 +529,16 @@ impl LibraryView {
                 IconRole::Folder
             };
             let indentation = depth.min(5) as f32 * 11.;
-            let disclosure = div()
+            let mut disclosure = div()
+                .debug_selector({
+                    let path = folder.display_path.clone();
+                    move || format!("tree-disclosure:{path}")
+                })
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .w(rems(28. / 16.))
+                .w(rems(20. / 16.))
                 .self_stretch()
                 .child(
                     ui::icon(IconRole::Next, theme)
@@ -566,6 +549,22 @@ impl LibraryView {
                         ))),
                 );
             let row = if active {
+                // Measure the existing disclosure slot, not a second button.
+                // The one row handler owns both pointer actions and focus.
+                let hit = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+                let measure = Rc::clone(&hit);
+                disclosure = disclosure.relative().child(
+                    canvas(
+                        move |bounds, _, _| measure.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    // Include the existing gap, without moving the folder glyph.
+                    .w(rems(24. / 16.))
+                    .h_full(),
+                );
                 let item = self
                     .folder_tree
                     .items
@@ -579,31 +578,6 @@ impl LibraryView {
                 let open_path = path.clone();
                 let keyboard = view.clone();
                 let key_path = path.clone();
-                let toggle = view.clone();
-                let target = path.clone();
-                let focus = item.focus.clone();
-                let hover = c.pressed;
-                let disclosure = disclosure
-                    .id("folder-tree-chevron")
-                    .debug_selector({
-                        let path = folder.display_path.clone();
-                        move || format!("tree-disclosure:{path}")
-                    })
-                    .rounded(ui::layout::radius::CONTROL)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                        cx.stop_propagation();
-                        window.focus(&focus, cx);
-                        window.prevent_default();
-                    })
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        let _ = toggle.update(cx, |view, cx| {
-                            view.toggle_folder(&target, window, cx);
-                        });
-                    })
-                    .into_any_element();
                 let mut row = ui::nav_item_with_extent(
                     Control {
                         id: "folder-tree-select",
@@ -615,14 +589,33 @@ impl LibraryView {
                     icon,
                     current,
                     &item.name,
-                    disclosure,
+                    disclosure.into_any_element(),
                     path == tab_path,
                     theme,
                     &self.modality,
                     window,
-                    move |window, cx| {
+                    move |event, window, cx| {
+                        let in_disclosure =
+                            |position| hit.get().is_some_and(|bounds| bounds.contains(&position));
+                        let toggle = match event {
+                            ClickEvent::Mouse(mouse) => {
+                                let started = in_disclosure(mouse.down.position);
+                                let ended = in_disclosure(mouse.up.position);
+                                // Crossing between actions is not an activation.
+                                if started != ended {
+                                    return;
+                                }
+                                ended
+                            }
+                            ClickEvent::Touch(touch) => in_disclosure(touch.position),
+                            ClickEvent::Keyboard(_) => false,
+                        };
                         let _ = open.update(cx, |view, cx| {
-                            view.activate_tree_folder(&open_path, window, cx)
+                            if toggle {
+                                view.toggle_folder(&open_path, window, cx);
+                            } else {
+                                view.open_folder(Some(open_path.clone()), window, cx);
+                            }
                         });
                     },
                 )

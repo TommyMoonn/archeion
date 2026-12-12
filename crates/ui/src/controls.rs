@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, AnyElement, App, CursorStyle, Div, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Toggled, Window,
+    AccessibleAction, AnyElement, App, ClickEvent, CursorStyle, Div, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Role, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Toggled, Window,
     accesskit::{self, Live},
     canvas, div, fill,
     prelude::FluentBuilder,
@@ -617,11 +617,23 @@ pub fn nav_item(
     open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     nav_item_inner(
-        control, icon, current, show_label, None, None, true, theme, modality, window, open,
+        control,
+        icon,
+        current,
+        show_label,
+        None,
+        None,
+        true,
+        theme,
+        modality,
+        window,
+        move |_, window, cx| open(window, cx),
     )
 }
 
 /// Labelled navigation with a hint only when its measured text is clipped.
+/// The row owns the click event, allowing a leading region to have a distinct
+/// pointer action without creating a nested focus or activation target.
 #[allow(clippy::too_many_arguments)]
 pub fn nav_item_with_extent(
     control: Control,
@@ -633,7 +645,7 @@ pub fn nav_item_with_extent(
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
-    open: impl Fn(&mut Window, &mut App) + 'static,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     nav_item_inner(
         control,
@@ -662,7 +674,7 @@ fn nav_item_inner(
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
-    open: impl Fn(&mut Window, &mut App) + 'static,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let id = control.id;
     let label = control.label.clone();
@@ -692,7 +704,7 @@ fn nav_item_inner(
         },
     );
     nav_item_content(
-        activatable(base, look, Ring::Inside, theme, open),
+        activatable_with_event(base, look, Ring::Inside, theme, open),
         id,
         label,
         icon,
@@ -1203,6 +1215,18 @@ pub(crate) fn activatable(
     theme: &Theme,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    activatable_with_event(base, look, ring, theme, move |_, window, cx| {
+        activate(window, cx)
+    })
+}
+
+fn activatable_with_event(
+    base: Base,
+    look: Look,
+    ring: Ring,
+    theme: &Theme,
+    activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let c = &theme.colors;
     let Base {
         element,
@@ -1265,14 +1289,16 @@ pub(crate) fn activatable(
                 .border_color(pressed.line)
                 .text_color(pressed.text)
         })
-        .on_click(move |_, window, cx| {
+        .on_click(move |event, window, cx| {
             // A nested control's activation is its own, never its row's.
             cx.stop_propagation();
-            click(window, cx)
+            click(event, window, cx)
         })
         .on_a11y_action(
             AccessibleAction::Click,
-            modality.guard(&focus, move |_, window, cx| activate(window, cx)),
+            modality.guard(&focus, move |_, window, cx| {
+                activate(&ClickEvent::default(), window, cx)
+            }),
         )
 }
 
