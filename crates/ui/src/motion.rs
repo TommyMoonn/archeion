@@ -85,7 +85,7 @@ impl Tween {
 
 /// The shared standard easing, a cubic ease-out: quick to respond, gentle
 /// to settle.
-fn ease(progress: f32) -> f32 {
+pub(crate) fn ease(progress: f32) -> f32 {
     1. - (1. - progress).powi(3)
 }
 

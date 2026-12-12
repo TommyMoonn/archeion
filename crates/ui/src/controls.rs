@@ -176,11 +176,11 @@ pub fn icon_button(
 }
 
 /// A quiet inline action with a leading icon and a bounded text label.
-/// Its full accessible name and tooltip include the label even when the
-/// available width requires truncation (LAY-016, A11Y-019).
+/// Keep the accessible name intact and offer a tooltip only for clipped text
+/// or an unavailable action.
 pub fn compact_icon_label_button(
     control: Control,
-    label: SharedString,
+    label: (SharedString, &crate::Extent),
     role: IconRole,
     theme: &Theme,
     modality: &FocusModality,
@@ -201,7 +201,7 @@ pub fn compact_icon_label_button(
 fn icon_action(
     control: Control,
     role: IconRole,
-    label: Option<SharedString>,
+    label: Option<(SharedString, &crate::Extent)>,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
@@ -210,6 +210,17 @@ fn icon_action(
     let c = &theme.colors;
     let unavailable = control.availability.reason().is_some();
     let labelled = label.is_some();
+    let style = crate::TypeStyle {
+        weight: gpui::FontWeight::MEDIUM,
+        ..TypeRole::Meta.style()
+    };
+    let hint = match &label {
+        None => Hint::Name,
+        Some((text, extent)) if extent.clips(text, style, theme, window) => {
+            Hint::Clipped(vec![text.clone()])
+        }
+        Some(_) => Hint::Reason,
+    };
     // Labelled shell actions use the quiet archive-switcher treatment.
     let (hover, pressed, line) = if labelled && !c.contrast {
         (c.chrome_hover, c.chrome_hover, c.line)
@@ -228,7 +239,7 @@ fn icon_action(
     let button = interactive(
         control,
         Role::Button,
-        Hint::Name,
+        hint,
         look,
         Ring::Outside,
         theme,
@@ -237,13 +248,12 @@ fn icon_action(
         activate,
     );
     let glyph = glyph(role, look, unavailable, theme);
-    if let Some(label) = label {
+    if let Some((label, extent)) = label {
         button
             .min_w_0()
             .gap(reference(7.))
             .px_2()
-            .typography(TypeRole::Meta.style(), theme)
-            .font_weight(gpui::FontWeight::MEDIUM)
+            .typography(style, theme)
             .child(
                 div()
                     .flex()
@@ -254,11 +264,13 @@ fn icon_action(
                     .child(glyph.size(ControlSize::Compact.glyph())),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(gpui::Text::new_inaccessible(label)),
+                extent.track(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(gpui::Text::new_inaccessible(label)),
+                ),
             )
     } else {
         button.child(glyph)
