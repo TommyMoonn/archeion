@@ -255,7 +255,8 @@ fn a_failed_refresh_keeps_the_snapshot_and_reports_it_until_one_succeeds(cx: &mu
     let root = tempfile::tempdir().unwrap();
     let active = archive(cx, root.path());
     add_book(&active.root, "One.epub");
-    main_window(cx, &active);
+    let main = main_window(cx, &active);
+    gpui::VisualTestContext::from_window(main.into(), cx).simulate_accessibility_activation();
     cx.update(sync);
     cx.run_until_parked();
     let accepted = ready(archives(cx).0);
@@ -274,11 +275,31 @@ fn a_failed_refresh_keeps_the_snapshot_and_reports_it_until_one_succeeds(cx: &mu
     assert_eq!(freshness, Freshness::RefreshFailed(LibraryProblem::Folder));
 
     fs::rename(&away, &active.root).unwrap();
-    let retried = cx.update(|cx| reconcile_again(&active, cx).unwrap());
+    add_book(&active.root, "Two.epub");
+    let retried = main
+        .update(cx, |_, window, cx| {
+            rescan(window, cx);
+            let archives = &cx.global::<Host>().services.as_ref().unwrap().archives;
+            assert_eq!(super::freshness(archives), Freshness::Refreshing);
+            assert!(Arc::ptr_eq(&ready(archives.library.clone()), &accepted));
+            let joined = reconcile(&active, cx);
+            rescan(window, cx);
+            joined
+        })
+        .unwrap();
+    // Draw after the toolbar releases Main, before the executor can
+    // deliver the scan. A synchronous publish would miss this window.
+    cx.update_window(main.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Wait for the archive scan to finish"));
+    })
+    .unwrap();
     cx.run_until_parked();
-    assert!(retried.try_recv().unwrap().is_ok());
+    let retried = retried.try_recv().unwrap().unwrap();
     let (library, freshness) = archives(cx);
-    assert_eq!(ready(library).present.len(), 1);
+    assert!(Arc::ptr_eq(&ready(library), &retried));
+    assert_eq!(retried.present.len(), 2);
     assert_eq!(freshness, Freshness::Current);
 }
 

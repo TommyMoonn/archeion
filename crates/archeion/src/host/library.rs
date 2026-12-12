@@ -256,6 +256,12 @@ fn publish_presentation(cx: &mut App) {
 /// (ARC-013, STATE-037). A failed refresh says more than a stopped watch,
 /// which usually accompanies it.
 pub(super) fn freshness(archives: &super::archives::Archives) -> Freshness {
+    if matches!(archives.library, Library::Ready(_))
+        && let Some(active) = &archives.active
+        && archives.scans.running(&Scope::of(active))
+    {
+        return Freshness::Refreshing;
+    }
     match archives.refresh_failed {
         Some(problem) => Freshness::RefreshFailed(problem),
         None if paused(archives) => Freshness::Paused,
@@ -272,6 +278,10 @@ fn paused(archives: &super::archives::Archives) -> bool {
 }
 
 impl Scans {
+    fn running(&self, scope: &Scope) -> bool {
+        self.0.iter().any(|scan| scan.current(scope))
+    }
+
     /// Cancels every reconciliation, as when Archeion exits.
     pub(super) fn cancel_all(&self) {
         for scan in &self.0 {
@@ -343,7 +353,7 @@ pub(super) fn sync(cx: &mut App) {
         refresh(scope, None, cx);
         return;
     }
-    if archives.scans.0.iter().any(|scan| scan.current(&scope)) {
+    if archives.scans.running(&scope) {
         return;
     }
     // A snapshot that is not watched may be out of date: refresh it as the
@@ -421,9 +431,14 @@ pub(super) fn rescan(_: &mut gpui::Window, cx: &mut App) {
     let Some(active) = archives.active.clone() else {
         return;
     };
+    // A manual request can use the result already on its way. Only a
+    // reported change needs a scan guaranteed to start after that change.
+    if !matches!(archives.library, Library::Ready(_)) || archives.scans.running(&Scope::of(&active))
+    {
+        return;
+    }
     if paused(archives) {
         archives.watching = None;
-        publish_active(cx);
     }
     // The user sees the outcome in the Library, not through the request.
     let _ = reconcile_again(&active, cx);
@@ -475,6 +490,13 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
     });
     // The process waits for the catalog to settle before it exits.
     host.archive_work += 1;
+    if matches!(services.archives.library, Library::Ready(_))
+        && services.archives.active.as_ref().map(Scope::of).as_ref() == Some(&scope)
+    {
+        // A toolbar action already borrows Main. Publish once that window
+        // is available again, reading the then-current scope.
+        cx.defer(publish_active);
+    }
     let root = scope.root.clone();
     let work = cx.background_spawn({
         let cancel = Arc::clone(&cancel);

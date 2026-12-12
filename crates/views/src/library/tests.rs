@@ -105,6 +105,10 @@ const LIST: Presentation = Presentation {
     ..GRID
 };
 
+#[derive(Default)]
+struct Rescans(usize);
+impl Global for Rescans {}
+
 const ACTIONS: LibraryActions = LibraryActions {
     resize_sidebar: |width, cx| cx.global_mut::<Widths>().0.push(width),
     open: |kind, _, cx| {
@@ -112,7 +116,7 @@ const ACTIONS: LibraryActions = LibraryActions {
         true
     },
     retry: |_, _| {},
-    rescan: |_, _| {},
+    rescan: |_, cx| cx.global_mut::<Rescans>().0 += 1,
     choose_view: |view, cx| cx.global_mut::<Chosen>().0.push(view),
 };
 
@@ -153,6 +157,7 @@ fn presented_library(
     crate::tests::prepare(cx);
     cx.set_global(Opened::default());
     cx.set_global(Chosen::default());
+    cx.set_global(Rescans::default());
     cx.set_global(Widths::default());
     let window = cx.add_window(|window, cx| {
         HostWindow::new(
@@ -1486,6 +1491,56 @@ fn click(input: &mut VisualTestContext, selector: &'static str) {
     let target = bounds(input, selector);
     input.simulate_click(target.center(), gpui::Modifiers::none());
     input.run_until_parked();
+}
+
+#[gpui::test]
+fn rescan_requires_confirmation_for_the_current_archive(cx: &mut TestAppContext) {
+    let (root, window, mut input) = many_books(cx, 2, GRID);
+    click(&mut input, "rescan-library");
+    crate::tests::press(&mut input, "escape");
+    cx.read_global(|calls: &Rescans, _| assert_eq!(calls.0, 0));
+    click(&mut input, "rescan-library");
+    crate::tests::press(&mut input, "enter");
+    cx.read_global(|calls: &Rescans, _| assert_eq!(calls.0, 1));
+
+    click(&mut input, "rescan-library");
+    let beta = named_archive(root.path(), "Beta");
+    let ready = Library::Ready(reconcile(&beta.root));
+    let publish = |input: &mut VisualTestContext, freshness| {
+        window
+            .update(input, |host, window, cx| {
+                host.set_archive(Some((beta.clone(), ready.clone())), freshness, window, cx);
+            })
+            .unwrap();
+        input.run_until_parked();
+    };
+    input.simulate_accessibility_activation();
+    let dialog_open = |input: &mut VisualTestContext| {
+        input.update(|window, _| {
+            window
+                .debug_a11y_tree_json()
+                .unwrap()
+                .contains("Rescan archive?")
+        })
+    };
+    publish(&mut input, Freshness::Current);
+    assert!(!dialog_open(&mut input));
+
+    publish(&mut input, Freshness::Refreshing);
+    click(&mut input, "rescan-library");
+    assert!(!dialog_open(&mut input));
+
+    publish(&mut input, Freshness::Current);
+    click(&mut input, "rescan-library");
+    assert!(dialog_open(&mut input));
+    let confirm = input.update(|window, cx| window.focused(cx).unwrap());
+    publish(&mut input, Freshness::Refreshing);
+    crate::tests::press(&mut input, "escape enter");
+    assert!(input.update(|window, _| confirm.is_focused(window)));
+    cx.read_global(|calls: &Rescans, _| assert_eq!(calls.0, 1));
+    publish(&mut input, Freshness::Current);
+    crate::tests::press(&mut input, "enter");
+    cx.read_global(|calls: &Rescans, _| assert_eq!(calls.0, 2));
 }
 
 /// Each destination returns to the book that was first in view, even after

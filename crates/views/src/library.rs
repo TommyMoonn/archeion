@@ -73,6 +73,8 @@ pub enum LibraryProblem {
 pub enum Freshness {
     #[default]
     Current,
+    /// A scan is running while the accepted snapshot stays usable.
+    Refreshing,
     /// Live refresh stopped; changes made outside Archeion appear only
     /// after a rescan (ARC-013).
     Paused,
@@ -224,6 +226,7 @@ pub struct LibraryView {
     sidebar: sidebar::Sidebar,
     presented: Option<Presented>,
     freshness: Freshness,
+    confirming_rescan: bool,
     presentation: Presentation,
     actions: LibraryActions,
     modality: FocusModality,
@@ -280,6 +283,10 @@ struct Focus {
     about: FocusHandle,
     settings: FocusHandle,
     rescan: FocusHandle,
+    refresh_status: FocusHandle,
+    dialog: FocusHandle,
+    cancel: FocusHandle,
+    confirm: FocusHandle,
     retry: FocusHandle,
     /// Open Archive Manager when no archive is open.
     manage: FocusHandle,
@@ -309,6 +316,10 @@ impl LibraryView {
             about: stop(),
             settings: stop(),
             rescan: stop(),
+            refresh_status: cx.focus_handle(),
+            dialog: cx.focus_handle(),
+            cancel: stop(),
+            confirm: stop(),
             retry: stop(),
             manage: stop(),
             clear_search: stop(),
@@ -346,6 +357,7 @@ impl LibraryView {
             sidebar: sidebar::Sidebar::default(),
             presented: None,
             freshness,
+            confirming_rescan: false,
             presentation,
             actions,
             modality: modality.clone(),
@@ -401,6 +413,9 @@ impl LibraryView {
             (None, None) => true,
             _ => false,
         };
+        if !same_folder || !matches!(archive, Some((_, Library::Ready(_)))) {
+            self.confirming_rescan = false;
+        }
         self.freshness = freshness;
         if !unchanged {
             self.books.cancel();
@@ -1032,6 +1047,9 @@ impl Render for LibraryView {
             .bg(theme.colors.canvas)
             .child(sidebar)
             .child(workspace)
+            .when(self.confirming_rescan, |root| {
+                root.child(self.rescan_dialog(&theme, window, cx))
+            })
     }
 }
 
@@ -1073,8 +1091,92 @@ fn page_padding(window: &Window, density: ui::Density) -> (Pixels, Pixels) {
 }
 /// The control row under the title, which holds the count.
 const CONTROL_ROW: Pixels = px(48.);
+const SCAN_BUSY: &str = "Wait for the archive scan to finish.";
 
 impl LibraryView {
+    fn rescan_dialog(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let busy = self.freshness == Freshness::Refreshing;
+        let respond = |confirm: bool| {
+            let view = cx.entity().downgrade();
+            move |window: &mut Window, cx: &mut App| {
+                let action = view.update(cx, |view, cx| {
+                    let open = std::mem::take(&mut view.confirming_rescan);
+                    cx.notify();
+                    (open && confirm).then_some(view.actions.rescan)
+                });
+                if let Ok(Some(rescan)) = action {
+                    rescan(window, cx);
+                }
+            }
+        };
+        let button = |id, label: &'static str, focus, variant, confirm| {
+            ui::button(
+                Control {
+                    id,
+                    label: label.into(),
+                    description: None,
+                    focus,
+                    availability: if busy {
+                        Availability::Unavailable(SCAN_BUSY)
+                    } else {
+                        Availability::Available
+                    },
+                },
+                variant,
+                theme,
+                &self.modality,
+                window,
+                respond(confirm),
+            )
+            .into_any_element()
+        };
+        ui::dialog(
+            ui::Dialog {
+                id: "rescan-dialog",
+                title: "Rescan archive?".into(),
+                description: Some(
+                    "This refreshes book and missing-file records. EPUB files are not changed."
+                        .into(),
+                ),
+                focus: &self.focus.dialog,
+                initial: &self.focus.confirm,
+                fallback: &self.focus.owner,
+                dismiss: if busy {
+                    ui::Dismiss::Unavailable(SCAN_BUSY)
+                } else {
+                    ui::Dismiss::Cancel(Rc::new(respond(false)))
+                },
+            },
+            div(),
+            vec![
+                button(
+                    "cancel-rescan",
+                    "Cancel",
+                    &self.focus.cancel,
+                    ButtonVariant::Secondary,
+                    false,
+                ),
+                button(
+                    "confirm-rescan",
+                    "Rescan archive",
+                    &self.focus.confirm,
+                    ButtonVariant::Primary,
+                    true,
+                ),
+            ],
+            theme,
+            &self.modality,
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
+
     /// The current destination: its header with the search, the actions and
     /// the count, then the list or the state that stands in for it. The
     /// header keeps its geometry in every state and for every query
@@ -1108,7 +1210,7 @@ impl LibraryView {
         });
         let freshness = match self.freshness {
             _ if ready.is_none() => None,
-            Freshness::Current => None,
+            Freshness::Current | Freshness::Refreshing => None,
             Freshness::Paused => {
                 Some("Live refresh paused. Rescan to show changes made outside Archeion.")
             }
@@ -1158,13 +1260,17 @@ impl LibraryView {
         } else {
             None
         };
+        let refreshing = self.freshness == Freshness::Refreshing;
+        let view = cx.entity().downgrade();
         let rescan = ui::icon_button(
             Control {
                 id: "rescan-library",
                 label: "Rescan archive".into(),
                 description: None,
                 focus: &self.focus.rescan,
-                availability: if ready.is_some() {
+                availability: if refreshing {
+                    Availability::Unavailable(SCAN_BUSY)
+                } else if ready.is_some() {
                     Availability::Available
                 } else {
                     Availability::Unavailable("Available once the archive's books are listed.")
@@ -1174,7 +1280,12 @@ impl LibraryView {
             theme,
             m,
             window,
-            self.actions.rescan,
+            move |_, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    view.confirming_rescan = true;
+                    cx.notify();
+                });
+            },
         )
         .debug_selector(|| "rescan-library".into());
         // The actions take up to their share of the window beside the
@@ -1250,7 +1361,18 @@ impl LibraryView {
                     .child(title)
                     .child(actions),
             )
-            .child(ui::status_line("library-status", status, theme))
+            .child(ui::loading(
+                ui::status_line(
+                    "library-status",
+                    if refreshing { None } else { status },
+                    theme,
+                ),
+                &self.focus.refresh_status,
+                refreshing,
+                "Archive scan",
+                theme,
+                m,
+            ))
             .child(
                 // The count's slot keeps its place before the result is
                 // ready and while a query is pending; it changes only with
