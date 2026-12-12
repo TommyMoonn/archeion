@@ -507,12 +507,11 @@ html[data-site-fonts-loading] #__docusaurus {
       width: 10px;
     }
     .docs-sidebar::-webkit-scrollbar-thumb {
-      border: 4px solid transparent;
-      border-radius: 10px;
+      border-left: 8px solid transparent;
       background: var(--thumb) padding-box;
     }
     .docs-sidebar::-webkit-scrollbar-thumb:hover {
-      border-width: 2px;
+      border-left-width: 4px;
     }
   }
   @supports not selector(::-webkit-scrollbar) {
