@@ -1,10 +1,10 @@
 import { handleDocsNavigation } from "./handleDocsNavigation";
 import Link from "@docusaurus/Link";
-import { useRef, useState, type RefObject } from "react";
+import { useMemo, useRef, useState, type RefObject } from "react";
 import { Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useDocsSearchData } from "../../search/useDocsSearchData";
+import searchData from "@generated/archeion-docs-search/default/index.json";
 import { resultAnnouncement, searchContextExcerpt, searchEntries } from "../../search/match";
 import { SearchHighlight } from "./SearchHighlight";
 
@@ -19,13 +19,13 @@ export function DocsSearchDialog({
   keyboardNavigation: boolean;
   onKeyboardNavigationChange: (keyboard: boolean) => void;
 }) {
-  const { entries } = useDocsSearchData();
+  const { entries } = searchData;
   const outsidePress = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLElement>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const found = searchEntries(entries, query);
+  const found = useMemo(() => searchEntries(entries, query), [entries, query]);
   const close = onClose;
   return (
     <dialog
