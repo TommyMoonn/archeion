@@ -497,9 +497,9 @@ html[data-site-fonts-loading] #__docusaurus {
 
 @media (pointer: fine) and (forced-colors: none) {
   .docs-sidebar {
-    --thumb: color-mix(in srgb, var(--content-subtle) 32%, transparent);
+    --thumb: transparent;
   }
-  .docs-sidebar:is(:hover, :focus-within) {
+  .docs-sidebar:is(:hover, :focus-visible, :has(:focus-visible)) {
     --thumb: var(--content-subtle);
   }
   @supports selector(::-webkit-scrollbar) {
