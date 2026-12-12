@@ -229,12 +229,23 @@ fn settle(owner: &Owner, window: &mut Window, cx: &mut App) {
         if open.iter().any(|open| open.modal.focus == modal.focus) {
             continue;
         }
-        let origin = window.focused(cx);
-        let initial = if modal.focus.contains(&modal.initial, window) {
-            modal.initial.clone()
-        } else {
-            modal.focus.clone()
-        };
+        // A nonmodal panel becoming modal can already own focus. Preserve
+        // that control instead of restarting its focus lifecycle.
+        let focused = window.focused(cx);
+        let inside = focused
+            .as_ref()
+            .filter(|focus| modal.focus.contains(focus, window));
+        let origin = focused
+            .as_ref()
+            .filter(|focus| !modal.focus.contains(focus, window))
+            .cloned();
+        let initial = inside.cloned().unwrap_or_else(|| {
+            if modal.focus.contains(&modal.initial, window) {
+                modal.initial.clone()
+            } else {
+                modal.focus.clone()
+            }
+        });
         window.focus(&initial, cx);
         open.push(Open {
             modal: modal.clone(),

@@ -100,6 +100,8 @@ pub struct LibraryActions {
     pub choose_folder_view: fn(FolderView, &mut App),
     pub choose_folder_sort: fn(FolderSort, &mut App),
     pub resize_sidebar: fn(u16, &mut App),
+    pub pin_details: fn(bool, &mut App),
+    pub resize_details: fn(u16, &mut App),
     /// Opens or activates another window, such as Archive Manager.
     pub open: fn(WindowKind, &mut Window, &mut App) -> bool,
     /// Prepares a failed Library again.
@@ -125,6 +127,9 @@ pub struct Presentation {
     pub folder_unsaved: bool,
     pub sidebar_width: Option<u16>,
     pub width_unsaved: bool,
+    pub details_pinned: bool,
+    pub details_width: u16,
+    pub details_unsaved: bool,
     pub view: BookView,
     pub card_size: CardSize,
     pub show_continue_reading: bool,
@@ -477,6 +482,7 @@ impl LibraryView {
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
                 view.cancel_resize(cx);
+                view.cancel_details_resize(cx);
             }
         })
         .detach();
@@ -1388,7 +1394,9 @@ impl Render for LibraryView {
         let theme = cx.global::<Theme>().clone();
         let content = self.modality.content_size(window);
         let sidebar = self.sidebar.width;
-        let workspace = content.width - sidebar;
+        let (details_width, docked) =
+            self.details_geometry(content.width, sidebar, window.rem_size());
+        let workspace = content.width - sidebar - if docked { details_width } else { px(0.) };
         let books = self.shown_books();
         let has_result = |result: &CollectionResult| {
             matches!(
@@ -1421,7 +1429,7 @@ impl Render for LibraryView {
         }
         let sidebar = self.render_sidebar(sidebar, revealed, &theme, window, cx);
         let workspace = self.render_workspace(workspace, content.width, books, &theme, window, cx);
-        let details = self.render_details(&theme, window, cx);
+        let details = self.render_details(details_width, docked, &theme, window, cx);
         for image in self.covers.end_frame() {
             cx.drop_image(image, Some(window));
         }
@@ -1751,6 +1759,12 @@ impl LibraryView {
             Some((
                 Tone::Warning,
                 "Continue reading could not be refreshed. Rescan to try again.".into(),
+            ))
+        } else if self.presentation.details_unsaved {
+            Some((
+                Tone::Warning,
+                "Could not save Book details preferences. Pin or resize the panel to try again."
+                    .into(),
             ))
         } else if self.presentation.width_unsaved {
             Some((

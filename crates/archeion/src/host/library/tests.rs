@@ -39,6 +39,8 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             series_view: Choice::default(),
             series_sort: Choice::default(),
             sidebar_width: Choice::default(),
+            details_pinned: Choice::default(),
+            details_width: Choice::default(),
         }),
         windows: HashMap::new(),
         opening: HashSet::new(),
@@ -182,6 +184,8 @@ fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowH
                     choose_series_view,
                     choose_series_sort,
                     resize_sidebar,
+                    pin_details,
+                    resize_details,
                 },
             },
             |_, _, _| false,
@@ -589,6 +593,9 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
         choose_folder_view(FolderView::Cards, cx);
         choose_folder_sort(FolderSort::MostBooks, cx);
         resize_sidebar(280, cx);
+        pin_details(true, cx);
+        resize_details(360, cx);
+        resize_details(416, cx);
         choose_view(BookView::List, cx);
         resize_sidebar(312, cx);
         choose_view(BookView::Grid, cx);
@@ -601,6 +608,9 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
     let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
     let prefs = reopened.read().unwrap();
     assert_eq!(prefs.sidebar_width, Some(312));
+    assert!(prefs.book_details_pinned);
+    assert_eq!(prefs.book_details_width, 416);
+    assert!(!shown_view(cx).details_unsaved);
     assert_eq!(
         (prefs.series_view, prefs.series_sort, prefs.series_card_size),
         (BookView::List, SeriesSort::RecentlyOpened, CardSize::Small)

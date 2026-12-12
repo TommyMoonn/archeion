@@ -197,6 +197,7 @@ impl LibraryView {
             control,
             f32::from(width).into(),
             range,
+            false,
             theme,
             &self.modality,
             window,

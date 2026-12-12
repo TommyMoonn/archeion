@@ -145,6 +145,8 @@ impl<T> Default for Choice<T> {
 pub(super) fn saving(services: &Services) -> bool {
     services.books_view.saving
         || services.sidebar_width.saving
+        || services.details_pinned.saving
+        || services.details_width.saving
         || services.folders_view.saving
         || services.folders_sort.saving
         || services.series_view.saving
@@ -185,6 +187,15 @@ pub(super) fn presentation(services: &Services) -> Presentation {
             .chosen
             .unwrap_or(services.preferences.sidebar_width),
         width_unsaved: services.sidebar_width.unsaved,
+        details_pinned: services
+            .details_pinned
+            .chosen
+            .unwrap_or(services.preferences.book_details_pinned),
+        details_width: services
+            .details_width
+            .chosen
+            .unwrap_or(services.preferences.book_details_width),
+        details_unsaved: services.details_pinned.unsaved || services.details_width.unsaved,
     }
 }
 
@@ -237,6 +248,29 @@ pub(super) fn resize_sidebar(width: u16, cx: &mut App) {
         Some(width),
         |s| (&mut s.sidebar_width, &mut s.preferences.sidebar_width),
         PreferenceChange::SidebarWidth,
+        cx,
+    );
+}
+
+pub(super) fn pin_details(pinned: bool, cx: &mut App) {
+    choose(
+        pinned,
+        |s| {
+            (
+                &mut s.details_pinned,
+                &mut s.preferences.book_details_pinned,
+            )
+        },
+        PreferenceChange::BookDetailsPinned,
+        cx,
+    );
+}
+
+pub(super) fn resize_details(width: u16, cx: &mut App) {
+    choose(
+        width,
+        |s| (&mut s.details_width, &mut s.preferences.book_details_width),
+        PreferenceChange::BookDetailsWidth,
         cx,
     );
 }

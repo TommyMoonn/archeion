@@ -322,10 +322,12 @@ fn numeric_actions(
 
 /// A vertical separator with keyboard and assistive range adjustment.
 /// The owning pane handles pointer capture, preview and commit.
+#[allow(clippy::too_many_arguments)]
 pub fn splitter(
     control: Control,
     value: f64,
     range: SliderRange,
+    grow_left: bool,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
@@ -377,6 +379,7 @@ pub fn splitter(
             } else {
                 range.step
             };
+            let step = if grow_left { -step } else { step };
             let target = match event.keystroke.key.as_str() {
                 "left" => value - step,
                 "right" => value + step,

@@ -50,6 +50,8 @@ struct Services {
     series_view: library::Choice<domain::preferences::BookView>,
     series_sort: library::Choice<domain::preferences::SeriesSort>,
     sidebar_width: library::Choice<Option<u16>>,
+    details_pinned: library::Choice<bool>,
+    details_width: library::Choice<u16>,
 }
 
 struct Host {
@@ -144,6 +146,8 @@ pub(crate) fn run(
                 series_view: library::Choice::default(),
                 series_sort: library::Choice::default(),
                 sidebar_width: library::Choice::default(),
+                details_pinned: library::Choice::default(),
+                details_width: library::Choice::default(),
             })
         });
         cx.on_window_closed(window_closed).detach();
@@ -764,6 +768,8 @@ fn window_content(kind: WindowKind, host: &Host) -> WindowContent {
                 choose_series_view: library::choose_series_view,
                 choose_series_sort: library::choose_series_sort,
                 resize_sidebar: library::resize_sidebar,
+                pin_details: library::pin_details,
+                resize_details: library::resize_details,
             },
         },
         WindowKind::Settings => WindowContent::Settings(SettingsContent {

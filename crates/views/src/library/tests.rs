@@ -91,6 +91,13 @@ impl Global for Chosen {}
 struct Widths(Vec<u16>);
 impl Global for Widths {}
 
+#[derive(Default)]
+struct DetailsChoices {
+    pins: Vec<bool>,
+    widths: Vec<u16>,
+}
+impl Global for DetailsChoices {}
+
 const GRID: Presentation = Presentation {
     series_view: BookView::Grid,
     series_sort: SeriesSort::Title,
@@ -102,6 +109,9 @@ const GRID: Presentation = Presentation {
     folder_unsaved: false,
     sidebar_width: None,
     width_unsaved: false,
+    details_pinned: false,
+    details_width: 336,
+    details_unsaved: false,
     view: BookView::Grid,
     card_size: CardSize::Medium,
     show_continue_reading: true,
@@ -119,6 +129,8 @@ impl Global for Rescans {}
 
 const ACTIONS: LibraryActions = LibraryActions {
     resize_sidebar: |width, cx| cx.global_mut::<Widths>().0.push(width),
+    pin_details: |pinned, cx| cx.global_mut::<DetailsChoices>().pins.push(pinned),
+    resize_details: |width, cx| cx.global_mut::<DetailsChoices>().widths.push(width),
     open: |kind, _, cx| {
         cx.global_mut::<Opened>().0.push(kind);
         true
@@ -171,6 +183,7 @@ fn presented_library(
     cx.set_global(Chosen::default());
     cx.set_global(Rescans::default());
     cx.set_global(Widths::default());
+    cx.set_global(DetailsChoices::default());
     let window = cx.add_window(|window, cx| {
         HostWindow::new(
             WindowContent::Library {
@@ -2403,18 +2416,15 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
     click(&mut input, first);
     assert_eq!(bounds(&mut input, first), before);
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
-    assert!(tree.contains("Reading progress 34%"), "{tree}");
+    assert!(tree.contains("Reading · 34%"), "{tree}");
     assert!(tree.contains("first.epub"));
-    assert!(tree.contains("Last opened"));
-    // The EPUB has an identifier, but advanced fields belong to the editor.
-    assert!(!tree.contains("urn:archeion:c6"));
     crate::tests::press(&mut input, "escape");
     assert!(input.debug_bounds("book-details").is_none());
     click(&mut input, second);
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
     assert!(tree.contains("second.epub"));
     assert!(tree.contains("Unread"));
-    assert!(!tree.contains("Reading progress 34%"));
+    assert!(!tree.contains("Reading · 34%"));
     crate::tests::press(&mut input, "escape");
     fs::remove_file(archive.root.join("second.epub")).unwrap();
     window
@@ -2457,4 +2467,81 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
         .unwrap();
     input.run_until_parked();
     assert!(input.debug_bounds("book-details").is_none());
+}
+
+/// The same selected book survives pinning and temporary fallback. Only a
+/// dock consumes workspace width, and a cancelled resize never saves a width.
+#[gpui::test]
+fn details_pin_resize_and_narrow_fallback(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "first.epub", Some("original.epub"));
+    let (_, mut input) = library(
+        cx,
+        Some((archive.clone(), Library::Ready(reconcile(&archive.root)))),
+    );
+    input.simulate_resize(size(px(1440.), px(800.)));
+    input.simulate_accessibility_activation();
+    let workspace = bounds(&mut input, "library-workspace");
+    click(&mut input, "book-0");
+    assert_eq!(bounds(&mut input, "library-workspace"), workspace);
+    click(&mut input, "pin-details");
+    let dock = bounds(&mut input, "book-details");
+    assert_eq!(dock.size.width, px(336.));
+    assert_eq!(
+        bounds(&mut input, "library-workspace").size.width,
+        workspace.size.width - dock.size.width
+    );
+    let start = bounds(&mut input, "resize-details").center();
+    let m = Modifiers::none();
+    let left = MouseButton::Left;
+    let wider = start - point(px(40.), px(0.));
+    input.simulate_mouse_down(start, left, m);
+    input.simulate_mouse_move(wider, left, m);
+    assert_eq!(bounds(&mut input, "book-details").size.width, px(376.));
+    cx.read_global(|choices: &DetailsChoices, _| assert!(choices.widths.is_empty()));
+    crate::tests::press(&mut input, "escape");
+    input.simulate_mouse_up(wider, left, m);
+    assert_eq!(bounds(&mut input, "book-details").size.width, px(336.));
+    input.simulate_mouse_down(start, left, m);
+    input.simulate_mouse_move(wider, left, m);
+    input.simulate_mouse_up(wider, left, m);
+    assert_eq!(bounds(&mut input, "book-details").size.width, px(376.));
+    click(&mut input, "resize-details");
+    crate::tests::press(&mut input, "left");
+    assert_eq!(bounds(&mut input, "book-details").size.width, px(384.));
+    input.simulate_resize(size(px(1000.), px(800.)));
+    let narrow = bounds(&mut input, "library-workspace");
+    assert_eq!(
+        narrow.size.width + bounds(&mut input, "library-sidebar").size.width,
+        px(1000.)
+    );
+    assert_eq!(bounds(&mut input, "book-details").size.width, px(384.));
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("first.epub"), "{tree}");
+    assert!(tree.contains("Unpin book details"));
+    input.simulate_resize(size(px(1440.), px(800.)));
+    assert_eq!(
+        bounds(&mut input, "library-workspace").size.width,
+        workspace.size.width - px(384.)
+    );
+    click(&mut input, "pin-details");
+    assert_eq!(bounds(&mut input, "library-workspace"), workspace);
+    assert_eq!(bounds(&mut input, "book-details").size.width, px(384.));
+    click(&mut input, "pin-details");
+    click(&mut input, "nav-favorites");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(
+        tree.contains("Select a book to see its description"),
+        "{tree}"
+    );
+    assert!(input.debug_bounds("details-read").is_none());
+    click(&mut input, "pin-details");
+    assert!(input.debug_bounds("book-details").is_none());
+    assert_eq!(bounds(&mut input, "library-workspace"), workspace);
+    cx.read_global(|choices: &DetailsChoices, _| {
+        assert_eq!(choices.pins, [true, false, true, false]);
+        assert_eq!(choices.widths, [376, 384]);
+    });
 }

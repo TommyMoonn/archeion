@@ -37,7 +37,7 @@ pub use controls::{
     nav_item, nav_item_leaving, nav_item_with_extent, preference_row, preference_switch, status,
     switch,
 };
-pub use dialog::{Dialog, Dismiss, Request, dialog, drawer};
+pub use dialog::{Dialog, Dismiss, Drawer, Request, dialog, drawer};
 pub use feedback::{
     Expiry, Operation, Progress, Stage, Tone, empty_state, failure_state, notice, operation,
     page_empty_state, page_failure_state, panel_empty_state, panel_failure_state, status_line,
