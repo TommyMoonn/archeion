@@ -9,6 +9,10 @@ default:
 run:
     cargo run --locked -p archeion --profile interactive; exit $LASTEXITCODE
 
+# Launch the development build
+dev:
+    watchexec --restart --debounce 500ms --exts rs,toml,lock --ignore target -- cargo run --locked -p archeion --profile interactive
+
 # Open the shared component gallery with mock data.
 gallery:
     cargo run --locked -p archeion --profile interactive --example gallery; exit $LASTEXITCODE
