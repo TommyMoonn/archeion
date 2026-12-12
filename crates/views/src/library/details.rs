@@ -20,6 +20,7 @@ use super::{Freshness, Library, LibraryView, collection::cover};
 
 #[derive(Default)]
 pub(super) struct Details {
+    closing: bool,
     selected: Option<BookId>,
     index: Option<Arc<BookIndex>>,
     at: Option<usize>,
@@ -32,7 +33,7 @@ pub(super) struct Details {
 
 impl Details {
     pub(super) fn inspects(&self, id: &BookId) -> bool {
-        self.selected.as_ref() == Some(id)
+        !self.closing && self.selected.as_ref() == Some(id)
     }
 }
 
@@ -77,9 +78,10 @@ impl LibraryView {
                 let Some(at) = index.books().iter().position(|book| book.id == id) else {
                     return;
                 };
-                if view.details.selected.as_ref() == Some(&id) {
+                if view.details.inspects(&id) {
                     return;
                 }
+                view.details.closing = false;
                 view.details.selected = Some(id.clone());
                 view.details.origin = window.focused(cx);
                 view.details.scroll.scroll_to(px(0.));
@@ -286,7 +288,23 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.sync_details(cx);
-        if !docked && (self.details.selected.is_none() || !self.selected.is_empty()) {
+        let visible = self.details.selected.is_some() && self.selected.is_empty();
+        let open = docked || (visible && !self.details.closing);
+        let progress = ui::tween(
+            "book-details-slide",
+            if open { 1. } else { 0. },
+            ui::EMPHASIZED,
+            theme.animate && visible && !docked,
+            window,
+            cx,
+        );
+        if self.details.closing && (progress <= 0. || docked) {
+            self.details = Details {
+                focus: self.details.focus.take(),
+                ..Default::default()
+            };
+        }
+        if !open && progress <= 0. {
             return None;
         }
         self.ensure_details_focus(cx);
@@ -589,11 +607,7 @@ impl LibraryView {
                 fallback: self.details.origin.as_ref().unwrap_or(&self.focus.owner),
                 dismiss: ui::Dismiss::Cancel(Rc::new(move |_, cx| {
                     let _ = view.update(cx, |view, cx| {
-                        let focus = view.details.focus.take();
-                        view.details = Details {
-                            focus,
-                            ..Default::default()
-                        };
+                        view.details.closing = true;
                         cx.notify();
                     });
                 })),
@@ -602,6 +616,8 @@ impl LibraryView {
             ui::Drawer {
                 width: panel_width,
                 docked,
+                progress,
+                closing: self.details.closing,
                 header_action: pin.into_any_element(),
                 resize,
                 scroll: self.details.scroll.clone(),

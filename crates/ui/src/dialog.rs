@@ -103,6 +103,9 @@ pub fn dialog(
 pub struct Drawer {
     pub width: Pixels,
     pub docked: bool,
+    /// Fraction visible, shared by the sliding panel and its backdrop.
+    pub progress: f32,
+    pub closing: bool,
     pub header_action: AnyElement,
     pub resize: AnyElement,
     pub scroll: Scroll,
@@ -141,6 +144,10 @@ fn surface(
     cx: &mut App,
 ) -> AnyElement {
     let drawer = drawer_options.is_some();
+    let closing = drawer_options
+        .as_ref()
+        .is_some_and(|options| options.closing);
+    let progress = drawer_options.as_ref().map(|options| options.progress);
     let docked = drawer_options
         .as_ref()
         .is_some_and(|options| options.docked);
@@ -361,11 +368,8 @@ fn surface(
             }
         }
     };
-    let entry = if docked {
-        1.
-    } else {
-        motion::entry(opened, motion::EMPHASIZED, theme.animate, window)
-    };
+    let entry = progress
+        .unwrap_or_else(|| motion::entry(opened, motion::EMPHASIZED, theme.animate, window));
     let id = dialog.id;
     let frame = div()
         .id(id)
@@ -458,7 +462,8 @@ fn surface(
             });
             // One backdrop for a whole blocking stack (LAY-020, CMP-022).
             if bottom {
-                let shown = motion::entry(since, motion::EMPHASIZED, animate, window);
+                let shown = progress
+                    .unwrap_or_else(|| motion::entry(since, motion::EMPHASIZED, animate, window));
                 window.paint_quad(fill(bounds, backdrop_color.opacity(shown)));
             }
         },
@@ -479,6 +484,11 @@ fn surface(
         .h(viewport.height)
         .child(scrim)
         .child(frame)
+        .when(closing, |backdrop| {
+            backdrop
+                .capture_key_down(|_, _, cx| cx.stop_propagation())
+                .child(div().absolute().inset_0().occlude())
+        })
         .when_some(cancel, |backdrop, cancel| {
             let claim = modality.clone();
             let down = Rc::clone(&pressed);

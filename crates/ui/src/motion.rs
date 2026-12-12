@@ -19,7 +19,7 @@ pub(crate) const FAST: Duration = Duration::from_millis(120);
 /// Control geometry, such as a switch's thumb.
 pub const STANDARD: Duration = Duration::from_millis(150);
 /// Dialog entry, the shared backdrop and tooltips.
-pub(crate) const EMPHASIZED: Duration = Duration::from_millis(180);
+pub const EMPHASIZED: Duration = Duration::from_millis(180);
 /// One page of a task replacing another.
 const PAGE: Duration = Duration::from_millis(160);
 

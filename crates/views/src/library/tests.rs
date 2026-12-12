@@ -2471,6 +2471,29 @@ fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppCont
     assert!(input.debug_bounds("series-empty").is_some());
 }
 
+#[gpui::test]
+fn book_details_slide_back_to_the_right_on_dismissal(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "first.epub", Some("original.epub"));
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (_, mut input) = library(cx, Some((archive, ready)));
+    click(&mut input, "book-0");
+    let open = bounds(&mut input, "book-details");
+    input.update(|_, cx| cx.global_mut::<ui::Theme>().animate = true);
+    crate::tests::press(&mut input, "escape");
+    let start = std::time::Instant::now();
+    let mut slid = false;
+    while let Some(panel) = input.debug_bounds("book-details") {
+        assert_eq!(panel.size, open.size);
+        slid |= panel.left() > open.left() && panel.left() < open.right();
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        input.update(|window, cx| window.simulate_next_frame(cx));
+        input.run_until_parked();
+    }
+    assert!(slid, "the drawer should slide right before disappearing");
+}
+
 /// Book inspection must preserve collection geometry and show only the
 /// selected book's accepted metadata and current reading record.
 #[gpui::test]
