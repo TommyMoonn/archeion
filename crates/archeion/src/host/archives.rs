@@ -674,7 +674,9 @@ pub(super) fn publish_active(cx: &mut App) {
     let presented = presented(&services.archives);
     let freshness = library::freshness(&services.archives);
     if let Some(main) = host.windows.get(&WindowKind::Main).copied() {
-        let _ = main.update(cx, |view, _, cx| view.set_archive(presented, freshness, cx));
+        let _ = main.update(cx, |view, window, cx| {
+            view.set_archive(presented, freshness, window, cx)
+        });
     }
 }
 

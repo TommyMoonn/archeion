@@ -355,8 +355,8 @@ fn snapshot_changes_keep_the_page_scroll_position(cx: &mut TestAppContext) {
                 freshness: Freshness,
                 cx: &mut VisualTestContext| {
         window
-            .update(cx, |view, _, cx| {
-                view.set_archive(Some((archive.clone(), library)), freshness, cx)
+            .update(cx, |view, window, cx| {
+                view.set_archive(Some((archive.clone(), library)), freshness, window, cx)
             })
             .unwrap();
     };
@@ -627,10 +627,11 @@ fn favorites_use_saved_records_and_keep_their_scope_on_refresh(cx: &mut TestAppC
     fs::remove_file(archive.root.join("b.epub")).unwrap();
     let next = reconcile(&archive.root);
     window
-        .update(&mut input, |host, _, cx| {
+        .update(&mut input, |host, window, cx| {
             host.set_archive(
                 Some((archive.clone(), Library::Ready(next))),
                 Freshness::Current,
+                window,
                 cx,
             );
             let library = host.library().unwrap().read(cx);
@@ -651,10 +652,11 @@ fn favorites_use_saved_records_and_keep_their_scope_on_refresh(cx: &mut TestAppC
     records.set_favorite(id.as_str(), false).unwrap();
     let next = reconcile(&archive.root);
     window
-        .update(&mut input, |host, _, cx| {
+        .update(&mut input, |host, window, cx| {
             host.set_archive(
                 Some((archive.clone(), Library::Ready(next))),
                 Freshness::Current,
+                window,
                 cx,
             );
         })
@@ -712,10 +714,11 @@ fn unreadable_favorite_records_do_not_publish_a_false_empty_collection(cx: &mut 
     fs::write(path, saved).unwrap();
     let next = reconcile(&archive.root);
     window
-        .update(&mut input, |host, _, cx| {
+        .update(&mut input, |host, window, cx| {
             host.set_archive(
                 Some((archive.clone(), Library::Ready(next))),
                 Freshness::Current,
+                window,
                 cx,
             );
         })
@@ -800,14 +803,20 @@ fn leaving_pending_favorites_restarts_only_the_current_archive(cx: &mut TestAppC
     // either request publishes. No earlier accepted value crosses the switch.
     let refreshed = reconcile(&alpha.root);
     window
-        .update(&mut input, |host, _, cx| {
+        .update(&mut input, |host, window, cx| {
             host.set_archive(
                 Some((alpha, Library::Ready(refreshed))),
                 Freshness::Current,
+                window,
                 cx,
             );
             assert!(host.library().unwrap().read(cx).shown_books().is_some());
-            host.set_archive(Some((beta, Library::Ready(next))), Freshness::Current, cx);
+            host.set_archive(
+                Some((beta, Library::Ready(next))),
+                Freshness::Current,
+                window,
+                cx,
+            );
             assert!(host.library().unwrap().read(cx).shown_books().is_none());
         })
         .unwrap();
@@ -933,9 +942,14 @@ fn an_empty_archive_is_not_a_search_without_matches(cx: &mut TestAppContext) {
     input.simulate_click(field.center(), gpui::Modifiers::none());
     input.simulate_input("anything");
     window
-        .update(&mut input, |view, _, cx| {
+        .update(&mut input, |view, window, cx| {
             let ready = Library::Ready(reconcile(&archive.root));
-            view.set_archive(Some((archive.clone(), ready)), Freshness::Current, cx)
+            view.set_archive(
+                Some((archive.clone(), ready)),
+                Freshness::Current,
+                window,
+                cx,
+            )
         })
         .unwrap();
     input.run_until_parked();
@@ -1028,8 +1042,13 @@ fn a_switch_retains_nothing_and_a_refresh_keeps_the_last_result(cx: &mut TestApp
                    input: &mut VisualTestContext| {
         let ready = Library::Ready(reconcile(&archive.root));
         window
-            .update(input, |host, _, cx| {
-                host.set_archive(Some((archive.clone(), ready)), Freshness::Current, cx);
+            .update(input, |host, window, cx| {
+                host.set_archive(
+                    Some((archive.clone(), ready)),
+                    Freshness::Current,
+                    window,
+                    cx,
+                );
                 let library = host.library().unwrap().read(cx);
                 let shown = library.shown_books();
                 let pending = match library
@@ -1075,7 +1094,13 @@ fn a_switch_retains_nothing_and_a_refresh_keeps_the_last_result(cx: &mut TestApp
     };
     fs::create_dir_all(&moved.root).unwrap();
     add(&moved.root, "e.epub", Some("original.epub"));
-    for (next, previous) in [(&beta, &alpha), (&moved, &beta), (&alpha, &moved)] {
+    // Each starts with its own empty search, so Alpha at its first folder,
+    // whose origin did not survive the move, lists both of its books.
+    for (next, previous, titles) in [
+        (&beta, &alpha, &["Original"][..]),
+        (&moved, &beta, &["Original"]),
+        (&alpha, &moved, &["Original", "Replacement"]),
+    ] {
         let (shown, pending) = present(window, next, &mut input);
         assert!(
             shown.is_none(),
@@ -1085,7 +1110,8 @@ fn a_switch_retains_nothing_and_a_refresh_keeps_the_last_result(cx: &mut TestApp
         );
         assert!(pending);
         input.run_until_parked();
-        assert_eq!(titles_shown(window, &mut input), ["Original"]);
+        assert_eq!(search_text(window, &mut input), "");
+        assert_eq!(titles_shown(window, &mut input), titles);
     }
 }
 
@@ -1384,8 +1410,8 @@ fn the_same_archive_at_another_folder_starts_at_its_top(cx: &mut TestAppContext)
     };
     let ready = Library::Ready(reconcile(&moved));
     window
-        .update(&mut input, |host, _, cx| {
-            host.set_archive(Some((relocated, ready)), Freshness::Current, cx)
+        .update(&mut input, |host, window, cx| {
+            host.set_archive(Some((relocated, ready)), Freshness::Current, window, cx)
         })
         .unwrap();
     input.run_until_parked();
@@ -1394,6 +1420,330 @@ fn the_same_archive_at_another_folder_starts_at_its_top(cx: &mut TestAppContext)
         px(0.)
     );
     assert_eq!(bounds(&mut input, "book-0"), book);
+}
+
+/// The title of the first book in view, in the top row the viewport shows
+/// any of.
+fn top_book(window: WindowHandle<HostWindow>, input: &mut VisualTestContext) -> String {
+    let region = bounds(input, "library-page-region");
+    let titles = titles_shown(window, input);
+    let at = drawn(input, titles.len())
+        .into_iter()
+        .find(|at| bounds(input, format!("book-{at}").leak()).bottom() > region.top())
+        .expect("a book is in view");
+    titles[at].clone()
+}
+
+/// Whether the book titled `title` is in the top row in view.
+fn in_top_row(
+    window: WindowHandle<HostWindow>,
+    input: &mut VisualTestContext,
+    title: &str,
+) -> bool {
+    let titles = titles_shown(window, input);
+    let row_top = |input: &mut VisualTestContext, title: &str| {
+        let at = titles.iter().position(|shown| shown == title).unwrap();
+        input
+            .debug_bounds(format!("book-{at}").leak())
+            .map(|book| book.top())
+    };
+    let top = top_book(window, input);
+    row_top(input, title).is_some_and(|row| Some(row) == row_top(input, &top))
+}
+
+fn selected_titles(window: WindowHandle<HostWindow>, input: &mut VisualTestContext) -> Vec<String> {
+    let view = library_view(window, input);
+    input.update(|_, cx| {
+        let view = view.read(cx);
+        let Some(books) = view.shown_books() else {
+            return Vec::new();
+        };
+        let mut titles: Vec<_> = books
+            .index
+            .books()
+            .iter()
+            .filter(|book| view.selected.contains(&book.id))
+            .map(|book| book.title.clone())
+            .collect();
+        titles.sort();
+        titles
+    })
+}
+
+fn select_book(window: WindowHandle<HostWindow>, input: &mut VisualTestContext, title: &str) {
+    let view = library_view(window, input);
+    input.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let books = view.shown_books().unwrap();
+            let book = books.index.books().iter().find(|book| book.title == title);
+            view.selected.insert(book.unwrap().id.clone());
+            cx.notify();
+        })
+    });
+}
+
+fn click(input: &mut VisualTestContext, selector: &'static str) {
+    let target = bounds(input, selector);
+    input.simulate_click(target.center(), gpui::Modifiers::none());
+    input.run_until_parked();
+}
+
+/// Each destination returns to the book that was first in view, even after
+/// the window narrows while it is away, and without querying again. A
+/// destination not visited before starts at its top. Changing destination
+/// clears the selection and returning does not bring it back (ST-005,
+/// INT-008, LIB-003, LIB-018).
+#[gpui::test]
+fn a_destination_returns_to_its_first_book_without_its_selection(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = many_books(cx, 400, GRID);
+    click(&mut input, "book-0");
+    crate::tests::press(&mut input, "pagedown pagedown pagedown");
+    let first = top_book(window, &mut input);
+    assert!(!first.starts_with("0000"), "{first}");
+    select_book(window, &mut input, &first);
+    assert_eq!(
+        selected_titles(window, &mut input),
+        std::slice::from_ref(&first)
+    );
+    let view = library_view(window, &mut input);
+    let result = input.update(|_, cx| view.read(cx).shown_books().unwrap());
+
+    click(&mut input, "nav-favorites");
+    assert!(input.debug_bounds("library-no-favorites").is_some());
+    assert!(selected_titles(window, &mut input).is_empty());
+    assert_eq!(
+        input.update(|_, cx| view.read(cx).page_scroll.offset()),
+        px(0.)
+    );
+
+    // A narrow window changes the sidebar, the columns and the row heights.
+    input.simulate_resize(size(px(760.), px(800.)));
+    click(&mut input, "nav-library");
+    assert!(in_top_row(window, &mut input, &first));
+    assert!(selected_titles(window, &mut input).is_empty());
+    let returned = input.update(|_, cx| view.read(cx).shown_books().unwrap());
+    assert!(Arc::ptr_eq(&result, &returned), "returning queried again");
+
+    // In List, where each row is one book, the round trip returns to the
+    // exact book, and Favorites stays at its own top whatever Library did.
+    window
+        .update(&mut input, |host, _, cx| host.set_presentation(LIST, cx))
+        .unwrap();
+    let listed = top_book(window, &mut input);
+    click(&mut input, "nav-favorites");
+    assert_eq!(
+        input.update(|_, cx| view.read(cx).page_scroll.offset()),
+        px(0.)
+    );
+    click(&mut input, "nav-library");
+    assert_eq!(top_book(window, &mut input), listed);
+}
+
+/// Left in the gap between two Grid rows, a destination returns to that
+/// gap, and after its columns change the first book below the gap is still
+/// in view at the top rather than scrolled past (INT-008).
+#[gpui::test]
+fn a_return_from_between_rows_keeps_the_next_row_in_view(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = many_books(cx, 400, GRID);
+    click(&mut input, "book-0");
+    crate::tests::press(&mut input, "pagedown pagedown");
+    let view = library_view(window, &mut input);
+    let offset =
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).page_scroll.offset());
+    let region = bounds(&mut input, "library-page-region");
+    let titles = titles_shown(window, &mut input);
+    let rows: Vec<_> = drawn(&mut input, titles.len())
+        .into_iter()
+        .map(|at| (at, bounds(&mut input, format!("book-{at}").leak())))
+        .filter(|(_, book)| book.top() > region.top())
+        .collect();
+    let (_, upper) = rows[0];
+    let (below, lower) = *rows
+        .iter()
+        .find(|(_, book)| book.top() > upper.bottom())
+        .unwrap();
+    assert!(lower.top() > upper.bottom(), "rows have a gap");
+    let gap =
+        offset(&mut input) + upper.bottom() - region.top() + (lower.top() - upper.bottom()) / 2.;
+    input.update(|window, cx| {
+        view.read(cx).page_scroll.scroll_to(gap);
+        window.refresh();
+    });
+    input.run_until_parked();
+    let next = titles[below].clone();
+    assert_eq!(top_book(window, &mut input), next);
+
+    click(&mut input, "nav-favorites");
+    click(&mut input, "nav-library");
+    assert_eq!(offset(&mut input), gap);
+
+    click(&mut input, "nav-favorites");
+    input.simulate_resize(size(px(760.), px(800.)));
+    click(&mut input, "nav-library");
+    let region = bounds(&mut input, "library-page-region");
+    let at = titles.iter().position(|title| *title == next).unwrap();
+    let book = bounds(&mut input, format!("book-{at}").leak());
+    assert!(book.top() >= region.top(), "{next} was scrolled past");
+    assert!(in_top_row(window, &mut input, &next));
+
+    // Exactly at a row's bottom edge that row is out of view: a return at
+    // more columns keeps the first book below it in view too. The edge is
+    // measured from the top, where book geometry is exact.
+    input.update(|window, cx| {
+        view.read(cx).page_scroll.scroll_to(px(0.));
+        window.refresh();
+    });
+    input.run_until_parked();
+    let titles = titles_shown(window, &mut input);
+    let region = bounds(&mut input, "library-page-region");
+    let first = bounds(&mut input, "book-0");
+    let below = bounds(&mut input, "book-2");
+    assert!(below.top() > first.bottom(), "two columns at this width");
+    let edge = first.top() - region.top() + (below.top() - first.top()) * 12. + first.size.height;
+    input.update(|window, cx| {
+        view.read(cx).page_scroll.scroll_to(edge);
+        window.refresh();
+    });
+    input.run_until_parked();
+    let next = top_book(window, &mut input);
+    click(&mut input, "nav-favorites");
+    input.simulate_resize(size(px(1600.), px(800.)));
+    click(&mut input, "nav-library");
+    let region = bounds(&mut input, "library-page-region");
+    let at = titles.iter().position(|title| *title == next).unwrap();
+    let book = bounds(&mut input, format!("book-{at}").leak());
+    assert!(book.top() >= region.top(), "{next} was scrolled past");
+    assert!(in_top_row(window, &mut input, &next));
+}
+
+/// A destination whose first book no longer matches its search returns to
+/// the top of its result. One whose books return with new identities stays
+/// near where it was (INT-009, LIB-020).
+#[gpui::test]
+fn a_return_reconciles_a_changed_or_removed_target(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = many_books(cx, 60, LIST);
+    click(&mut input, "book-0");
+    crate::tests::press(&mut input, "pagedown");
+    let view = library_view(window, &mut input);
+    let archive = input.update(|_, cx| view.read(cx).presented.as_ref().unwrap().archive.clone());
+
+    // Library and Favorites share the search. A search made in Favorites
+    // that excludes the first book leaves Library at the top of its result.
+    click(&mut input, "nav-favorites");
+    click(&mut input, "library-search");
+    input.simulate_input("0003");
+    click(&mut input, "nav-library");
+    assert_eq!(titles_shown(window, &mut input).len(), 1);
+    assert!(top_book(window, &mut input).starts_with("0003"));
+
+    // Clearing the search returns the whole list at its top, as a new
+    // query does; the place was used by the return it was kept for.
+    click(&mut input, "library-search");
+    crate::tests::press(&mut input, "escape");
+    assert!(top_book(window, &mut input).starts_with("0000"));
+    click(&mut input, "book-0");
+    crate::tests::press(&mut input, "pagedown");
+    let deep = top_book(window, &mut input);
+    assert!(!deep.starts_with("0000"));
+
+    // The archive forgets its books while Library is away, so every book
+    // returns with a new identity: the view stays near where it was rather
+    // than jumping elsewhere.
+    click(&mut input, "nav-favorites");
+    let offset =
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).page_scroll.offset());
+    for entry in fs::read_dir(archive.root.join(".archeion-native")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() && path.join("books.json").exists() {
+            fs::remove_file(path.join("books.json")).unwrap();
+        }
+    }
+    let renewed = Library::Ready(reconcile(&archive.root));
+    window
+        .update(&mut input, |host, window, cx| {
+            host.set_archive(
+                Some((archive.clone(), renewed)),
+                Freshness::Current,
+                window,
+                cx,
+            );
+        })
+        .unwrap();
+    click(&mut input, "nav-library");
+    assert_eq!(top_book(window, &mut input), deep);
+    assert!(offset(&mut input) > px(0.));
+}
+
+/// Another archive starts at Library with its own empty search at its top;
+/// returning to an archive restores its destination, search and place. No
+/// state crosses between archives (ST-002, ST-005, ARC-007).
+#[gpui::test]
+fn each_archive_returns_to_its_own_destination_search_and_place(cx: &mut TestAppContext) {
+    let (root, window, mut input) = many_books(cx, 80, LIST);
+    let view = library_view(window, &mut input);
+    let alpha = input.update(|_, cx| view.read(cx).presented.as_ref().unwrap().archive.clone());
+    let beta = named_archive(root.path(), "Beta");
+    add(&beta.root, "b.epub", Some("original.epub"));
+    let present = |archive: &ActiveArchive, input: &mut VisualTestContext| {
+        let ready = Library::Ready(reconcile(&archive.root));
+        window
+            .update(input, |host, window, cx| {
+                host.set_archive(
+                    Some((archive.clone(), ready)),
+                    Freshness::Current,
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+        input.run_until_parked();
+    };
+    click(&mut input, "library-search");
+    input.simulate_input("Long");
+    input.run_until_parked();
+    click(&mut input, "book-0");
+    crate::tests::press(&mut input, "pagedown");
+    let first = top_book(window, &mut input);
+    assert!(first.contains("Long"));
+
+    present(&beta, &mut input);
+    assert_eq!(search_text(window, &mut input), "");
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    click(&mut input, "nav-favorites");
+    assert!(input.debug_bounds("library-no-favorites").is_some());
+
+    present(&alpha, &mut input);
+    assert_eq!(search_text(window, &mut input), "Long");
+    assert_eq!(top_book(window, &mut input), first);
+    assert!(input.debug_bounds("library-no-favorites").is_none());
+
+    present(&beta, &mut input);
+    assert_eq!(search_text(window, &mut input), "");
+    assert!(input.debug_bounds("library-no-favorites").is_some());
+}
+
+/// Another archive's search starts with its own history: undo cannot bring
+/// back the previous archive's query, even when both searches are empty.
+#[gpui::test]
+fn undo_does_not_carry_a_search_across_archives(cx: &mut TestAppContext) {
+    let (root, window, mut input) = many_books(cx, 4, LIST);
+    let beta = named_archive(root.path(), "Beta");
+    add(&beta.root, "b.epub", Some("original.epub"));
+    click(&mut input, "library-search");
+    input.simulate_input("0001");
+    crate::tests::press(&mut input, "escape");
+    assert_eq!(search_text(window, &mut input), "");
+    let ready = Library::Ready(reconcile(&beta.root));
+    window
+        .update(&mut input, |host, window, cx| {
+            host.set_archive(Some((beta.clone(), ready)), Freshness::Current, window, cx);
+        })
+        .unwrap();
+    input.run_until_parked();
+    click(&mut input, "library-search");
+    crate::tests::press(&mut input, "ctrl-z");
+    assert_eq!(search_text(window, &mut input), "");
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
 }
 
 /// A narrower result found deep in a long collection shows at once: it is
@@ -1422,6 +1772,42 @@ fn a_short_result_deep_in_a_long_collection_is_drawn(cx: &mut TestAppContext) {
     let viewport = bounds(&mut input, "library-page-region");
     let match_book = bounds(&mut input, "book-0");
     assert!(match_book.top() < viewport.bottom() && match_book.bottom() > viewport.top());
+}
+
+/// Saves 34 percent reading progress for the EPUB `file` as the Reader
+/// does, so the book continues reading.
+fn record_progress(root: &Path, id: &BookId, file: &str) -> ReadingRecords {
+    use domain::reading_records::BookProgress;
+    use epub::location::{
+        Address, Boundary, Endpoint, Location, RecoveryContext, TextProjection, VerifiedPoint,
+    };
+    let records = ReadingRecords::open(root).unwrap();
+    let (mut publication, opening) = records.open_managed(id.as_str(), Path::new(file)).unwrap();
+    let chapter = "Archeion test publication.";
+    let point = Location::new(
+        id.as_str(),
+        publication.source_revision().unwrap(),
+        Address::Point(Endpoint {
+            document: publication.spine_document(0).unwrap(),
+            text_revision: TextProjection::from_blocks([chapter]).unwrap().revision(),
+            boundary: Boundary::Text(9),
+        }),
+        RecoveryContext::default(),
+    )
+    .unwrap();
+    let point = VerifiedPoint::verify(point, &mut publication, |_, _, _| {
+        TextProjection::from_blocks([chapter])
+    })
+    .unwrap();
+    let reader = opening.ready(&point).unwrap();
+    reader.record_opened(1).unwrap();
+    reader
+        .accept_position(&point, Some(BookProgress::try_from(3400).unwrap()))
+        .unwrap()
+        .commit()
+        .unwrap();
+    drop((reader, publication));
+    records
 }
 
 /// The cost of drawing the collection while it scrolls, at the reference
@@ -1465,43 +1851,12 @@ fn measures_collection_frames(cx: &mut TestAppContext) {
 /// after progress is cleared remove the section without changing book count.
 #[gpui::test]
 fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut TestAppContext) {
-    use domain::reading_records::BookProgress;
-    use epub::location::{
-        Address, Boundary, Endpoint, Location, RecoveryContext, TextProjection, VerifiedPoint,
-    };
     let root = tempfile::tempdir().unwrap();
     let archive = active(root.path());
     add(&archive.root, "book.epub", Some("original.epub"));
     let initial = reconcile(&archive.root);
     let id = initial.present[0].id.clone();
-    let records = ReadingRecords::open(&archive.root).unwrap();
-    let (mut publication, opening) = records
-        .open_managed(id.as_str(), Path::new("book.epub"))
-        .unwrap();
-    let chapter = "Archeion test publication.";
-    let point = Location::new(
-        id.as_str(),
-        publication.source_revision().unwrap(),
-        Address::Point(Endpoint {
-            document: publication.spine_document(0).unwrap(),
-            text_revision: TextProjection::from_blocks([chapter]).unwrap().revision(),
-            boundary: Boundary::Text(9),
-        }),
-        RecoveryContext::default(),
-    )
-    .unwrap();
-    let point = VerifiedPoint::verify(point, &mut publication, |_, _, _| {
-        TextProjection::from_blocks([chapter])
-    })
-    .unwrap();
-    let reader = opening.ready(&point).unwrap();
-    reader.record_opened(1).unwrap();
-    reader
-        .accept_position(&point, Some(BookProgress::try_from(3400).unwrap()))
-        .unwrap()
-        .commit()
-        .unwrap();
-    drop((reader, publication));
+    let records = record_progress(&archive.root, &id, "book.epub");
     let (window, mut input) = library(cx, Some((archive.clone(), Library::Ready(initial))));
     input.simulate_resize(size(px(1280.), px(800.)));
     input.simulate_accessibility_activation();
@@ -1548,10 +1903,11 @@ fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut
     records.clear_progress(id.as_str()).unwrap();
     let next = reconcile(&archive.root);
     window
-        .update(&mut input, |host, _, cx| {
+        .update(&mut input, |host, window, cx| {
             host.set_archive(
                 Some((archive.clone(), Library::Ready(next))),
                 Freshness::Current,
+                window,
                 cx,
             )
         })
@@ -1559,4 +1915,41 @@ fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut
     input.run_until_parked();
     assert!(input.debug_bounds("continue-reading").is_none());
     assert_count(&mut input, "1 book shown");
+}
+
+/// A return to a place within Continue Reading, above the collection's first
+/// row, comes back to that place rather than to the first book.
+#[gpui::test]
+fn a_return_within_continue_reading_keeps_its_place(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "book.epub", Some("original.epub"));
+    let id = reconcile(&archive.root).present[0].id.clone();
+    let _records = record_progress(&archive.root, &id, "book.epub");
+    for index in 0..40 {
+        add(&archive.root, &format!("{index:04} Shelf.epub"), None);
+    }
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (window, mut input) = library(cx, Some((archive, ready)));
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.run_until_parked();
+    let region = bounds(&mut input, "library-page-region");
+    let preview = bounds(&mut input, "continue-reading");
+    let book = bounds(&mut input, "book-0");
+    let inside = preview.top() - region.top() + px(20.);
+    assert!(inside < book.top() - region.top());
+    let view = library_view(window, &mut input);
+    let offset =
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).page_scroll.offset());
+    input.update(|window, cx| {
+        view.read(cx).page_scroll.scroll_to(inside);
+        window.refresh();
+    });
+    input.run_until_parked();
+    assert_eq!(offset(&mut input), inside);
+    click(&mut input, "nav-favorites");
+    assert_eq!(offset(&mut input), px(0.));
+    click(&mut input, "nav-library");
+    assert_eq!(offset(&mut input), inside);
+    assert!(input.debug_bounds("continue-reading").is_some());
 }

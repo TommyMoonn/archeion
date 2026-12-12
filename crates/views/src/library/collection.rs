@@ -20,10 +20,11 @@ use gpui::{
     StyledImage, Window, div, img, prelude::FluentBuilder, px, relative, rems, size,
 };
 use ui::{
-    Availability, Control, IconRole, Theme, TypeRole, TypeStyle, Typography, layout::Density,
+    Availability, Control, IconRole, Readiness, Theme, TypeRole, TypeStyle, Typography,
+    layout::Density,
 };
 
-use super::{Books, Item, LibraryView, covers::Shown, flag};
+use super::{Books, Item, LibraryView, covers::Shown, flag, route::Position};
 
 /// The reference minimum width of a grid card at each size.
 fn card_min(size: CardSize) -> f32 {
@@ -197,6 +198,43 @@ pub(super) struct Anchor {
     /// Where the collection was scrolled when the anchor was taken.
     offset: Pixels,
     pub(super) first: Option<domain::book_catalog::BookId>,
+}
+
+impl Anchor {
+    /// Where the collection is, by the first book in view, so it can return
+    /// there after the result or its layout changes (INT-008). Above the
+    /// first row, in the header or Continue Reading, the page offset itself
+    /// is the place. From a row's bottom edge through the gap below it, the
+    /// place is the next row's first book, with the share of an item height
+    /// still above it as a negative value, so no book that was in view is
+    /// hidden on return.
+    pub(super) fn position(&self) -> Position {
+        let layout = &self.layout;
+        let rows = self.offset >= layout.top;
+        let first = self.first.as_ref().filter(|_| rows).and_then(|id| {
+            let mut row = self.books.positions.get(id)? / layout.columns;
+            let in_gap = self.offset - layout.row_top(row) >= layout.item.height;
+            let next = self
+                .books
+                .result
+                .books
+                .get((row + 1) * layout.columns)
+                .filter(|_| in_gap);
+            let id = match next {
+                Some(&at) => {
+                    row += 1;
+                    self.books.index.books()[at].id.clone()
+                }
+                None => id.clone(),
+            };
+            let within = (self.offset - layout.row_top(row)) / layout.item.height;
+            Some((id, within.clamp(-layout.pitch() / layout.item.height, 1.)))
+        });
+        Position {
+            offset: self.offset,
+            first,
+        }
+    }
 }
 
 /// The reading progress a book shows, as a whole percent: none for an
@@ -482,10 +520,24 @@ impl LibraryView {
         let positions = &books.result.books;
         let count = positions.len();
         let viewport = self.modality.content_size(window).height;
+        // A destination entered again returns to its first book in view once
+        // its current result is ready. A book no longer in the result leaves
+        // the view near where it was (INT-009).
+        let ready = matches!(self.current_result().readiness(),
+            Readiness::Ready(current) if Arc::ptr_eq(current.value, books));
+        let restored = self.restore.take_if(|_| ready).map(|position| {
+            position
+                .first
+                .and_then(|(id, within)| {
+                    let at = books.positions.get(&id)?;
+                    Some(layout.row_top(at / layout.columns) + layout.item.height * within)
+                })
+                .unwrap_or(position.offset)
+        });
         // Layout clamps the scroll only after this frame draws, so a shorter
         // result or a new layout drawn at the old offset would show nothing.
-        let offset = self
-            .anchored_offset(books, &layout)
+        let offset = restored
+            .unwrap_or_else(|| self.anchored_offset(books, &layout))
             .min(layout.max_offset(count, viewport));
         if offset != self.page_scroll.offset() {
             self.page_scroll.scroll_to(offset);

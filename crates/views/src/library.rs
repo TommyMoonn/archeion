@@ -44,6 +44,7 @@ use crate::{WindowKind, archive_manager::ActiveArchive};
 
 mod collection;
 mod covers;
+mod route;
 #[cfg(all(test, windows))]
 mod tests;
 
@@ -231,6 +232,11 @@ pub struct LibraryView {
     search: Entity<TextInput>,
     _search: Subscription,
     destination: Collection,
+    /// Where the other destinations and archives were left.
+    route: route::Route,
+    /// Where the destination just entered returns to, once its result is
+    /// ready.
+    restore: Option<route::Position>,
     /// Each destination retains its own result within the presented archive.
     books: CollectionResult,
     favorites: CollectionResult,
@@ -243,8 +249,9 @@ pub struct LibraryView {
     items: HashMap<BookId, Item>,
     continuation_items: HashMap<BookId, Item>,
     item_frame: u64,
-    /// The selected books by identity, including those out of view
-    /// (LIB-018). Selection controls arrive with selection mode.
+    /// The selected books by identity, including those out of view. A
+    /// destination or archive change clears them (LIB-018). Selection
+    /// controls arrive with selection mode.
     selected: HashSet<BookId>,
     /// Where the collection keeps its place across a layout change.
     anchor: Option<collection::Anchor>,
@@ -347,6 +354,8 @@ impl LibraryView {
             search,
             _search: subscription,
             destination: Collection::Library,
+            route: route::Route::default(),
+            restore: None,
             books: Scoped::default(),
             favorites: Scoped::default(),
             page_scroll: Scroll::default(),
@@ -367,12 +376,15 @@ impl LibraryView {
     /// Presents the active archive with its Library. The two change
     /// together, so a name never shows over another archive's books
     /// (ST-002). A new snapshot of the same archive keeps the list and its
-    /// scroll position until its own result replaces them; another archive,
-    /// or the same one at another folder, starts afresh.
+    /// scroll position until its own result replaces them. Another archive
+    /// returns to the destination, search and places it was left with in
+    /// this window, or starts at Library; the same archive at another
+    /// folder starts afresh.
     pub fn set_archive(
         &mut self,
         archive: Option<(ActiveArchive, Library)>,
         freshness: Freshness,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let same = match (&self.presented, &archive) {
@@ -393,15 +405,35 @@ impl LibraryView {
         if !unchanged {
             self.books.cancel();
             self.favorites.cancel();
-            // The same archive found at another folder is another
-            // collection: it starts at its top too.
             if !same_folder {
-                self.selected.clear();
-                self.continuation_items.clear();
-                self.page_scroll = Scroll::default();
+                let position = self.leave();
+                let departing = self.presented.as_ref().map(|presented| {
+                    let search = self.search.read(cx).text().to_owned();
+                    (
+                        presented.archive.id,
+                        presented.archive.root.clone(),
+                        route::Visit {
+                            destination: self.destination,
+                            search,
+                            position,
+                        },
+                    )
+                });
+                let arrival = self.route.switch(
+                    departing,
+                    archive
+                        .as_ref()
+                        .map(|(next, _)| (next.id, next.root.as_path())),
+                );
+                self.destination = arrival.destination;
+                // Even an equal text is replaced, so undo and composition
+                // never carry one archive's search into another.
+                self.search.update(cx, |search, cx| {
+                    search.set_text(&arrival.search, window, cx)
+                });
+                self.enter(arrival.position);
                 self.books = Scoped::default();
                 self.favorites = Scoped::default();
-                self.anchor = None;
             }
             self.present(archive);
             self.request_books(cx);
@@ -535,18 +567,42 @@ impl LibraryView {
         }
     }
 
+    /// Shows `destination` where it was left, keeping the one departed
+    /// to return to (ST-005, INT-008). Both keep their results, so
+    /// returning neither queries again nor waits when nothing changed.
     fn navigate(&mut self, destination: Collection, cx: &mut Context<Self>) {
         if self.destination == destination {
             return;
         }
         self.current_result_mut().cancel();
+        let place = self.leave();
+        let next = self.route.navigate(self.destination, place, destination);
         self.destination = destination;
-        self.selected.clear();
-        self.continuation_items.clear();
-        self.page_scroll = Scroll::default();
-        self.anchor = None;
+        self.enter(next);
         self.request_books(cx);
         cx.notify();
+    }
+
+    /// Where the current destination is left: a return not yet made, or the
+    /// first book in view. Leaving clears the selection (LIB-018).
+    fn leave(&mut self) -> route::Position {
+        self.selected.clear();
+        self.restore.take().unwrap_or_else(|| {
+            self.anchor.take().map_or_else(
+                || route::Position {
+                    offset: self.page_scroll.offset(),
+                    first: None,
+                },
+                |anchor| anchor.position(),
+            )
+        })
+    }
+
+    fn enter(&mut self, position: route::Position) {
+        self.anchor = None;
+        self.continuation_items.clear();
+        self.page_scroll.scroll_to(position.offset);
+        self.restore = Some(position);
     }
 
     fn heading(&self) -> &'static str {
@@ -1337,6 +1393,12 @@ impl LibraryView {
             }
             self.continuation_items.clear();
             self.anchor = None;
+        }
+        // An entered destination returns to a place only in a collection.
+        if let Readiness::Ready(current) = self.current_result().readiness()
+            && current.value.result.outcome != Outcome::Found
+        {
+            self.restore = None;
         }
         let m = &self.modality;
         let region = div()

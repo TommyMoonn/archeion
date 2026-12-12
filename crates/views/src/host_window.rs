@@ -168,11 +168,12 @@ impl HostWindow {
         &mut self,
         presented: Option<(ActiveArchive, Library)>,
         freshness: Freshness,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Body::Library(library) = &self.body {
             library.update(cx, |library, cx| {
-                library.set_archive(presented, freshness, cx)
+                library.set_archive(presented, freshness, window, cx)
             });
         }
     }
