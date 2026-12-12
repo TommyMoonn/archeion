@@ -757,6 +757,7 @@ fn window_content(kind: WindowKind, host: &Host) -> WindowContent {
         WindowKind::Settings => WindowContent::Settings(SettingsContent {
             startup: services.preferences.startup_behavior,
             remember_placement: services.preferences.remember_window_placement,
+            animations: services.preferences.animations,
             busy: host.placement_busy || host.placement_prompt,
             error: settings_status(host),
             change: change_setting,
@@ -844,9 +845,11 @@ fn change_setting(setting: Setting, cx: &mut App) {
         return;
     };
     let remember = !services.preferences.remember_window_placement;
+    let animations = !services.preferences.animations;
     let change = match setting {
         Setting::Startup(behavior) => PreferenceChange::StartupBehavior(behavior),
         Setting::ToggleRememberPlacement => PreferenceChange::RememberWindowPlacement(remember),
+        Setting::ToggleAnimations => PreferenceChange::Animations(animations),
         Setting::ResetWindow => PreferenceChange::Reset(PreferenceGroup::Window),
     };
     let store = Arc::clone(&services.store);
@@ -871,6 +874,7 @@ fn change_setting(setting: Setting, cx: &mut App) {
                         let preferences = &mut services.preferences;
                         match setting {
                             Setting::Startup(behavior) => preferences.startup_behavior = behavior,
+                            Setting::ToggleAnimations => preferences.animations = animations,
                             // Turning placement off also discards the saved
                             // bounds; a reset restores both defaults.
                             Setting::ToggleRememberPlacement | Setting::ResetWindow => {
@@ -898,6 +902,13 @@ fn change_setting(setting: Setting, cx: &mut App) {
                 }
             };
             cx.global_mut::<Host>().placement_error = error;
+            if saved
+                && setting == Setting::ToggleAnimations
+                && let Ok(services) = &cx.global::<Host>().services
+            {
+                let preferences = services.preferences.clone();
+                Appearance::adopt_preferences(&preferences, cx);
+            }
             project_settings(cx);
             complete_pending_close(cx, saved);
             quit_if_settled(cx);
@@ -998,11 +1009,12 @@ fn project_settings(cx: &mut App) {
     {
         let startup = services.preferences.startup_behavior;
         let remember = services.preferences.remember_window_placement;
+        let animations = services.preferences.animations;
         let busy = host.placement_busy || host.placement_prompt;
         let status = settings_status(host);
         settings
             .update(cx, |view, _, cx| {
-                view.set_settings(startup, remember, busy, status, cx)
+                view.set_settings(startup, remember, animations, busy, status, cx)
             })
             .ok();
     }

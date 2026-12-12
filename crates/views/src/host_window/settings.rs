@@ -23,6 +23,7 @@ pub(super) struct Settings {
     startup: [FocusHandle; 2],
     pub(super) remember: FocusHandle,
     reset: FocusHandle,
+    animations: FocusHandle,
 }
 
 impl Settings {
@@ -33,6 +34,7 @@ impl Settings {
             startup: [stop(), stop()],
             remember: stop(),
             reset: stop(),
+            animations: stop(),
         }
     }
 
@@ -46,6 +48,7 @@ impl Settings {
         let SettingsContent {
             startup,
             remember_placement,
+            animations,
             busy,
             error,
             change,
@@ -112,6 +115,21 @@ impl Settings {
             move |_, cx| change(Setting::ResetWindow, cx),
         )
         .debug_selector(|| "reset-placement".into());
+        let motion = ui::preference_switch(
+            Control {
+                id: "animations",
+                label: "Animations".into(),
+                description: None,
+                focus: &self.animations,
+                availability,
+            },
+            animations,
+            theme,
+            modality,
+            window,
+            move |_, cx| change(Setting::ToggleAnimations, cx),
+        )
+        .debug_selector(|| "animations".into());
         let status = error.map(|error| (Tone::Error, error.into()));
         div()
             .id("settings")
@@ -168,6 +186,15 @@ impl Settings {
                                 div().flex().child(reset),
                             )),
                     )
+                    .child(ui::group("appearance-settings", "Appearance", theme).child(
+                        ui::preference_row(
+                            "animations-row",
+                            "Animations",
+                            Some("Enable subtle app transitions."),
+                            theme,
+                            div().flex().child(motion),
+                        ),
+                    ))
                     .child(
                         ui::status_line("settings-feedback", status, theme)
                             // The pending write is announced, never shown:
@@ -189,6 +216,7 @@ impl HostWindow {
         &mut self,
         startup: StartupBehavior,
         remember_placement: bool,
+        animations: bool,
         busy: bool,
         error: Option<&'static str>,
         cx: &mut Context<Self>,
@@ -197,6 +225,7 @@ impl HostWindow {
             let content = &mut settings.content;
             content.startup = startup;
             content.remember_placement = remember_placement;
+            content.animations = animations;
             content.busy = busy;
             content.error = error;
             cx.notify();

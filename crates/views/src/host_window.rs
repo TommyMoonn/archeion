@@ -57,6 +57,7 @@ pub enum WindowContent {
 pub struct SettingsContent {
     pub startup: StartupBehavior,
     pub remember_placement: bool,
+    pub animations: bool,
     /// A settings write is in progress; the controls wait for it.
     pub busy: bool,
     pub error: Option<&'static str>,
@@ -67,6 +68,7 @@ pub struct SettingsContent {
 pub enum Setting {
     Startup(StartupBehavior),
     ToggleRememberPlacement,
+    ToggleAnimations,
     ResetWindow,
 }
 
