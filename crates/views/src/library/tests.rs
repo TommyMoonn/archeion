@@ -2069,9 +2069,9 @@ fn folders_show_real_topology_and_keep_their_search_separate_from_books(cx: &mut
     assert_count(&mut input, "3 folders shown");
 }
 
-/// Folder activation uses the direct book collection. A hidden descendant
-/// can be reached with keyboard disclosure and a removed route falls back
-/// to the closest existing parent, not a stale or unrelated collection.
+/// Folder detail exposes direct children and books without flattening the
+/// hierarchy. Tree disclosure, card navigation and ancestor recovery share
+/// one route and cannot activate a neighboring folder.
 #[gpui::test]
 fn nested_folders_follow_the_real_hierarchy_and_repair_a_removed_route(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
@@ -2083,7 +2083,7 @@ fn nested_folders_follow_the_real_hierarchy_and_repair_a_removed_route(cx: &mut 
         Some("other-publication.epub"),
     );
     add(&archive.root, "Fictional/other.epub", Some("original.epub"));
-    fs::create_dir_all(archive.root.join("Fiction/Volume One/Empty")).unwrap();
+    fs::create_dir_all(archive.root.join("Fiction/Volume One/Part/Empty")).unwrap();
     let (window, mut input) = library(
         cx,
         Some((archive.clone(), Library::Ready(reconcile(&archive.root)))),
@@ -2093,34 +2093,91 @@ fn nested_folders_follow_the_real_hierarchy_and_repair_a_removed_route(cx: &mut 
     input.run_until_parked();
     assert!(input.debug_bounds("tree:Fiction/Volume One").is_none());
 
-    // The integrated chevron expands and collapses without activating the
-    // folder or changing the current collection.
+    // Disclosure changes the visible hierarchy, never the destination.
+    // The following sibling moves out of the revealed branch and returns
+    // to its original position; no hidden rows reserve space after collapse.
+    let sibling = bounds(&mut input, "tree:Fictional");
     click(&mut input, "tree-disclosure:Fiction");
-    assert!(input.debug_bounds("tree:Fiction/Volume One").is_some());
+    let child = bounds(&mut input, "tree:Fiction/Volume One");
+    assert!(bounds(&mut input, "tree:Fictional").top() >= child.bottom());
     assert_count(&mut input, "3 books shown");
     click(&mut input, "tree-disclosure:Fiction");
     assert!(input.debug_bounds("tree:Fiction/Volume One").is_none());
+    assert_eq!(bounds(&mut input, "tree:Fictional"), sibling);
     assert_count(&mut input, "3 books shown");
 
-    click(&mut input, "nav-folders");
-    assert_count(&mut input, "4 folders shown");
+    // Opening a branch reveals one level. Repeating activation collapses
+    // without leaving the direct collection or hiding its child cards.
+    click(&mut input, "tree:Fiction");
+    assert_count(&mut input, "1 folder · 1 book shown");
+    assert!(input.debug_bounds("tree:Fiction/Volume One").is_some());
+    assert!(input.debug_bounds("folder:Fiction/Volume One").is_some());
+    assert!(
+        input
+            .debug_bounds("folder:Fiction/Volume One/Part")
+            .is_none()
+    );
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    click(&mut input, "tree:Fiction");
+    assert!(input.debug_bounds("tree:Fiction/Volume One").is_none());
+    assert_count(&mut input, "1 folder · 1 book shown");
+
+    // A matching child is searchable alongside the direct books, and
+    // editing Backspace must not be treated as a parent-navigation shortcut.
+    click(&mut input, "library-search");
+    input.simulate_input("Volume One");
+    assert_count(&mut input, "1 folder · 0 books shown");
+    crate::tests::press(&mut input, "backspace");
+    assert_count(&mut input, "1 folder · 0 books shown");
+    assert_eq!(search_text(window, &mut input), "Volume On");
+    crate::tests::press(&mut input, "escape");
+    assert_count(&mut input, "1 folder · 1 book shown");
     click(&mut input, "folder:Fiction/Volume One");
-    assert_count(&mut input, "1 book shown");
+    assert_count(&mut input, "1 folder · 1 book shown");
     assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
     assert!(input.debug_bounds("tree:Fiction/Volume One").is_some());
 
+    // Keyboard disclosure still traverses the hierarchy. A folder with
+    // only subfolders must not advertise itself as empty.
     click(&mut input, "tree:Fiction/Volume One");
-    crate::tests::press(&mut input, "right");
+    // The first click on the current row expands it; Right moves to Part.
+    crate::tests::press(&mut input, "right enter");
+    assert_count(&mut input, "1 folder · 0 books shown");
     assert!(
         input
-            .debug_bounds("tree:Fiction/Volume One/Empty")
+            .debug_bounds("folder:Fiction/Volume One/Part/Empty")
             .is_some()
     );
-    crate::tests::press(&mut input, "right enter");
+    assert!(input.debug_bounds("library-empty").is_none());
+
+    // Leaf disclosures are visible and independently clickable. Toggling
+    // one must not navigate or interfere with standard parent traversal.
+    click(&mut input, "tree-disclosure:Fiction/Volume One/Part/Empty");
+    assert_count(&mut input, "1 folder · 0 books shown");
+    assert!(
+        input
+            .debug_bounds("folder:Fiction/Volume One/Part/Empty")
+            .is_some()
+    );
+    crate::tests::press(&mut input, "left enter");
+    assert!(
+        input
+            .debug_bounds("tree:Fiction/Volume One/Part/Empty")
+            .is_none()
+    );
+    assert_count(&mut input, "1 folder · 0 books shown");
+
+    click(&mut input, "library-search");
+    input.simulate_input("not present");
+    assert_count(&mut input, "0 books shown");
+    assert!(input.debug_bounds("library-no-matches").is_some());
+    crate::tests::press(&mut input, "escape");
+    assert_count(&mut input, "1 folder · 0 books shown");
+    click(&mut input, "folder:Fiction/Volume One/Part/Empty");
     assert_count(&mut input, "0 books shown");
     assert!(input.debug_bounds("library-empty").is_some());
 
-    fs::remove_dir(archive.root.join("Fiction/Volume One/Empty")).unwrap();
+    fs::remove_dir(archive.root.join("Fiction/Volume One/Part/Empty")).unwrap();
     let next = reconcile(&archive.root);
     window
         .update(&mut input, |host, window, cx| {
@@ -2133,17 +2190,19 @@ fn nested_folders_follow_the_real_hierarchy_and_repair_a_removed_route(cx: &mut 
         })
         .unwrap();
     input.run_until_parked();
-    assert_count(&mut input, "1 book shown");
-    assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    assert_count(&mut input, "0 books shown");
+    assert!(input.debug_bounds("library-empty").is_some());
     assert!(
         input
-            .debug_bounds("tree:Fiction/Volume One/Empty")
+            .debug_bounds("tree:Fiction/Volume One/Part/Empty")
             .is_none()
     );
-
     click(&mut input, "folder-back");
-    assert_count(&mut input, "1 book shown");
+    assert_count(&mut input, "1 folder · 1 book shown");
+    assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    crate::tests::press(&mut input, "alt-up");
+    assert_count(&mut input, "1 folder · 1 book shown");
     assert_eq!(titles_shown(window, &mut input), ["Original"]);
-    click(&mut input, "folder-back");
-    assert_count(&mut input, "3 folders shown");
+    click(&mut input, "breadcrumb:Folders");
+    assert_count(&mut input, "4 folders shown");
 }

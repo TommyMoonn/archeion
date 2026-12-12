@@ -47,7 +47,7 @@ struct TreeItem {
 pub(super) struct Tree {
     scroll: Scroll,
     items: HashMap<PathBuf, TreeItem>,
-    breadcrumb: Extent,
+    breadcrumbs: HashMap<PathBuf, TreeItem>,
     tab_path: Option<PathBuf>,
 }
 
@@ -56,6 +56,40 @@ impl Tree {
         self.items
             .values()
             .any(|item| item.focus.is_focused(window))
+    }
+}
+
+/// One visual subtree. Only its outer height changes; the rows inside keep
+/// their full geometry, clipped top-to-bottom during disclosure.
+struct TreeSection {
+    content: gpui::Div,
+    height: f32,
+    progress: f32,
+}
+
+impl TreeSection {
+    fn new(progress: f32) -> Self {
+        Self {
+            content: div().flex().flex_col().flex_none(),
+            height: 0.,
+            progress,
+        }
+    }
+
+    fn finish(sections: &mut Vec<Self>) {
+        let child = sections.pop().expect("child tree section");
+        let parent = sections.last_mut().expect("parent tree section");
+        let height = child.height * child.progress;
+        parent.height += height;
+        parent.content = std::mem::replace(&mut parent.content, div()).child(
+            div()
+                .flex_none()
+                .min_w_0()
+                .when(child.progress < 1., |clip| {
+                    clip.h(rems(height)).overflow_hidden()
+                })
+                .child(child.content),
+        );
     }
 }
 
@@ -70,7 +104,7 @@ fn display(path: &Path) -> String {
 }
 
 impl LibraryView {
-    fn folder_index(&self) -> Option<Arc<FolderIndex>> {
+    pub(super) fn folder_index(&self) -> Option<Arc<FolderIndex>> {
         self.presented.as_ref()?.index.folders.get().cloned()
     }
 
@@ -94,19 +128,29 @@ impl LibraryView {
             self.navigate(Collection::Folders, cx);
         }
         if self.folder_navigation.current == next {
+            if let Some(path) = &next {
+                self.folder_navigation.reveal(path);
+                cx.notify();
+            }
             return;
         }
         let from_card = self
             .folder_items
             .values()
             .any(|item| item.focus.is_focused(window));
-        let from_back = self.focus.folder_back.is_focused(window);
+        let from_back = self.focus.folder_back.is_focused(window)
+            || self
+                .folder_tree
+                .breadcrumbs
+                .values()
+                .any(|item| item.focus.is_focused(window));
         self.folder_books = Scoped::default();
         let selected = std::mem::take(&mut self.selected);
         let place = self.leave();
         self.selected = selected;
         self.folder_navigation.save(place);
         self.folder_navigation.current = next;
+        self.update_search_prompt(cx);
         if let Some(path) = self.folder_navigation.current.clone() {
             self.folder_navigation.reveal(&path);
             self.folder_tree.tab_path = Some(path);
@@ -123,6 +167,41 @@ impl LibraryView {
         }
         self.request_books(cx);
         cx.notify();
+    }
+
+    /// Row activation opens the folder and reveals its immediate children.
+    /// A second activation of the current branch toggles without requerying.
+    fn activate_tree_folder(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let has_children = self.folder_index().is_some_and(|index| {
+            !index
+                .children(path, self.presentation.folder_sort)
+                .is_empty()
+        });
+        if self.destination == Collection::Folders
+            && self.folder_navigation.current.as_deref() == Some(path)
+        {
+            if has_children {
+                self.toggle_folder(path, window, cx);
+            }
+            return;
+        }
+        if has_children {
+            self.folder_navigation.expanded.insert(path.to_path_buf());
+        }
+        self.open_folder(Some(path.to_path_buf()), window, cx);
+    }
+
+    pub(super) fn open_parent_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination == Collection::Folders
+            && let Some(path) = self.folder_navigation.current.as_deref()
+        {
+            self.open_folder(parent(path), window, cx);
+            if self.folder_overview() {
+                window.focus(&self.focus.folders, cx);
+            } else {
+                window.focus(&self.focus.folder_back, cx);
+            }
+        }
     }
 
     /// A complete scan may establish that a path no longer exists. A
@@ -156,10 +235,28 @@ impl LibraryView {
             self.folder_books = Scoped::default();
             self.folder_navigation.current = next;
             if self.destination == Collection::Folders {
+                let from_detail = self.focus.folder_back.is_focused(window)
+                    || self
+                        .folder_tree
+                        .breadcrumbs
+                        .values()
+                        .any(|item| item.focus.is_focused(window))
+                    || self
+                        .folder_items
+                        .values()
+                        .any(|item| item.focus.is_focused(window))
+                    || self
+                        .items
+                        .values()
+                        .any(|item| item.focus.is_focused(window));
                 self.selected.clear();
                 self.enter(self.folder_navigation.place());
-                if self.folder_overview() && self.focus.folder_back.is_focused(window) {
-                    window.focus(&self.focus.folders, cx);
+                if from_detail {
+                    if self.folder_overview() {
+                        window.focus(&self.focus.folders, cx);
+                    } else {
+                        window.focus(&self.focus.folder_back, cx);
+                    }
                 }
             }
         }
@@ -169,20 +266,17 @@ impl LibraryView {
     }
 
     pub(super) fn render_folder_breadcrumb(
-        &self,
+        &mut self,
         theme: &Theme,
         window: &Window,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let path = self
-            .folder_navigation
-            .current
-            .as_ref()
-            .expect("folder detail");
-        let next = parent(path);
-        let label = display(path);
+        let Some(path) = self.folder_navigation.current.clone() else {
+            return div().into_any_element();
+        };
+        let next = parent(&path);
         let view = cx.weak_entity();
-        ui::compact_icon_label_button(
+        let back = ui::icon_button(
             Control {
                 id: "folder-back",
                 label: next.as_ref().map_or_else(
@@ -193,10 +287,6 @@ impl LibraryView {
                 focus: &self.focus.folder_back,
                 availability: Availability::Available,
             },
-            (
-                format!("Folders / {label}").into(),
-                &self.folder_tree.breadcrumb,
-            ),
             IconRole::Back,
             theme,
             &self.modality,
@@ -205,10 +295,75 @@ impl LibraryView {
                 let _ = view.update(cx, |view, cx| view.open_folder(next.clone(), window, cx));
             },
         )
-        .aria_description(format!("Current folder: {label}"))
-        .debug_selector(|| "folder-back".into())
-        .max_w_full()
-        .into_any_element()
+        .debug_selector(|| "folder-back".into());
+        let mut ancestors: Vec<_> = path.ancestors().skip(1).map(Path::to_path_buf).collect();
+        ancestors.reverse();
+        self.folder_tree
+            .breadcrumbs
+            .retain(|path, _| ancestors.contains(path));
+        let mut row = div()
+            .id("folder-breadcrumb")
+            .role(Role::Group)
+            .aria_label("Folder path")
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .child(back);
+        for ancestor in ancestors {
+            let is_root = ancestor.as_os_str().is_empty();
+            let name: SharedString = ancestor.file_name().map_or_else(
+                || "Folders".into(),
+                |name| name.to_string_lossy().into_owned().into(),
+            );
+            let item = self
+                .folder_tree
+                .breadcrumbs
+                .entry(ancestor.clone())
+                .or_insert_with(|| TreeItem {
+                    focus: cx.focus_handle(),
+                    name: Extent::default(),
+                });
+            let target = (!is_root).then(|| ancestor.clone());
+            let view = cx.weak_entity();
+            let label = if is_root {
+                "Folders".to_owned()
+            } else {
+                display(&ancestor)
+            };
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("breadcrumb:{label}")))
+                    .max_w_full()
+                    .min_w_0()
+                    .child(
+                        ui::compact_icon_label_button(
+                            Control {
+                                id: "folder-ancestor",
+                                label: name.clone(),
+                                description: None,
+                                focus: &item.focus,
+                                availability: Availability::Available,
+                            },
+                            (name, &item.name),
+                            IconRole::Next,
+                            theme,
+                            &self.modality,
+                            window,
+                            move |window, cx| {
+                                let _ = view.update(cx, |view, cx| {
+                                    view.open_folder(target.clone(), window, cx)
+                                });
+                            },
+                        )
+                        .aria_description(label.clone())
+                        .debug_selector(move || format!("breadcrumb:{label}"))
+                        .max_w(rems(180. / 16.)),
+                    ),
+            );
+        }
+        row.into_any_element()
     }
 
     /// Flatten only expanded branches, using the index's already-sorted
@@ -272,7 +427,7 @@ impl LibraryView {
                 }
                 Some(index.entries()[children[0]].path.clone())
             }
-            "left" if self.folder_navigation.expanded.contains(path) => {
+            "left" if !children.is_empty() && self.folder_navigation.expanded.contains(path) => {
                 self.toggle_folder(path, window, cx);
                 return;
             }
@@ -310,7 +465,38 @@ impl LibraryView {
         let Some(index) = self.folder_index() else {
             return div().into_any_element();
         };
-        let rows = self.visible_folders(&index);
+        let sort = self.presentation.folder_sort;
+        // Include closing branches only while their shared disclosure tween
+        // is running. Logical visibility is independent of their exit paint.
+        let mut pending: Vec<_> = index
+            .children(Path::new(""), sort)
+            .iter()
+            .rev()
+            .map(|&at| (at, 0, true))
+            .collect();
+        let mut rows = Vec::new();
+        while let Some((at, depth, active)) = pending.pop() {
+            let folder = &index.entries()[at];
+            let expanded = self.folder_navigation.expanded.contains(&folder.path);
+            let progress = ui::tween(
+                SharedString::from(format!("folder-tree-chevron:{}", folder.display_path)),
+                if expanded { 1. } else { 0. },
+                ui::STANDARD,
+                theme.animate,
+                window,
+                cx,
+            );
+            rows.push((at, depth, active, expanded, progress));
+            if expanded || progress > 0. {
+                pending.extend(
+                    index
+                        .children(&folder.path, sort)
+                        .iter()
+                        .rev()
+                        .map(|&child| (child, depth + 1, active && expanded)),
+                );
+            }
+        }
         if rows.is_empty() {
             self.folder_tree.items.clear();
             self.folder_tree.tab_path = None;
@@ -318,7 +504,8 @@ impl LibraryView {
         }
         let visible: HashSet<_> = rows
             .iter()
-            .map(|(at, _)| &index.entries()[*at].path)
+            .filter(|(_, _, active, _, _)| *active)
+            .map(|(at, _, _, _, _)| &index.entries()[*at].path)
             .collect();
         self.folder_tree
             .items
@@ -340,102 +527,138 @@ impl LibraryView {
             .unwrap_or_else(|| index.entries()[rows[0].0].path.clone());
         self.folder_tree.tab_path = Some(tab_path.clone());
         let c = &theme.colors;
-        let sort = self.presentation.folder_sort;
         let view = cx.weak_entity();
-        let mut tree = div().flex().flex_col().gap_0p5().px(rems(6. / 16.)).pb_2();
-        for (at, depth) in rows {
+        let row_height = ui::ControlSize::Standard.height();
+        let gap = 2. / 16.;
+        // Stack of clipped subtrees rather than per-row fades. Each branch
+        // reveals its children as one surface; siblings move with its height.
+        let mut sections = vec![TreeSection::new(1.)];
+        let mut rows = rows.into_iter().peekable();
+        let mut first = true;
+        while let Some((at, depth, active, expanded, progress)) = rows.next() {
+            while sections.len() > depth + 1 {
+                TreeSection::finish(&mut sections);
+            }
             let folder = &index.entries()[at];
-            let item = self
-                .folder_tree
-                .items
-                .entry(folder.path.clone())
-                .or_insert_with(|| TreeItem {
-                    focus: cx.focus_handle(),
-                    name: Extent::default(),
-                })
-                .clone();
             let path = folder.path.clone();
             let current = self.destination == Collection::Folders
                 && self.folder_navigation.current.as_ref() == Some(&path);
-            let expanded = self.folder_navigation.expanded.contains(&path);
             let has_children = !index.children(&path, sort).is_empty();
-            let open = view.clone();
-            let open_path = path.clone();
-            let keyboard = view.clone();
-            let key_path = path.clone();
+            let icon = if current {
+                IconRole::FolderOpen
+            } else {
+                IconRole::Folder
+            };
             let indentation = depth.min(5) as f32 * 11.;
-            let mut row = ui::nav_item_with_extent(
-                Control {
-                    id: "folder-tree-select",
-                    label: folder.name.clone().into(),
-                    description: None,
-                    focus: &item.focus,
-                    availability: Availability::Available,
-                },
-                if current {
-                    IconRole::FolderOpen
-                } else {
-                    IconRole::Folder
-                },
-                current,
-                &item.name,
-                path == tab_path,
-                theme,
-                &self.modality,
-                window,
-                move |window, cx| {
-                    let _ = open.update(cx, |view, cx| {
-                        view.open_folder(Some(open_path.clone()), window, cx)
-                    });
-                },
-            )
-            .role(Role::TreeItem)
-            .aria_level(depth + 1)
-            .aria_selected(current)
-            .aria_description(folder.display_path.clone())
-            .when(has_children, |row| row.aria_expanded(expanded))
-            .debug_selector({
-                let name = folder.display_path.clone();
-                move || format!("tree:{name}")
-            })
-            .min_w_0()
-            .pl(rems((11. + indentation) / 16.))
-            .on_key_down(move |event, window, cx| {
-                let key = event.keystroke.key.as_str();
-                if matches!(key, "up" | "down" | "left" | "right" | "home" | "end") {
-                    cx.stop_propagation();
-                    let _ = keyboard.update(cx, |view, cx| {
-                        view.folder_tree_key(&key_path, key, window, cx)
-                    });
-                }
-            });
-            if has_children {
-                let angle = ui::tween(
-                    SharedString::from(format!("folder-tree-chevron:{}", folder.display_path)),
-                    if expanded {
-                        std::f32::consts::FRAC_PI_2
-                    } else {
-                        0.
-                    },
-                    ui::STANDARD,
-                    theme.animate,
-                    window,
-                    cx,
+            let disclosure = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(rems(28. / 16.))
+                .self_stretch()
+                .child(
+                    ui::icon(IconRole::Next, theme)
+                        .size(rems(12. / 16.))
+                        .text_color(c.muted)
+                        .with_transformation(gpui::Transformation::rotate(gpui::radians(
+                            progress * std::f32::consts::FRAC_PI_2,
+                        ))),
                 );
+            let row = if active {
+                let item = self
+                    .folder_tree
+                    .items
+                    .entry(folder.path.clone())
+                    .or_insert_with(|| TreeItem {
+                        focus: cx.focus_handle(),
+                        name: Extent::default(),
+                    })
+                    .clone();
+                let open = view.clone();
+                let open_path = path.clone();
+                let keyboard = view.clone();
+                let key_path = path.clone();
                 let toggle = view.clone();
                 let target = path.clone();
                 let focus = item.focus.clone();
-                let accessible = view.clone();
-                let accessible_path = path.clone();
-                let action = if expanded {
-                    gpui::AccessibleAction::Collapse
-                } else {
-                    gpui::AccessibleAction::Expand
-                };
-                // A pointer-only subregion of the row, not a second button.
-                // It shares the row's hover, selection, focus and accessible node.
-                row = row
-                    .on_a11y_action(
+                let hover = c.pressed;
+                let disclosure = disclosure
+                    .id("folder-tree-chevron")
+                    .debug_selector({
+                        let path = folder.display_path.clone();
+                        move || format!("tree-disclosure:{path}")
+                    })
+                    .rounded(ui::layout::radius::CONTROL)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        window.focus(&focus, cx);
+                        window.prevent_default();
+                    })
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        let _ = toggle.update(cx, |view, cx| {
+                            view.toggle_folder(&target, window, cx);
+                        });
+                    })
+                    .into_any_element();
+                let mut row = ui::nav_item_with_extent(
+                    Control {
+                        id: "folder-tree-select",
+                        label: folder.name.clone().into(),
+                        description: None,
+                        focus: &item.focus,
+                        availability: Availability::Available,
+                    },
+                    icon,
+                    current,
+                    &item.name,
+                    disclosure,
+                    path == tab_path,
+                    theme,
+                    &self.modality,
+                    window,
+                    move |window, cx| {
+                        let _ = open.update(cx, |view, cx| {
+                            view.activate_tree_folder(&open_path, window, cx)
+                        });
+                    },
+                )
+                .role(Role::TreeItem)
+                .aria_level(depth + 1)
+                .aria_selected(current)
+                .aria_description(folder.display_path.clone())
+                .when(has_children, |row| row.aria_expanded(expanded))
+                .debug_selector({
+                    let name = folder.display_path.clone();
+                    move || format!("tree:{name}")
+                })
+                .on_key_down(move |event, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    let modifiers = event.keystroke.modifiers;
+                    if !modifiers.alt
+                        && !modifiers.control
+                        && !modifiers.platform
+                        && !modifiers.shift
+                        && matches!(key, "up" | "down" | "left" | "right" | "home" | "end")
+                    {
+                        cx.stop_propagation();
+                        let _ = keyboard.update(cx, |view, cx| {
+                            view.folder_tree_key(&key_path, key, window, cx)
+                        });
+                    }
+                });
+                if has_children {
+                    let accessible = view.clone();
+                    let accessible_path = path.clone();
+                    let action = if expanded {
+                        gpui::AccessibleAction::Collapse
+                    } else {
+                        gpui::AccessibleAction::Expand
+                    };
+                    row = row.on_a11y_action(
                         action,
                         self.modality.guard(&item.focus, move |_, window, cx| {
                             let _ = accessible.update(cx, |view, cx| {
@@ -446,50 +669,55 @@ impl LibraryView {
                                 }
                             });
                         }),
-                    )
-                    .child(
-                        div()
-                            .id("folder-tree-chevron")
-                            .debug_selector({
-                                let path = folder.display_path.clone();
-                                move || format!("tree-disclosure:{path}")
-                            })
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .w(rems(24. / 16.))
-                            .self_stretch()
-                            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                                cx.stop_propagation();
-                                window.focus(&focus, cx);
-                                window.prevent_default();
-                            })
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                let _ = toggle.update(cx, |view, cx| {
-                                    view.toggle_folder(&target, window, cx);
-                                });
-                            })
-                            .child(
-                                ui::icon(IconRole::Next, theme)
-                                    .size(rems(12. / 16.))
-                                    .text_color(c.muted)
-                                    .with_transformation(gpui::Transformation::rotate(
-                                        gpui::radians(angle),
-                                    )),
-                            ),
                     );
-            }
-            tree = tree.child(
+                }
+                row
+            } else {
+                ui::nav_item_leaving(
+                    folder.name.clone().into(),
+                    icon,
+                    current,
+                    disclosure.into_any_element(),
+                    theme,
+                )
+            };
+            let row = row
+                .min_w_0()
+                .h(row_height)
+                .flex_none()
+                .pl(rems(indentation / 16.))
+                .pr(rems(8. / 16.))
+                .gap(rems(4. / 16.));
+            let top = if first { 0. } else { gap };
+            first = false;
+            let section = sections.last_mut().expect("root tree section");
+            section.height += row_height.0 + top;
+            section.content = std::mem::replace(&mut section.content, div()).child(
                 div()
                     .id(SharedString::from(format!(
                         "folder-tree:{}",
                         folder.display_path
                     )))
+                    .flex_none()
+                    .pt(rems(top))
                     .child(row),
             );
+            if rows
+                .peek()
+                .is_some_and(|(_, next_depth, ..)| *next_depth > depth)
+            {
+                sections.push(TreeSection::new(progress));
+            }
         }
+        while sections.len() > 1 {
+            TreeSection::finish(&mut sections);
+        }
+        let tree = sections
+            .pop()
+            .expect("root tree section")
+            .content
+            .px(rems(6. / 16.))
+            .pb_2();
         div()
             .flex()
             .flex_col()

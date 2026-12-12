@@ -129,6 +129,15 @@ impl FolderIndex {
             FolderSort::Path => &self.by_path,
             FolderSort::MostBooks => &self.by_count,
         };
+        self.matching(order, text)
+    }
+
+    /// Search only the immediate children, never descendants or other folders.
+    pub fn query_children(&self, parent: &Path, text: &str, sort: FolderSort) -> Vec<usize> {
+        self.matching(self.children(parent, sort), text)
+    }
+
+    fn matching(&self, order: &[usize], text: &str) -> Vec<usize> {
         let query = Folded::new(text);
         order
             .iter()

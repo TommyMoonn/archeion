@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, App, CursorStyle, Div, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Toggled, Window,
+    AccessibleAction, AnyElement, App, CursorStyle, Div, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Toggled, Window,
     accesskit::{self, Live},
     canvas, div, fill,
     prelude::FluentBuilder,
@@ -617,7 +617,7 @@ pub fn nav_item(
     open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     nav_item_inner(
-        control, icon, current, show_label, None, true, theme, modality, window, open,
+        control, icon, current, show_label, None, None, true, theme, modality, window, open,
     )
 }
 
@@ -628,6 +628,7 @@ pub fn nav_item_with_extent(
     icon: IconRole,
     current: bool,
     extent: &crate::Extent,
+    leading: AnyElement,
     tab_stop: bool,
     theme: &Theme,
     modality: &FocusModality,
@@ -640,6 +641,7 @@ pub fn nav_item_with_extent(
         current,
         true,
         Some(extent),
+        Some(leading),
         tab_stop,
         theme,
         modality,
@@ -655,13 +657,13 @@ fn nav_item_inner(
     current: bool,
     show_label: bool,
     extent: Option<&crate::Extent>,
+    leading: Option<AnyElement>,
     tab_stop: bool,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let c = &theme.colors;
     let id = control.id;
     let label = control.label.clone();
     let unavailable = control.availability.reason().is_some();
@@ -674,6 +676,37 @@ fn nav_item_inner(
     } else {
         Hint::Reason
     };
+    let (look, icon_look) = nav_item_looks(current, theme);
+    let base = base(
+        control,
+        Role::Button,
+        tab_stop,
+        hint,
+        theme,
+        modality,
+        window,
+        move |node| {
+            if current {
+                node.set_aria_current(accesskit::AriaCurrent::Page);
+            }
+        },
+    );
+    nav_item_content(
+        activatable(base, look, Ring::Inside, theme, open),
+        id,
+        label,
+        icon,
+        icon_look,
+        unavailable,
+        show_label,
+        extent,
+        leading,
+        theme,
+    )
+}
+
+fn nav_item_looks(current: bool, theme: &Theme) -> (Look, Look) {
+    let c = &theme.colors;
     let look = if current {
         Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
     } else {
@@ -690,25 +723,64 @@ fn nav_item_inner(
     } else {
         look
     };
-    let base = base(
-        control,
-        Role::Button,
-        tab_stop,
-        hint,
+    (look, icon_look)
+}
+
+/// Paint a leaving navigation row using the same layout and rest colors as
+/// the live control, but without focus, hit targets, or accessible actions.
+/// Its caller owns the short exit clip and removes it when that settles.
+pub fn nav_item_leaving(
+    label: SharedString,
+    icon: IconRole,
+    current: bool,
+    leading: AnyElement,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (look, icon_look) = nav_item_looks(current, theme);
+    let row = div()
+        .id("leaving-navigation-item")
+        .role(Role::Group)
+        .a11y_synthetic_children(|tree| tree.parent_node().set_hidden())
+        .flex()
+        .items_center()
+        .min_h(ControlSize::Standard.height())
+        .rounded(radius::CONTROL)
+        .border(BORDER)
+        .border_color(look.rest.line)
+        .bg(look.rest.fill)
+        .text_color(look.rest.text);
+    nav_item_content(
+        row,
+        "leaving-navigation-item",
+        label,
+        icon,
+        icon_look,
+        false,
+        true,
+        None,
+        Some(leading),
         theme,
-        modality,
-        window,
-        move |node| {
-            if current {
-                node.set_aria_current(accesskit::AriaCurrent::Page);
-            }
-        },
-    );
-    activatable(base, look, Ring::Inside, theme, open)
-        .w_full()
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn nav_item_content(
+    row: Stateful<Div>,
+    id: &'static str,
+    label: SharedString,
+    icon: IconRole,
+    icon_look: Look,
+    unavailable: bool,
+    show_label: bool,
+    extent: Option<&crate::Extent>,
+    leading: Option<AnyElement>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    row.w_full()
         .gap(theme.density.control_gap())
         .px(reference(11.))
         .typography(TypeRole::Body.style(), theme)
+        .children(leading)
         .child(
             div()
                 .debug_selector(move || format!("{id}-icon"))

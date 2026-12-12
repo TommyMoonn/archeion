@@ -32,7 +32,8 @@ pub use collection::{collection_item, png_image, rgba_image, selection_mark};
 pub use controls::{
     Availability, ButtonVariant, CheckState, Control, RowMark, action_row, button, checkbox,
     compact_icon_label_button, group, icon_button, icon_label_button, icon_toggle, list_row,
-    nav_item, nav_item_with_extent, preference_row, preference_switch, status, switch,
+    nav_item, nav_item_leaving, nav_item_with_extent, preference_row, preference_switch, status,
+    switch,
 };
 pub use dialog::{Dialog, Dismiss, Request, dialog};
 pub use feedback::{

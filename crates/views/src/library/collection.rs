@@ -555,7 +555,7 @@ impl LibraryView {
         let preview = ContinueLayout::new(continuation.len(), content_width, rem);
         // Layout uses page coordinates, while the virtual block is placed
         // below the actual, normally laid out header.
-        let header = self.header_height.get();
+        let header = self.header_height.get() + self.child_section_height;
         layout.header = header;
         layout.top += header;
         let preview_top = layout.top;

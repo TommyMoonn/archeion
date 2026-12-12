@@ -276,6 +276,16 @@ impl TextInput {
         self
     }
 
+    /// Updates a search field's prompt when its owning destination changes.
+    /// The entered text and undo history stay intact.
+    pub fn set_search_prompt(&mut self, prompt: &'static str, cx: &mut Context<Self>) {
+        if self.label.as_ref() != prompt {
+            self.label = prompt.into();
+            self.placeholder = Some(prompt.into());
+            cx.notify();
+        }
+    }
+
     pub fn required(mut self) -> Self {
         self.required = true;
         self

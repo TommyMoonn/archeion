@@ -707,4 +707,23 @@ fn folders_keep_empty_directories_and_search_and_sort_the_accepted_topology() {
     assert_eq!(count("Empty"), 0);
     assert_eq!(count("Alpha/Éditions 2"), 1);
     assert_eq!(count("Zeta"), 2);
+    // Detail queries are limited to immediate children and preserve the
+    // overview's normalized search and ordering rules.
+    let children = |parent: &str, text: &str, sort| {
+        index
+            .query_children(std::path::Path::new(parent), text, sort)
+            .into_iter()
+            .map(|at| index.entries()[at].display_path.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        children("", "", FolderSort::Name),
+        ["Alpha", "Empty", "Zeta"]
+    );
+    assert_eq!(
+        children("Alpha", "EDITIONS", FolderSort::MostBooks),
+        ["Alpha/Éditions 2", "Alpha/Éditions 10"]
+    );
+    assert!(children("", "EDITIONS", FolderSort::Name).is_empty());
+    assert!(children("Empty", "", FolderSort::Name).is_empty());
 }

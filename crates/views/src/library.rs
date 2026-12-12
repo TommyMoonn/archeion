@@ -228,6 +228,7 @@ struct BooksScope {
     query: BookQuery,
     continuation: bool,
     folder: Option<PathBuf>,
+    folder_sort: Option<FolderSort>,
 }
 
 impl PartialEq for BooksScope {
@@ -236,6 +237,7 @@ impl PartialEq for BooksScope {
             && self.query == other.query
             && self.continuation == other.continuation
             && self.folder == other.folder
+            && self.folder_sort == other.folder_sort
     }
 }
 
@@ -245,6 +247,8 @@ pub(crate) struct Books {
     result: QueryResult,
     positions: HashMap<BookId, usize>,
     continuation: Result<Arc<[ContinueBook]>, Arc<io::Error>>,
+    children: Option<Arc<folders::Folders>>,
+    has_child_folders: bool,
 }
 
 pub struct LibraryView {
@@ -279,6 +283,7 @@ pub struct LibraryView {
     page_scroll: Scroll,
     /// Measured page header height, included in the virtual collection coordinates.
     header_height: Rc<Cell<Pixels>>,
+    child_section_height: Pixels,
     covers: covers::Covers,
     cover_redraw_pending: bool,
     /// The focus and text measurements of the books drawn, by identity.
@@ -442,6 +447,7 @@ impl LibraryView {
             _folder_search: folder_subscription,
             page_scroll: Scroll::default(),
             header_height: Rc::new(Cell::new(Pixels::ZERO)),
+            child_section_height: Pixels::ZERO,
             covers: covers::Covers::default(),
             cover_redraw_pending: false,
             items: HashMap::new(),
@@ -534,6 +540,7 @@ impl LibraryView {
             }
             self.present(archive);
             self.reconcile_folder_path(window, cx);
+            self.update_search_prompt(cx);
             self.request_books(cx);
         }
         cx.notify();
@@ -576,7 +583,11 @@ impl LibraryView {
             if folder_sort_changed {
                 self.request_folders(cx);
             }
-            if changed {
+            if changed
+                || (folder_sort_changed
+                    && self.destination == Collection::Folders
+                    && !self.folder_overview())
+            {
                 self.request_books(cx);
             }
             cx.notify();
@@ -685,6 +696,7 @@ impl LibraryView {
         let place = self.leave();
         let next = self.route.navigate(self.destination, place, destination);
         self.destination = destination;
+        self.update_search_prompt(cx);
         self.enter(next);
         self.request_books(cx);
         cx.notify();
@@ -725,6 +737,16 @@ impl LibraryView {
 
     fn folder_overview(&self) -> bool {
         self.destination == Collection::Folders && self.folder_navigation.current.is_none()
+    }
+
+    fn update_search_prompt(&self, cx: &mut Context<Self>) {
+        let prompt = if self.destination == Collection::Folders && !self.folder_overview() {
+            "Search this folder"
+        } else {
+            "Search books"
+        };
+        self.search
+            .update(cx, |search, cx| search.set_search_prompt(prompt, cx));
     }
 
     fn heading(&self) -> SharedString {
@@ -783,6 +805,8 @@ impl LibraryView {
             } else {
                 None
             },
+            folder_sort: (self.destination == Collection::Folders && !self.folder_overview())
+                .then_some(self.presentation.folder_sort),
         };
         if self.current_result().scope() == Some(&scope)
             && !matches!(self.current_result().readiness(), Readiness::Idle)
@@ -796,6 +820,7 @@ impl LibraryView {
             scope.continuation,
         );
         let folder = scope.folder.clone();
+        let folder_sort = scope.folder_sort;
         let work = cx.background_spawn(async move {
             let books = index
                 .books
@@ -843,6 +868,18 @@ impl LibraryView {
             } else {
                 Ok(Arc::from([]))
             };
+            let mut has_child_folders = false;
+            let children = folder.as_deref().zip(folder_sort).map(|(folder, sort)| {
+                let folders = index
+                    .folders
+                    .get_or_init(|| {
+                        Arc::new(domain::book_query::FolderIndex::of_snapshot(&snapshot))
+                    })
+                    .clone();
+                has_child_folders = !folders.children(folder, sort).is_empty();
+                let positions = folders.query_children(folder, &query.text, sort);
+                Arc::new(folders::Folders::new(folders, positions))
+            });
             let index = books;
             let positions = result
                 .books
@@ -855,6 +892,8 @@ impl LibraryView {
                 result,
                 positions,
                 continuation,
+                children,
+                has_child_folders,
             }))
         });
         match self.destination {
@@ -889,7 +928,14 @@ impl LibraryView {
                 });
                 if same_query
                     || (matches!(result.readiness(), Readiness::Pending)
-                        && books.result.outcome == Outcome::Found)
+                        && result
+                            .scope()
+                            .is_some_and(|current| current.folder == scope.folder)
+                        && (books.result.outcome == Outcome::Found
+                            || books
+                                .children
+                                .as_ref()
+                                .is_some_and(|children| !children.positions.is_empty())))
                 {
                     Some(books.clone())
                 } else {
@@ -1210,6 +1256,27 @@ impl Render for LibraryView {
             .flex()
             .size_full()
             .bg(theme.colors.canvas)
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                if view.confirming_rescan
+                    || event.is_held
+                    || ui::text_entry_focused(window)
+                    || view.destination != Collection::Folders
+                    || view.folder_overview()
+                {
+                    return;
+                }
+                let modifiers = event.keystroke.modifiers;
+                let key = event.keystroke.key.as_str();
+                if !modifiers.control
+                    && !modifiers.shift
+                    && !modifiers.platform
+                    && ((!modifiers.alt && key == "backspace") || (modifiers.alt && key == "up"))
+                {
+                    cx.stop_propagation();
+                    view.modality.keyboard_input(window);
+                    view.open_parent_folder(window, cx);
+                }
+            }))
             .child(sidebar)
             .child(workspace)
             .when(self.confirming_rescan, |root| {
@@ -1355,6 +1422,8 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let breadcrumb = (self.destination == Collection::Folders && !self.folder_overview())
+            .then(|| self.render_folder_breadcrumb(theme, window, cx));
         let c = &theme.colors;
         let m = &self.modality;
         let ready = self
@@ -1391,10 +1460,35 @@ impl LibraryView {
             books.as_ref().and_then(|books| {
                 let count = books.result.books.len();
                 // A partial scan cannot establish that there are no matching books.
-                if count == 0 && ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
+                if count == 0
+                    && ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty())
+                    && books
+                        .children
+                        .as_ref()
+                        .is_none_or(|children| children.positions.is_empty())
+                {
                     return None;
                 }
-                Some(counted(count))
+                let children = books
+                    .children
+                    .as_ref()
+                    .map_or(0, |children| children.positions.len());
+                if children == 0 {
+                    Some(counted(count))
+                } else {
+                    let folders = if children == 1 {
+                        "1 folder".into()
+                    } else {
+                        format!("{children} folders")
+                    };
+                    let qualifier =
+                        if ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
+                            " known"
+                        } else {
+                            ""
+                        };
+                    Some(format!("{folders} · {}{qualifier}", counted(count)))
+                }
             })
         };
         let freshness = match self.freshness {
@@ -1524,7 +1618,7 @@ impl LibraryView {
                     .id("library-search-region")
                     .debug_selector(|| "library-search".into())
                     .role(Role::Search)
-                    .aria_label(if folder_mode {
+                    .aria_label(if self.destination == Collection::Folders {
                         "Folder search"
                     } else {
                         "Library search"
@@ -1539,10 +1633,7 @@ impl LibraryView {
             .flex_col()
             .flex_1()
             .min_w(HEADER_TITLE_MIN)
-            .when(
-                self.destination == Collection::Folders && !folder_mode,
-                |title| title.child(self.render_folder_breadcrumb(theme, window, cx)),
-            )
+            .children(breadcrumb)
             .when(
                 self.destination != Collection::Folders || folder_mode,
                 |title| {
@@ -1644,11 +1735,66 @@ impl LibraryView {
                         self.render_display(theme, window)
                     }),
             );
+        let children = books
+            .as_ref()
+            .and_then(|books| books.children.clone())
+            .filter(|children| !children.positions.is_empty());
+        let has_books = books
+            .as_ref()
+            .is_some_and(|books| books.result.outcome == Outcome::Found);
+        let child_layout = children.as_ref().map(|children| {
+            self.child_folder_layout(
+                children.positions.len(),
+                has_books,
+                content_width,
+                theme,
+                window,
+            )
+        });
+        self.child_section_height = child_layout
+            .as_ref()
+            .map_or(Pixels::ZERO, |(_, height)| *height);
         let body = if folder_mode && ready.is_some() {
             self.render_folders(folders, width, window_width, theme, window, cx)
+        } else if !has_books && children.is_some() {
+            // When searching leaves only folders, no old book may keep focus.
+            if self
+                .items
+                .values()
+                .any(|item| item.focus.is_focused(window))
+            {
+                window.focus(&self.search.read(cx).focus_handle().clone(), cx);
+            }
+            self.items.clear();
+            self.continuation_items.clear();
+            self.anchor = None;
+            if matches!(self.current_result().readiness(), Readiness::Ready(_)) {
+                let offset = self
+                    .restore
+                    .take()
+                    .map_or(self.page_scroll.offset(), |place| place.offset);
+                let max = (self.header_height.get() + self.child_section_height
+                    - self.modality.content_size(window).height)
+                    .max(Pixels::ZERO);
+                let offset = offset.clamp(Pixels::ZERO, max);
+                if self.page_scroll.offset() != offset {
+                    self.page_scroll.scroll_to(offset);
+                }
+            }
+            div().into_any_element()
         } else {
             self.render_books(books, width, window_width, theme, window, cx)
         };
+        let child_section = children
+            .zip(child_layout)
+            .map(|(children, (layout, height))| {
+                self.render_child_folders(
+                    children, layout, height, inset, has_books, theme, window, cx,
+                )
+            });
+        if child_section.is_none() && !folder_mode {
+            self.clear_child_folder_items(window, cx);
+        }
         let header_height = Rc::clone(&self.header_height);
         let owner = cx.entity_id();
         let page = div()
@@ -1657,6 +1803,7 @@ impl LibraryView {
             .w_full()
             .min_h_full()
             .child(header)
+            .children(child_section)
             .child(body)
             .on_children_prepainted(move |children, window, cx| {
                 // Use the actual header layout, including wrapped status text and
@@ -1856,7 +2003,11 @@ impl LibraryView {
                 theme,
             )),
             (Library::Pending, _) | (Library::Ready(_), None) => region,
-            (Library::Ready(snapshot), Some(books)) => match books.result.outcome {
+            (Library::Ready(snapshot), Some(books)) => match if books.result.outcome == Outcome::Empty && books.has_child_folders {
+                Outcome::NoSearchMatches
+            } else {
+                books.result.outcome
+            } {
                 Outcome::Found => {
                     region.child(self.render_collection(books, width, window_width, theme, window, cx))
                 }
@@ -1873,7 +2024,7 @@ impl LibraryView {
                 Outcome::Empty => region.child(ui::page_empty_state(
                     "library-empty",
                     if self.destination == Collection::Folders {
-                        "No books in this folder"
+                        "This folder is empty"
                     } else {
                         "No books in this archive"
                     },

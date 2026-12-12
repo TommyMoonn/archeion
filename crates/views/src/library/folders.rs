@@ -1,5 +1,5 @@
 //! Read-only Folders overview. Filesystem actions belong to Branch I.
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use domain::{
     book_catalog::Reconciliation,
@@ -37,6 +37,21 @@ pub(super) struct Folders {
     index: Arc<FolderIndex>,
     pub positions: Vec<usize>,
     by_path: HashMap<PathBuf, usize>,
+}
+
+impl Folders {
+    pub(super) fn new(index: Arc<FolderIndex>, positions: Vec<usize>) -> Self {
+        let by_path = positions
+            .iter()
+            .enumerate()
+            .map(|(position, &at)| (index.entries()[at].path.clone(), position))
+            .collect();
+        Self {
+            index,
+            positions,
+            by_path,
+        }
+    }
 }
 
 pub(super) type ResultState = Scoped<Scope, Arc<Folders>, std::convert::Infallible>;
@@ -108,16 +123,7 @@ impl LibraryView {
                 .get_or_init(|| Arc::new(FolderIndex::of_snapshot(&query.snapshot)))
                 .clone();
             let positions = index.query(&query.text, query.sort);
-            let by_path = positions
-                .iter()
-                .enumerate()
-                .map(|(position, &at)| (index.entries()[at].path.clone(), position))
-                .collect();
-            Ok(Arc::new(Folders {
-                index,
-                positions,
-                by_path,
-            }))
+            Ok(Arc::new(Folders::new(index, positions)))
         });
         self.folders
             .load(scope, work, |view: &mut Self| &mut view.folders, cx);
@@ -411,8 +417,129 @@ impl LibraryView {
             offset,
             first,
         });
-        let cards = self.presentation.folder_view == FolderView::Cards;
+        region
+            .child(self.folder_rows(
+                &result, &layout, drawn, inset, header, false, theme, window, cx,
+            ))
+            .into_any_element()
+    }
+
+    /// Compact child folders share the page's coordinates with the books below.
+    /// The full extent is reserved, but only nearby rows and the focused item
+    /// are built. The main collection owns scroll restoration and clamping.
+    pub(super) fn child_folder_layout(
+        &self,
+        count: usize,
+        has_books: bool,
+        width: Pixels,
+        theme: &Theme,
+        window: &Window,
+    ) -> (Layout, Pixels) {
+        let rem = window.rem_size();
+        let header = self.header_height.get();
+        let heading = rems(28. / 16.).to_pixels(rem);
+        let (_, bottom) = page_padding(window, theme.density);
+        let mut layout = Layout::folders(
+            FolderView::Cards,
+            CardSize::Small,
+            width,
+            theme.density,
+            rem,
+            header,
+            if has_books {
+                heading + rems(12. / 16.).to_pixels(rem)
+            } else {
+                bottom
+            },
+        );
+        layout.item.height = rems(66. / 16.).to_pixels(rem);
+        layout.top += heading;
+        (layout, layout.extent(count) - header)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_child_folders(
+        &mut self,
+        result: Arc<Folders>,
+        layout: Layout,
+        height: Pixels,
+        inset: Pixels,
+        has_books: bool,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let header = self.header_height.get();
+        let rem = window.rem_size();
+        let heading_height = rems(28. / 16.).to_pixels(rem);
+        let drawn = layout.drawn(
+            result.positions.len(),
+            self.page_scroll.offset(),
+            self.modality.content_size(window).height,
+        );
+        let heading = |id: &'static str, text: &'static str| {
+            div()
+                .absolute()
+                .left(inset)
+                .w(layout.span())
+                .h(heading_height)
+                .flex()
+                .items_center()
+                .id(id)
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(text)
+                .typography(TypeRole::Body.style(), theme)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.colors.text_strong)
+                .child(text)
+        };
+        div()
+            .id("child-folder-section")
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(height)
+            .child(
+                heading("child-folders-heading", "Folders")
+                    .top(layout.top - header - heading_height),
+            )
+            .child(self.folder_rows(
+                &result, &layout, drawn, inset, header, true, theme, window, cx,
+            ))
+            .when(has_books, |section| {
+                section.child(heading("child-books-heading", "Books").bottom(gpui::px(0.)))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn clear_child_folder_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .folder_items
+            .values()
+            .any(|item| item.focus.is_focused(window))
+        {
+            window.focus(&self.search.read(cx).focus_handle().clone(), cx);
+        }
+        self.folder_items.clear();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn folder_rows(
+        &mut self,
+        result: &Folders,
+        layout: &Layout,
+        drawn: Range<usize>,
+        inset: Pixels,
+        header: Pixels,
+        compact: bool,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cards = compact || self.presentation.folder_view == FolderView::Cards;
         let size = self.presentation.folder_card_size;
+        let count = result.positions.len();
         let visible = drawn.start * layout.columns..(drawn.end * layout.columns).min(count);
         let focused = self
             .folder_items
@@ -420,7 +547,7 @@ impl LibraryView {
             .find(|(_, item)| item.focus.is_focused(window))
             .map(|(path, _)| result.by_path.get(path).copied());
         if matches!(focused, Some(None)) {
-            let focus = self.folder_search.read(cx).focus_handle().clone();
+            let focus = self.active_search().read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         }
         let away = focused
@@ -460,9 +587,10 @@ impl LibraryView {
                     folder_item(
                         folder,
                         item,
-                        &layout,
+                        layout,
                         size,
                         cards,
+                        compact,
                         theme,
                         &self.modality,
                         window,
@@ -504,29 +632,26 @@ impl LibraryView {
                 .left(inset + (layout.item.width + layout.gap.width) * column)
                 .child(entry(position))
         });
-        region
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(layout.extent(count) - header)
             .child(
                 div()
-                    .relative()
-                    .flex_none()
-                    .w_full()
-                    .h(layout.extent(count) - header)
-                    .child(
-                        div()
-                            .id("folder-list")
-                            .role(Role::List)
-                            .aria_label("Folders")
-                            .absolute()
-                            .left(inset)
-                            .top(layout.row_top(drawn.start) - header)
-                            .w(layout.span())
-                            .flex()
-                            .flex_col()
-                            .gap(layout.gap.height)
-                            .children(rows),
-                    )
-                    .children(away),
+                    .id("folder-list")
+                    .role(Role::List)
+                    .aria_label("Folders")
+                    .absolute()
+                    .left(inset)
+                    .top(layout.row_top(drawn.start) - header)
+                    .w(layout.span())
+                    .flex()
+                    .flex_col()
+                    .gap(layout.gap.height)
+                    .children(rows),
             )
+            .children(away)
             .into_any_element()
     }
 }
@@ -538,6 +663,7 @@ fn folder_item(
     layout: &Layout,
     size: CardSize,
     cards: bool,
+    compact: bool,
     theme: &Theme,
     modality: &ui::FocusModality,
     window: &Window,
@@ -566,7 +692,7 @@ fn folder_item(
         ..TypeRole::Body.style()
     };
     let path_style = TypeRole::Caption.style();
-    let show_path = folder.name != folder.display_path;
+    let show_path = !compact && folder.name != folder.display_path;
     let mut clipped = Vec::new();
     if item.name.clips(&folder.name, title_style, theme, window) {
         clipped.push(folder.name.clone().into());
@@ -634,7 +760,26 @@ fn folder_item(
     .w(layout.item.width)
     .h(layout.item.height)
     .min_w_0();
-    if cards {
+    if compact {
+        entry
+            .items_center()
+            .gap_3()
+            .px(rems(12. / 16.))
+            .rounded(ui::layout::radius::CARD)
+            .border(ui::layout::BORDER)
+            .border_color(c.line)
+            .bg(c.panel)
+            .hover({
+                let fill = c.hover;
+                move |style| style.bg(fill)
+            })
+            .active({
+                let fill = c.pressed;
+                move |style| style.bg(fill)
+            })
+            .child(icon)
+            .child(copy.child(count_label))
+    } else if cards {
         let inset = match size {
             CardSize::Small => 13.,
             CardSize::Medium => 17.,
