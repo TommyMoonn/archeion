@@ -31,6 +31,13 @@ html[data-site-fonts-loading] #__docusaurus {
   font-display: block;
 }
 
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../assets/fonts/source-serif-4.woff2") format("woff2");
+  font-weight: 400;
+  font-display: block;
+}
+
 /* Approved mock palette, matching the finalized brand refresh. Website-owned:
    no runtime dependency on the desktop theme resolver or installable themes. */
 :root,
@@ -180,21 +187,17 @@ html[data-site-fonts-loading] #__docusaurus {
   --tracking-landing-card: -0.015em;
   --tracking-landing-reading: -0.03em;
   --shadow-landing-preview: 0 14px 40px rgb(0 0 0 / 14%);
-  --shadow-landing-preview-hover: 0 24px 64px rgb(0 0 0 / 30%), 0 0 0 1px rgb(139 189 224 / 12%);
   --shadow-landing-button: inset 0 1px rgb(255 255 255 / 24%), 0 6px 18px rgb(0 0 0 / 18%);
-  --shadow-landing-button-hover: 0 12px 30px rgb(0 0 0 / 25%), 0 0 0 1px rgb(139 189 224 / 12%);
   --color-landing-divider: rgb(255 255 255 / 4%);
   --color-landing-footer-border: rgb(255 255 255 / 7%);
   --color-landing-preview-border: rgb(255 255 255 / 8%);
   --color-landing-decoration: #b7c5cf;
   --color-landing-button-foreground: #111315;
-  --color-landing-highlight: #ffffff;
   --spacing-release-metadata: 116px;
-  --text-docs-release: 15px;
-  --text-docs-release--line-height: 1.22;
   --text-docs-release-date: 11px;
   --text-docs-release-date--line-height: 1.8;
   --font-sans: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-docs: "Source Serif 4", Georgia, serif;
   --font-editorial: "Literata", Georgia, serif;
   --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-mono: "Fira Code", "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
@@ -230,13 +233,9 @@ html[data-site-fonts-loading] #__docusaurus {
   --text-docs-outline: 0.875rem;
   --text-docs-outline--line-height: 1.55;
   --text-docs-body: 1rem;
-  --text-docs-body--line-height: 1.85;
-  --text-docs-lead: 1.0625rem;
-  --text-docs-lead--line-height: 1.75;
-  --text-docs-heading: 1.9375rem;
+  --text-docs-body--line-height: 1.7;
+  --text-docs-heading: 1.375rem;
   --text-docs-heading--line-height: 1.22;
-  --text-docs-subheading: 1.1875rem;
-  --text-docs-subheading--line-height: 1.4;
   --text-docs-label: 0.6875rem;
   --text-docs-card-title: 0.875rem;
   --text-docs-card-title--line-height: 1.4;
@@ -266,9 +265,11 @@ html[data-site-fonts-loading] #__docusaurus {
   --spacing-docs-gutter-mobile: 22px;
   --spacing-docs-gutter-narrow: 17px;
   --text-docs-navigation: 0.9375rem;
-  --text-docs-title-mobile: 2.5rem;
-  --text-docs-title-mobile--line-height: 1.08;
-  --text-docs-heading-mobile: 1.6875rem;
+  --text-docs-title: 2.125rem;
+  --text-docs-title--line-height: 1.2;
+  --text-docs-title-mobile: 1.75rem;
+  --text-docs-title-mobile--line-height: 1.2;
+  --text-docs-heading-mobile: 1.25rem;
   --text-docs-heading-mobile--line-height: 1.22;
   --tracking-docs-label: 0.11em;
   --tracking-docs-group: 0.045em;
@@ -314,8 +315,7 @@ html[data-site-fonts-loading] #__docusaurus {
 @custom-variant landing-tablet (@media (max-width: 900px));
 @custom-variant landing-mobile (@media (max-width: 640px));
 @custom-variant landing-tiny (@media (max-width: 360px));
-@custom-variant landing-pointer (@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine));
-@custom-variant landing-effects (@media (min-width: 1101px) and (hover: hover) and (pointer: fine));
+@custom-variant landing-effects (@media (min-width: 1101px));
 
 /* Reader story: match the approved reference without inheriting Library card surfaces. */
 .landing-reader-section {
@@ -492,5 +492,145 @@ html[data-site-fonts-loading] #__docusaurus {
 
   .landing-reader-feature p {
     font-size: 14px;
+  }
+}
+
+@media (pointer: fine) and (forced-colors: none) {
+  .docs-sidebar {
+    --thumb: transparent;
+  }
+  .docs-sidebar:is(:hover, :focus-visible, :has(:focus-visible)) {
+    --thumb: var(--content-subtle);
+  }
+  @supports selector(::-webkit-scrollbar) {
+    .docs-sidebar::-webkit-scrollbar {
+      width: 10px;
+    }
+    .docs-sidebar::-webkit-scrollbar-thumb {
+      border-left: 8px solid transparent;
+      background: var(--thumb) padding-box;
+    }
+    .docs-sidebar::-webkit-scrollbar-thumb:hover {
+      border-left-width: 4px;
+    }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .docs-sidebar {
+      scrollbar-width: thin;
+      scrollbar-color: var(--thumb) transparent;
+    }
+  }
+}
+
+.landing-pointer-glow,
+.download-glow {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .landing-pointer-glow,
+  .download-glow {
+    display: block;
+    pointer-events: none;
+    transform: translate3d(-100%, -100%, 0);
+  }
+  .landing-pointer-glow {
+    position: fixed;
+    z-index: var(--z-index-header);
+    left: -360px;
+    top: -360px;
+    width: 720px;
+    height: 720px;
+    background: radial-gradient(closest-side, var(--accent), transparent);
+    opacity: 0.1;
+  }
+  .download-glow {
+    position: absolute;
+    inset: -122px auto auto -122px;
+    width: 244px;
+    height: 244px;
+    background: radial-gradient(closest-side, var(--content-strong), transparent);
+    opacity: 0.2;
+  }
+  [data-download],
+  [data-tilt] {
+    transition: transform 160ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-site-fonts-loading]) main:not(.landing-suspended) [data-enter] {
+    animation: landing-rise 800ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+    animation-delay: var(--enter);
+  }
+  #hero-title {
+    --enter: 50ms;
+  }
+  #top p {
+    --enter: 100ms;
+  }
+  #top div[data-enter] {
+    --enter: 150ms;
+  }
+  section[data-enter] {
+    --enter: 350ms;
+  }
+  @keyframes landing-rise {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+  }
+  [data-reveal=""],
+  [data-reveal="stagger"] > * {
+    transition:
+      opacity 600ms ease,
+      transform 600ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+  [data-reveal="stagger"] > :nth-child(2) {
+    transition-delay: 80ms;
+  }
+  [data-reveal="stagger"] > :nth-child(3) {
+    transition-delay: 160ms;
+  }
+  [data-reveal=""].awaiting-entry:not(:focus-within),
+  [data-reveal="stagger"].awaiting-entry > * {
+    opacity: 0;
+    transform: translateY(12px);
+    transition: none;
+  }
+}
+
+@media (min-width: 1101px) and (prefers-reduced-motion: no-preference) {
+  .landing-icons > span {
+    animation: landing-float 4s ease-in-out infinite alternate;
+  }
+  .landing-icons > :nth-child(2) {
+    animation-duration: 4.6s;
+    animation-delay: -3s;
+  }
+  .landing-icons > :nth-child(3) {
+    animation-duration: 5.2s;
+    animation-delay: -6s;
+  }
+  .landing-icons > :nth-child(4) {
+    animation-duration: 4.3s;
+    animation-delay: -1s;
+  }
+  .landing-icons > :nth-child(5) {
+    animation-duration: 4.9s;
+    animation-delay: -7s;
+  }
+  .landing-icons > :nth-child(6) {
+    animation-duration: 3.8s;
+    animation-delay: -4s;
+  }
+  @keyframes landing-float {
+    from {
+      transform: translate3d(-5px, -9px, 0) rotate(-6deg);
+    }
+    to {
+      transform: translate3d(5px, 9px, 0) rotate(6deg);
+    }
   }
 }

@@ -52,7 +52,8 @@ export default function docsSearchPlugin(context: LoadContext): Plugin {
         data.entries.push(...(await extractSections(source, page, data.pages)));
         if (page.id === "changelog") data.entries.push(...releaseSearchSections(page));
       }
-      actions.setGlobalData(data);
+      // Keep the article corpus out of the shared bundle used by the landing page.
+      await actions.createData("index.json", data);
     },
   };
 }

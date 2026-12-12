@@ -1,9 +1,9 @@
 import Link from "@docusaurus/Link";
 import { ArrowRight } from "lucide-react";
-import { useDocsSearchData } from "../../search/useDocsSearchData";
+import searchData from "@generated/archeion-docs-search/default/index.json";
 
 export function DocsOverview({ group }: { group: string }) {
-  const { pages } = useDocsSearchData();
+  const { pages } = searchData;
   return (
     <ul
       data-docs-overview={group}

@@ -5,9 +5,7 @@ import { useActiveSection } from "./useActiveSection";
 export function DocsTableOfContents() {
   const { toc, frontMatter } = useDoc();
   const active = useActiveSection(
-    toc
-      .filter((heading) => heading.level === 2 || heading.level === 3)
-      .map((heading) => heading.id),
+    toc.filter((heading) => heading.level === 2).map((heading) => heading.id),
   );
   if (frontMatter.hide_table_of_contents || toc.length === 0) return null;
   return (
@@ -21,13 +19,13 @@ export function DocsTableOfContents() {
       <nav aria-label="Table of contents">
         <ul className="m-0 grid list-none gap-0.5 p-0">
           {toc
-            .filter((heading) => heading.level === 2 || heading.level === 3)
+            .filter((heading) => heading.level === 2)
             .map((heading) => (
               <li key={heading.id}>
                 <a
                   href={`#${heading.id}`}
                   aria-current={active === heading.id ? "location" : undefined}
-                  className={`block border-0 border-s border-solid py-1.25 pe-1 text-docs-outline hover:no-underline focus-visible:outline-2 focus-visible:outline-focus-ring pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center ${active === heading.id ? "border-accent text-accent hover:text-accent" : "border-transparent text-content-muted hover:text-content-strong"} ${heading.level === 3 ? "ps-5.25" : "ps-2.5"}`}
+                  className={`block border-0 border-s border-solid py-1.25 pe-1 text-docs-outline hover:no-underline focus-visible:outline-2 focus-visible:outline-focus-ring pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center ${active === heading.id ? "border-accent text-accent hover:text-accent" : "border-transparent text-content-muted hover:text-content-strong"} ps-2.5`}
                 >
                   {heading.value}
                 </a>

@@ -11,9 +11,9 @@ maintainer guides. GitHub Pages publishes only `website/build/` through
    sidebar label, description, route slug, article type and optional overview
    label/summary. Keep values as single-line JSON strings for Node source checks.
 2. Add a new ID to the appropriate group in `website/sidebars.ts`. The framework
-   owns routing, navigation, group order, breadcrumbs, outline and neighbors.
-   Do not add entries to the legacy registry for the replacement site.
-3. Preserve published route suffixes and explicit h2/h3 fragment IDs:
+   owns routing, navigation, group order, outline and neighbors.
+   Keep groups always visible and list pages directly under each group.
+3. Use one level of sections and preserve published routes and fragments with
    `## Section title {#stable-id}`. Use `DocsAnchor` for retained nonheading
    fragments. Heading and anchor components register with broken-link validation.
 4. Use semantic Markdown, native `kbd`, `DocsNotice` labels/advice, code fences,
@@ -40,7 +40,7 @@ search, clipboard and release-history contracts. Use Node 22 and pnpm 10.33.0;
 
 The build-time search plugin derives sequence and metadata from the framework's
 loaded docs and sidebar. It parses MDX without evaluating components. It indexes
-one introduction plus explicit h2/h3 sections, excluding shell and hidden helpers.
+one introduction plus explicit h2 sections, excluding shell and hidden helpers.
 Changelog sections come from a typed adapter over canonical generated history,
 independent of React rendering. Overview cards use the same framework metadata.
 

@@ -59,7 +59,7 @@ export function ReleaseTimeline() {
             <h2
               id={release.id}
               tabIndex={-1}
-              className="group mt-0 mb-1.25 flex min-h-7.5 items-center scroll-mt-24 font-sans text-docs-release font-bold tracking-tight text-content-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
+              className="group mt-0 mb-1.25 flex min-h-7.5 items-center scroll-mt-24 font-docs text-docs-heading docs-narrow:text-docs-heading-mobile font-normal tracking-tight text-content-strong focus-visible:outline-2 focus-visible:outline-focus-ring"
             >
               v{release.version}
               <a

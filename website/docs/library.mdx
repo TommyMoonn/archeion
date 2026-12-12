@@ -13,30 +13,30 @@ import { DocsAnchor } from "@site/src/components/docs/DocsAnchor";
 
 The Library shows the EPUB files and folders in the active archive.
 
-## Navigate the Library {#navigate-library}
+<DocsAnchor id="navigate-library" />
 
-### Main views {#main-views}
+## Main views {#main-views}
 
 - **Library** shows the active collection.
 - **Series** groups books that contain EPUB series metadata. See [Series](/archeion/docs/guides/series/) for volume ordering and continuation.
 - **Favorites** shows books marked as favorites.
 - **Folders** follows the archive's folder structure.
 
-### Continue reading {#continue-reading}
+## Continue reading {#continue-reading}
 
 The Library home section **Continue Reading** shows books you have started and can resume. Use **Settings → Library → Show Continue Reading** to show or hide this section without changing saved reading progress.
 
 For archive diagnostics, open **Settings → Storage → Archive maintenance** and choose **Find duplicates** or **Check EPUB issues**. See [Archive health](/archeion/docs/guides/archive-health/) for comparison, diagnostic limits, and safe next steps.
 
-## Find books {#find-books}
+<DocsAnchor id="find-books" />
 
-### Search and filter {#search-filter}
+## Search and filter {#search-filter}
 
 Use **Search books** to narrow the current view. Filters can be combined for series, subject, language, publisher, reading status, favorites, and missing information.
 
 Use the **Unread**, **In progress**, and **Completed** reading-status filters to find books by progress. **Missing metadata** finds books missing a title or author; **Missing cover** finds books without cover artwork. Use [Metadata and covers](/archeion/docs/guides/metadata-covers/) to fix them. Filters change the displayed results without moving or copying EPUB files.
 
-### Sort and change the layout {#sort-layout}
+## Sort and change the layout {#sort-layout}
 
 Use the sort selector to change the order. Switch between Grid and List view without changing the books included in the current view.
 
@@ -46,9 +46,9 @@ In Grid view, the lower-right corner of a book cover shows its reading percentag
 
 Use [Quick Actions](/archeion/docs/guides/quick-actions/) to navigate or choose collection display options from the keyboard.
 
-## Manage books {#manage-books}
+<DocsAnchor id="manage-books" />
 
-### Work with one book {#single-book}
+## Work with one book {#single-book}
 
 Outside selection mode, select a book's card or row to open Book details. Open its action menu to:
 
@@ -62,7 +62,7 @@ Outside selection mode, select a book's card or row to open Book details. Open i
 
 In Book details, **Mark as read** moves a book to **Completed** and shows 100%. You can still resume at your saved position or start from the beginning. **Undo mark as read** returns the book to the status indicated by its saved progress. **Clear reading progress** removes both the saved position and any manual mark.
 
-### Work with multiple books {#multiple-books}
+## Work with multiple books {#multiple-books}
 
 Select **Select books** in the toolbar to enter selection mode. Select individual books, or use **Select all** to select every book in the current filtered view, including books below the visible area. **Clear** removes the selection and **Done** exits selection mode.
 
@@ -86,7 +86,7 @@ Bulk operations report failed or skipped items instead of treating one failed bo
 
 See [Metadata and covers](/archeion/docs/guides/metadata-covers/) for individual editing, bulk previews, embedded cover replacement, and writeback safety.
 
-### Manage folders {#folders}
+## Manage folders {#folders}
 
 Folder actions work on the real folders inside the archive. You can create, rename, move, reveal, or delete folders when the action is available. Do not place books or personal files inside `.archeion`.
 

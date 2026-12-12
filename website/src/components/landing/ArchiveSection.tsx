@@ -13,7 +13,10 @@ export function ArchiveSection() {
         tabIndex={-1}
         className="block scroll-mt-22 landing-mobile:scroll-mt-18"
       />
-      <div className="mx-auto w-landing-content landing-tablet:w-landing-tablet landing-mobile:w-landing-mobile landing-tiny:w-landing-narrow grid grid-cols-[minmax(0,.9fr)_minmax(0,1.1fr)] items-center gap-landing-archive-gap landing-menu:grid-cols-1 landing-menu:gap-8.5">
+      <div
+        data-reveal=""
+        className="mx-auto w-landing-content landing-tablet:w-landing-tablet landing-mobile:w-landing-mobile landing-tiny:w-landing-narrow grid grid-cols-[minmax(0,.9fr)_minmax(0,1.1fr)] items-center gap-landing-archive-gap landing-menu:grid-cols-1 landing-menu:gap-8.5"
+      >
         <div className="min-w-0 max-w-[520px]">
           <h2
             id="files-title"

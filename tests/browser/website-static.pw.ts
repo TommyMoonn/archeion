@@ -348,28 +348,60 @@ test("landing dark appearance preserves docs light preference and legacy fragmen
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("landing pointer effects stop immediately when reduced motion changes", async ({ page }) => {
+test("landing entrances replay on reload and return from documentation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    document.addEventListener("animationstart", (event) => {
+      if (event.target instanceof HTMLElement && event.target.id === "hero-title") {
+        sessionStorage.setItem(
+          "hero-entries",
+          String(Number(sessionStorage.getItem("hero-entries")) + 1),
+        );
+      }
+    });
+  });
+  await page.goto("/archeion/");
+  const entries = () => page.evaluate(() => Number(sessionStorage.getItem("hero-entries")));
+  await expect.poll(entries).toBe(1);
+  await page.reload();
+  await expect.poll(entries).toBe(2);
+  await page.goto("/archeion/docs/");
+  await page.goBack();
+  await expect.poll(entries).toBe(3);
+});
+
+test("landing icons float independently while the mouse lights and tilts the preview", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/archeion/");
   const landing = page.locator("[data-landing]");
-  await expect
-    .poll(() =>
-      landing.evaluate(
-        (node) =>
-          node
-            .getAnimations({ subtree: true })
-            .filter((animation) => animation.playState === "running").length,
-      ),
-    )
-    .toBeGreaterThan(0);
+  const icons = page.locator(".landing-icons span");
+  await expect(icons).toHaveCount(6);
+  const transforms = () =>
+    icons.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).transform));
+  const initial = await transforms();
+  expect(new Set(initial).size).toBe(6);
+  await expect.poll(transforms).not.toEqual(initial);
   const preview = page.getByRole("region", { name: "Archeion application preview" });
-  await preview.hover({ position: { x: 50, y: 50 } });
+  const spotlight = landing.locator(".landing-pointer-glow");
+  await preview.getByRole("img").hover({ position: { x: 50, y: 50 } });
   await expect(preview.locator("div")).not.toHaveCSS("transform", "none");
-  const spotlight = landing.locator(":scope > svg");
-  await expect(spotlight).toHaveCount(1);
+  await expect(spotlight).toHaveAttribute("style", /translate3d/);
+  await expect(page.locator("#top span svg").first()).toHaveCSS("transform", "none");
+  await page.locator("#top [data-download]").hover();
+  await expect(page.locator("#top .download-glow")).toHaveAttribute("style", /translate/);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(spotlight).not.toHaveAttribute("style", /translate3d/);
+  await page.locator("#library").evaluate((node) => node.scrollIntoView({ behavior: "instant" }));
+  await expect
+    .poll(() => page.locator("#library-title").evaluate((node) => node.getAnimations().length))
+    .toBeGreaterThan(0);
+  await page.mouse.move(50, 50);
+  await expect(spotlight).toHaveAttribute("style", /translate3d/);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(spotlight).toHaveCount(0);
+  await expect(spotlight).toBeHidden();
   await expect(preview.locator("div")).toHaveCSS("transform", "none");
   await expect
     .poll(() =>
@@ -382,14 +414,7 @@ test("landing pointer effects stop immediately when reduced motion changes", asy
     )
     .toBe(0);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  // Wait for preference listeners and their bounded reset frame without moving the pointer.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  await expect(spotlight).toHaveCount(0);
+  await expect(spotlight).not.toHaveAttribute("style", /translate3d/);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.locator("#reading-title")).toHaveText("Read and annotate your books.");
   await page

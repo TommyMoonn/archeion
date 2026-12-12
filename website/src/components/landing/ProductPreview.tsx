@@ -1,16 +1,12 @@
-import { usePointerDecoration } from "./usePointerDecoration";
-
 export function ProductPreview() {
-  const { target, onPointerMove, onPointerLeave } = usePointerDecoration("preview");
   return (
     <section
+      data-enter=""
       aria-label="Archeion application preview"
-      onPointerMove={onPointerMove}
-      onPointerLeave={onPointerLeave}
       className="pb-16 landing-mobile:pb-11"
     >
       <div
-        ref={target}
+        data-tilt=""
         className="mx-auto w-landing-content landing-tablet:w-landing-media-tablet landing-mobile:w-landing-media-mobile"
       >
         <img
@@ -21,7 +17,7 @@ export function ProductPreview() {
           fetchPriority="high"
           loading="eager"
           decoding="async"
-          className="block h-auto w-full rounded-xl border border-solid border-landing-preview-border shadow-landing-preview landing-mobile:rounded-card landing-pointer:hover:shadow-landing-preview-hover"
+          className="block h-auto w-full rounded-xl border border-solid border-landing-preview-border shadow-landing-preview landing-mobile:rounded-card"
         />
       </div>
     </section>

@@ -11,16 +11,19 @@ export function useActiveSection(ids: string[]) {
       .map((id) => document.getElementById(id))
       .filter((heading) => heading !== null);
     let frame = 0;
+    let offsets: number[] = [];
     const update = () => {
       frame = 0;
       const first = headings[0];
       if (!first) return;
-      const anchor = parseFloat(getComputedStyle(first).scrollMarginTop);
+      if (!offsets.length) {
+        const anchor = parseFloat(getComputedStyle(first).scrollMarginTop);
+        offsets = headings.map((heading) => heading.getBoundingClientRect().top + scrollY - anchor);
+      }
       let current = first;
-      for (const heading of headings) {
-        if (Math.round(heading.getBoundingClientRect().top) <= Math.round(anchor))
-          current = heading;
-        else break;
+      for (const [index, offset] of offsets.entries()) {
+        if (Math.round(offset) > scrollY) break;
+        current = headings[index];
       }
       const root = document.documentElement;
       if (scrollY > 0 && scrollY + innerHeight >= root.scrollHeight - 1)
@@ -30,21 +33,25 @@ export function useActiveSection(ids: string[]) {
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
-    const observer = new ResizeObserver(schedule);
+    const remeasure = () => {
+      offsets = [];
+      schedule();
+    };
+    const observer = new ResizeObserver(remeasure);
     const article = document.querySelector("article");
     if (article) observer.observe(article);
     window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
+    window.addEventListener("resize", remeasure);
     window.addEventListener("hashchange", schedule);
-    document.fonts.addEventListener("loadingdone", schedule);
+    document.fonts.addEventListener("loadingdone", remeasure);
     schedule();
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
+      window.removeEventListener("resize", remeasure);
       window.removeEventListener("hashchange", schedule);
-      document.fonts.removeEventListener("loadingdone", schedule);
+      document.fonts.removeEventListener("loadingdone", remeasure);
     };
   }, [key, pathname]);
   return active;

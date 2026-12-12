@@ -9,13 +9,15 @@ overview_title: "Archive storage"
 overview_description: "understand data ownership, scan behavior, backups, and maintenance."
 ---
 
-## Archive data versus application data {#ownership}
+import { DocsAnchor } from "@site/src/components/docs/DocsAnchor";
 
-### Archive-owned data {#archive-data}
+<DocsAnchor id="ownership" />
+
+## Archive-owned data {#archive-data}
 
 An archive is a normal folder containing your EPUB files and existing subfolders. The hidden `.archeion` directory holds Library metadata, favorites and collections, reading progress, annotations, scanner cache data, generated covers, and recovery backups. These sidecars belong to that archive; EPUB files remain normal files outside this metadata directory.
 
-### Application-wide data {#application-data}
+## Application-wide data {#application-data}
 
 Application preferences, Reader defaults, keyboard shortcuts, theme selections, custom theme packages, installed dictionaries, and standalone utility-window preferences live in Archeion's application data. Preferences are stored in the application `settings.json`. The remembered archive list is application-wide too; it stores archive locations, not the books themselves.
 

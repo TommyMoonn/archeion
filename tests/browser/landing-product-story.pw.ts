@@ -51,6 +51,7 @@ test("the Reading section displays an authentic non-interactive reader screensho
 });
 
 test("Reading follows the approved desktop, tablet, and mobile layout", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const reading = page.locator("#reading");
   const image = reading.locator("figure img");
   const features = reading.locator("article");

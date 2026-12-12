@@ -15,19 +15,19 @@ import { DocsNotice } from "@site/src/components/docs/DocsNotice";
 
 Archeion's file actions change the real EPUB files and folders inside the archive.
 
-## Manage a book {#manage-book}
+<DocsAnchor id="manage-book" />
 
-### Rename or move {#rename-move}
+## Rename or move {#rename-move}
 
 Use the book action menu or Details drawer to rename an EPUB or move it to another folder in the same archive. Moving changes the file's location; it does not export a second copy or change the embedded title. Check the destination before confirming, especially when a file with that name already exists.
 
 To change the title or embedded image without renaming the file, use [Metadata and covers](/archeion/docs/guides/metadata-covers/). Those edits write into the EPUB; review their previews and backup guidance before saving.
 
-### Reveal or export {#reveal-export}
+## Reveal or export {#reveal-export}
 
 Use **Reveal in folder** to open the file's location in Windows Explorer. Selection mode can export selected EPUB files to another location without changing the files in the archive. Export is a copy, not a complete archive backup: it does not include the archive's reading data or sidecars. Use the [Annotation export reference](/archeion/docs/reference/annotation-export/) for separate Markdown or JSON exports, or [Archive storage](/archeion/docs/reference/archive-storage/) to preserve the whole archive.
 
-### Delete a book {#delete-book}
+## Delete a book {#delete-book}
 
 Deletion is shown as **Delete to Recycle Bin**. Review the confirmation before deleting one or more books. This removes the real files from their archive locations, not just cards from the current view. Check the reported result before assuming every selected item was deleted.
 
@@ -47,13 +47,13 @@ Folder actions work on real directories. Moving a folder also moves the EPUB fil
 
 Check the folder contents before deleting it. A folder deletion can include every book and subfolder inside that folder.
 
-## Changes made outside Archeion {#outside-changes}
+<DocsAnchor id="outside-changes" />
 
-### Refresh the Library {#refresh-library}
+## Refresh the Library {#refresh-library}
 
 Archeion normally detects files added, moved, renamed, or removed with Windows Explorer. Use **Rescan archive** when the Library does not reflect an external change.
 
-### Back up before large changes {#backup-first}
+## Back up before large changes {#backup-first}
 
 <DocsNotice title="Copy the complete archive">
 

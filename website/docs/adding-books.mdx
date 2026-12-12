@@ -9,13 +9,15 @@ overview_title: "Add EPUB files"
 overview_description: "copy or move books into the archive."
 ---
 
+import { DocsAnchor } from "@site/src/components/docs/DocsAnchor";
+
 import { DocsNotice } from "@site/src/components/docs/DocsNotice";
 
 Use **Add EPUB** when you want Archeion to place books in the archive for you.
 
-## Add books in Archeion {#add-in-archeion}
+<DocsAnchor id="add-in-archeion" />
 
-### Choose files and a destination {#choose-files}
+## Choose files and a destination {#choose-files}
 
 1. **Select Add EPUB.** The button is in the Library toolbar.
 2. **Choose one or more files.** Select the `.epub` files you want to add.
@@ -24,7 +26,7 @@ Use **Add EPUB** when you want Archeion to place books in the archive for you.
 5. **Select Copy or Move.** Copy keeps the original file. Move transfers it into the archive.
 6. **Confirm Add EPUB.** Archeion adds the files and refreshes the Library.
 
-### Copy or move {#copy-or-move}
+## Copy or move {#copy-or-move}
 
 Use **Copy** when you want to keep the original file. Use **Move** when the archive should become the file's new location. The default import mode and filename-conflict choice come from application-wide **Archives** settings. A destination chosen in the dialog applies to that import only.
 
@@ -38,13 +40,13 @@ A move removes the source file after it has been placed in the archive.
 
 When the destination already contains the same filename, use the conflict option shown in the dialog. Review replacement confirmations carefully because replacing a file is destructive.
 
-## Organize books {#organize-books}
+<DocsAnchor id="organize-books" />
 
-### Create a folder first {#create-folders}
+## Create a folder first {#create-folders}
 
 Use the plus button beside **Folders** in the Library sidebar. The new folder can then be selected as the destination when adding books.
 
-### Add files with Windows Explorer {#add-with-explorer}
+## Add files with Windows Explorer {#add-with-explorer}
 
 You can copy EPUB files directly into the archive folder. Archeion normally detects the change. Use **Rescan archive** from the Library toolbar when a new or moved file does not appear.
 

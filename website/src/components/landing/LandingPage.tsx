@@ -1,6 +1,5 @@
 import { HtmlClassNameProvider } from "@docusaurus/theme-common";
 import { useEffect, useRef, useState } from "react";
-import { PointerGlow } from "./PointerDecoration";
 import { LandingHeader } from "./LandingHeader";
 import { HeroSection } from "./HeroSection";
 import { ProductPreview } from "./ProductPreview";
@@ -9,26 +8,50 @@ import { ReaderSection } from "./ReaderSection";
 import { ArchiveSection } from "./ArchiveSection";
 import { DownloadSection } from "./DownloadSection";
 import { LandingFooter } from "./LandingFooter";
-import { useLandingMotion } from "./useLandingMotion";
+import { PointerGlow } from "./PointerGlow";
 
 export function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const pointer = useLandingMotion(true);
-  const [spotlight, setSpotlight] = useState<{ x: number; y: number } | null>(null);
-  const frame = useRef(0);
+  const main = useRef<HTMLElement>(null);
   useEffect(() => {
-    const clear = () => {
-      cancelAnimationFrame(frame.current);
-      setSpotlight(null);
+    const root = main.current;
+    if (!root || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) continue;
+          target.classList.remove("awaiting-entry");
+          observer.unobserve(target);
+        }
+      },
+      { rootMargin: "0px 0px -10% 0px" },
+    );
+    const sections = root.querySelectorAll("[data-reveal]");
+    const prepare = () => {
+      sections.forEach((section) => {
+        section.classList.add("awaiting-entry");
+        observer.observe(section);
+      });
     };
-    const reset = requestAnimationFrame(clear);
-    window.addEventListener("blur", clear);
+    prepare();
+    const suspend = () => {
+      root.classList.add("landing-suspended");
+      // Resolve the disabled animation before the browser freezes the page.
+      root.getAnimations({ subtree: true });
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      root.classList.remove("landing-suspended");
+      prepare();
+    };
+    window.addEventListener("pagehide", suspend);
+    window.addEventListener("pageshow", restore);
     return () => {
-      cancelAnimationFrame(reset);
-      cancelAnimationFrame(frame.current);
-      window.removeEventListener("blur", clear);
+      window.removeEventListener("pagehide", suspend);
+      window.removeEventListener("pageshow", restore);
+      observer.disconnect();
     };
-  }, [pointer]);
+  }, []);
   return (
     <HtmlClassNameProvider
       className={
@@ -39,20 +62,11 @@ export function LandingPage() {
         data-landing=""
         data-theme="dark"
         className="min-h-screen bg-surface font-sans leading-[1.55] text-content antialiased [&_a]:no-underline"
-        onPointerLeave={() => {
-          cancelAnimationFrame(frame.current);
-          setSpotlight(null);
-        }}
-        onPointerMove={(event) => {
-          if (!pointer || event.pointerType !== "mouse") return;
-          const { clientX: x, clientY: y } = event;
-          cancelAnimationFrame(frame.current);
-          frame.current = requestAnimationFrame(() => setSpotlight({ x, y }));
-        }}
       >
-        <PointerGlow point={pointer ? spotlight : null} radius={460} kind="page" />
+        <PointerGlow />
         <LandingHeader open={menuOpen} setOpen={setMenuOpen} />
         <main
+          ref={main}
           id="main"
           tabIndex={-1}
           inert={menuOpen}

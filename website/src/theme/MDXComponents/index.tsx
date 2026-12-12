@@ -6,8 +6,7 @@ import Link from "@docusaurus/Link";
 
 const MDXComponents: MDXComponentsObject = {
   ...OriginalComponents,
-  h2: (props: ComponentProps<"h2">) => <DocsHeading {...props} level={2} />,
-  h3: (props: ComponentProps<"h3">) => <DocsHeading {...props} level={3} />,
+  h2: DocsHeading,
   p: (props: ComponentProps<"p">) => <p {...props} className="mt-0 mb-4.75" />,
   a: ({ href, ...props }: ComponentProps<"a">) => (
     <Link

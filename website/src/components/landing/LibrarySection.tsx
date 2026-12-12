@@ -11,12 +11,16 @@ export function LibrarySection() {
     >
       <div className="mx-auto w-landing-content landing-tablet:w-landing-tablet landing-mobile:w-landing-mobile landing-tiny:w-landing-narrow">
         <h2
+          data-reveal=""
           id="library-title"
           className="mb-11 max-w-landing-heading landing-mobile:mb-8 font-display text-section landing-mobile:text-landing-section-mobile text-balance font-normal tracking-display text-content-strong"
         >
           Find and manage books in your collection.
         </h2>
-        <div className="grid grid-cols-3 gap-3 landing-tablet:grid-cols-2 landing-mobile:grid-cols-1">
+        <div
+          data-reveal="stagger"
+          className="grid grid-cols-3 gap-3 landing-tablet:grid-cols-2 landing-mobile:grid-cols-1"
+        >
           {libraryFeatures.map((feature) => (
             <FeatureCard key={feature.title} {...feature} />
           ))}

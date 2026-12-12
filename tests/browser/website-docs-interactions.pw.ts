@@ -163,27 +163,18 @@ test("modified drawer links preserve native behavior and modal ownership stays e
   await page.keyboard.press("Escape");
 });
 
-test("sidebar collapse persists while the current group reopens on navigation and reload", async ({
-  page,
-}) => {
+test("sidebar groups stay expanded across navigation and reload", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("archeion-docs-group:Customization", "closed"),
+  );
   await page.goto("/archeion/docs/guides/keyboard-shortcuts/");
   const sidebar = page.getByRole("complementary", { name: "Documentation navigation" });
-  const reference = sidebar
-    .locator("details")
-    .filter({ has: page.locator("summary", { hasText: "Customization" }) });
-  await reference.locator("summary").focus();
-  await page.keyboard.press("Enter");
-  await expect(reference).not.toHaveAttribute("open", "");
+  await expect(sidebar.locator("details,summary,button")).toHaveCount(0);
+  const appearance = sidebar.getByRole("link", { name: "Appearance", exact: true });
+  await appearance.click();
+  await expect(appearance).toHaveAttribute("aria-current", "page");
   await page.reload();
-  await expect(reference).not.toHaveAttribute("open", "");
-  await page
-    .getByRole("navigation", { name: "Documentation pages" })
-    .getByRole("link", { name: "Next Appearance" })
-    .click();
-  await expect(reference).toHaveAttribute("open", "");
-  await reference.locator("summary").click();
-  await page.reload();
-  await expect(reference).toHaveAttribute("open", "");
+  await expect(sidebar.getByRole("link")).toHaveCount(24);
 });
 
 test("outline follows fragments, reverse scrolling, reflow and the final short section", async ({
@@ -193,27 +184,27 @@ test("outline follows fragments, reverse scrolling, reflow and the final short s
   await page.goto(guide);
   const toc = page.getByRole("navigation", { name: "Table of contents" });
   const active = toc.locator('[aria-current="location"]');
-  await expect(active).toHaveText("Create a theme package");
-  await toc.getByRole("link", { name: "Folder structure", exact: true }).click();
-  await expect(page).toHaveURL(/#package-layout$/);
   await expect(active).toHaveText("Folder structure");
-  await expect(page.locator("#package-layout")).toBeFocused();
+  await toc.getByRole("link", { name: "Basic theme file", exact: true }).click();
+  await expect(page).toHaveURL(/#basic-theme$/);
+  await expect(active).toHaveText("Basic theme file");
+  await expect(page.locator("#basic-theme")).toBeFocused();
   await page.reload();
-  await expect(active).toHaveText("Folder structure");
+  await expect(active).toHaveText("Basic theme file");
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(active).toHaveText("Examples");
   await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(active).toHaveText("Create a theme package");
+  await expect(active).toHaveText("Folder structure");
   await page.locator("article").evaluate((node) => {
     node.style.fontSize = "24px";
   });
-  await toc.getByRole("link", { name: "Theme file fields", exact: true }).click();
-  await expect(active).toHaveText("Theme file fields");
+  await toc.getByRole("link", { name: "Fields and requirements", exact: true }).click();
+  await expect(active).toHaveText("Fields and requirements");
   await expect(active).toHaveCount(1);
-  const permalink = page.locator("#theme-fields").getByRole("link");
+  const permalink = page.locator("#manifest-fields").getByRole("link");
   await permalink.focus();
   await expect(permalink).toHaveCSS("opacity", "1");
-  await expect(permalink).toHaveAttribute("href", "#theme-fields");
+  await expect(permalink).toHaveAttribute("href", "#manifest-fields");
 });
 
 test("code copy preserves exact text, stable labels, focus and persistent failure recovery", async ({

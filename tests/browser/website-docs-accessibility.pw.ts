@@ -71,12 +71,6 @@ test("secondary docs links have visible keyboard focus and coarse-pointer target
     await expect(home).toHaveCSS("outline-style", "solid");
     await expect(home).toHaveCSS("min-height", "44px");
 
-    const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", {
-      name: "Documentation",
-    });
-    await breadcrumb.focus();
-    await expect(breadcrumb).toHaveCSS("text-decoration-line", "underline");
-
     for (const link of await page.locator("main footer a").all()) {
       await link.focus();
       await expect(link).toHaveCSS("outline-style", "solid");
@@ -84,14 +78,14 @@ test("secondary docs links have visible keyboard focus and coarse-pointer target
     }
 
     const sidebar = page.getByRole("complementary", { name: "Documentation navigation" });
-    await expect(sidebar.locator("summary").first()).toHaveCSS("min-height", "44px");
+    await expect(sidebar.getByRole("link").first()).toHaveCSS("min-height", "44px");
     const toc = page.getByRole("navigation", { name: "Table of contents" });
     await expect(toc.getByRole("link").first()).toHaveCSS("min-height", "44px");
 
     await page.setViewportSize({ width: 390, height: 900 });
     await page.getByRole("button", { name: "Open documentation navigation" }).click();
     const drawer = page.getByRole("dialog", { name: "Documentation menu" });
-    await expect(drawer.locator("summary").first()).toHaveCSS("min-height", "44px");
+    await expect(drawer.getByRole("link").first()).toHaveCSS("min-height", "44px");
   } finally {
     await context.close();
   }
@@ -186,7 +180,7 @@ test("doubled text keeps header actions and short-viewport modal content reachab
   }
 });
 
-test("docs keyboard navigation, disclosure, and long code/table content keep visible focus", async ({
+test("docs keyboard navigation, sidebar links, and long code/table content keep visible focus", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 480 });
@@ -223,9 +217,9 @@ test("docs keyboard navigation, disclosure, and long code/table content keep vis
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.getByRole("button", { name: "Open documentation navigation" }).focus();
   await page.keyboard.press("Enter");
-  const summary = page
+  const firstLink = page
     .getByRole("dialog", { name: "Documentation menu" })
-    .locator("summary")
+    .getByRole("link")
     .first();
   for (const link of [
     page.locator('#docs-mobile-navigation a[aria-current="page"]'),
@@ -234,12 +228,10 @@ test("docs keyboard navigation, disclosure, and long code/table content keep vis
     await expect(link).toHaveCSS("font-size", "14px");
     await expect(link).toHaveCSS("line-height", "23.1px");
   }
-  await summary.focus();
-  await expect(summary).toHaveCSS("outline-style", "solid");
-  await page.keyboard.press("Space");
-  await expect(summary.locator("..")).not.toHaveAttribute("open");
-  await page.keyboard.press("Space");
-  await expect(summary.locator("..")).toHaveAttribute("open");
+  await firstLink.focus();
+  await expect(firstLink).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Documentation menu" })).not.toBeVisible();
 });
 
 test("rendered shell text has readable contrast and uses the bundled fonts", async ({
@@ -256,7 +248,8 @@ test("rendered shell text has readable contrast and uses the bundled fonts", asy
   await session.send("CSS.enable");
   const { root } = await session.send("DOM.getDocument");
   for (const [selector, family] of [
-    ["h1", "Literata"],
+    ["h1", "Source Serif 4"],
+    ["article h2", "Source Serif 4"],
     ["article p", "Inter Variable"],
   ]) {
     const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector });
@@ -286,7 +279,7 @@ test("rendered shell text has readable contrast and uses the bundled fonts", asy
       return [
         "article p",
         "header kbd",
-        '[aria-label="Breadcrumb"] a',
+        "article h2",
         '[aria-label="Documentation navigation"] a',
         '[aria-label="Table of contents"] a',
         "main footer a",

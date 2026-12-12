@@ -10,8 +10,6 @@ import { DocsTableOfContents } from "./DocsTableOfContents";
 export function DocsArticle({ children }: { children: ReactNode }) {
   const { metadata } = useDoc();
   const articleRef = useRef<HTMLElement>(null);
-  const articleType =
-    typeof metadata.frontMatter.doc_type === "string" ? metadata.frontMatter.doc_type : "Guide";
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_var(--spacing-docs-rail)] items-start gap-7 docs-wide:block">
       <main
@@ -21,11 +19,7 @@ export function DocsArticle({ children }: { children: ReactNode }) {
       >
         <DocsClipboard key={metadata.permalink} articleRef={articleRef}>
           <article ref={articleRef} className="min-w-0">
-            <DocsArticleHeader
-              title={metadata.title}
-              description={metadata.description}
-              articleType={articleType}
-            />
+            <DocsArticleHeader title={metadata.title} />
             <div className="text-docs-body wrap-anywhere">
               <MDXContent>{children}</MDXContent>
             </div>

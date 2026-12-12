@@ -28,7 +28,9 @@ test("all 24 MDX articles publish coherent metadata, native navigation, outlines
         "content",
         doc.metadata.description,
       );
-      await expect(page).toHaveTitle(`${doc.metadata.title} | Archeion`);
+      await expect(page).toHaveTitle(`${doc.metadata.title} - Archeion docs`);
+      await expect(page.locator("article header")).toHaveText(doc.metadata.title + "Copy page");
+      await expect(page.locator("article h3, article h4")).toHaveCount(0);
       const canonical = `https://tommymoonn.github.io${url}`;
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", canonical);
       await expect(page.locator('meta[property="og:url"]')).toHaveAttribute("content", canonical);
@@ -97,9 +99,8 @@ test("all 24 MDX articles publish coherent metadata, native navigation, outlines
       if (staticPage) {
         await staticPage.goto(new URL(url, page.url()).href);
         await expect(staticPage.getByRole("heading", { level: 1 })).toHaveText(doc.metadata.title);
-        await expect(staticPage.getByRole("main").locator("article")).toContainText(
-          doc.metadata.description,
-        );
+        await expect(staticPage).toHaveTitle(doc.metadata.title + " - Archeion docs");
+        await expect(staticPage.locator("article header p")).toHaveCount(0);
         await expect(
           staticPage.getByRole("navigation", { name: "Documentation pages" }).getByRole("link"),
         ).toHaveCount(index === 0 || index === 23 ? 1 : 2);

@@ -24,11 +24,6 @@ export function DocsMobileNavigation({ open, onClose }: { open: boolean; onClose
         dialog.current?.close();
         onClose();
         const current = sidebar?.querySelector<HTMLElement>('a[aria-current="page"]');
-        let group = current?.closest("details");
-        while (group) {
-          group.open = true;
-          group = group.parentElement?.closest("details") ?? null;
-        }
         current?.focus();
       }
     };
