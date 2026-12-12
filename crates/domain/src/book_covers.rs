@@ -27,18 +27,16 @@ use crate::{
 };
 
 /// Hard limits on decoding the declared image. The EPUB layer bounds its bytes.
-/// `image` charges only the decoded output to `MAX_DECODE_ALLOC`, and some
-/// decoders, such as lossless WebP, hold a working copy as large again. The
-/// pixel limit keeps both 4-byte-per-pixel buffers within the allocation limit.
+/// `image` charges only the decoded output to `MAX_DECODE_ALLOC`; lossless
+/// WebP also holds a working copy as large again, so it is charged twice.
 const MAX_DIMENSION: u32 = 12_000;
 const MAX_DECODE_ALLOC: u64 = 128 * 1024 * 1024;
-const MAX_PIXELS: u64 = MAX_DECODE_ALLOC / 8;
 /// Well above the maximum encoded size of any thumbnail.
 const MAX_CACHED_BYTES: usize = 4 * 1024 * 1024;
 /// The thumbnail geometry algorithm. Change it to regenerate every
 /// cover. The cache payload identifies its codec separately. A change of
 /// `epub::INSPECTION_VERSION` also regenerates them.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const NO_COVER: &[u8] = b"none";
 const UNUSABLE: &[u8] = b"unusable";
 
@@ -189,12 +187,12 @@ fn thumbnail(bytes: &[u8]) -> Option<DynamicImage> {
     // format initialization for every cold cover.
     let mut decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return None;
-    }
     // Preserve ImageReader::decode's allocation accounting when taking
     // ownership of its decoder directly.
-    limits.reserve(decoder.total_bytes()).ok()?;
+    let copies = if format == ImageFormat::WebP { 2 } else { 1 };
+    limits
+        .reserve(decoder.total_bytes().saturating_mul(copies))
+        .ok()?;
     decoder.set_limits(limits).ok()?;
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
     if width > COVER_WIDTH || height > COVER_HEIGHT {

@@ -83,6 +83,15 @@ fn image(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
     bytes.into_inner()
 }
 
+/// A valid 1 x 1 GIF on a `side` x `side` logical screen; it decodes to
+/// screen-sized RGBA without encoding that many pixels.
+fn gif_screen(side: u16) -> Vec<u8> {
+    let mut gif = image(1, 1, ImageFormat::Gif);
+    gif[6..8].copy_from_slice(&side.to_le_bytes());
+    gif[8..10].copy_from_slice(&side.to_le_bytes());
+    gif
+}
+
 fn png_size(png: &[u8]) -> (u32, u32) {
     let decoded = image::load_from_memory_with_format(png, ImageFormat::Png).unwrap();
     (decoded.width(), decoded.height())
@@ -222,6 +231,11 @@ fn covers_follow_the_declared_image() {
                 Some(&image(400, 600, ImageFormat::WebP)),
             )),
         ),
+        // More than 16 Mi pixels, whose output still fits the allocation limit.
+        (
+            "Large.epub",
+            epub(Declared::Item("image/gif", Some(&gif_screen(4_097)))),
+        ),
     ]);
 
     let size = |name| match archive.cover(name).unwrap().cover {
@@ -231,6 +245,7 @@ fn covers_follow_the_declared_image() {
     assert_eq!(size("Small.epub"), (100, 150));
     assert_eq!(size("Legacy.epub"), (COVER_WIDTH, 100));
     assert_eq!(size("Webp.epub"), (COVER_WIDTH, COVER_HEIGHT));
+    assert_eq!(size("Large.epub"), (COVER_WIDTH, COVER_WIDTH));
 }
 
 #[test]
@@ -239,12 +254,9 @@ fn a_missing_or_unusable_cover_is_a_cached_result() {
     // Declare 12,001 x 1 pixels in the PNG header; the CRC no longer matches,
     // so only a decoder that ignores the dimension limit gets further.
     oversized[16..20].copy_from_slice(&12_001_u32.to_be_bytes());
-    // A valid GIF whose 4,097 x 4,097 screen exceeds the pixel limit, although
-    // each side is within the dimension limit and the output fits the
-    // allocation limit.
-    let mut crowded = image(1, 1, ImageFormat::Gif);
-    crowded[6..8].copy_from_slice(&4_097_u16.to_le_bytes());
-    crowded[8..10].copy_from_slice(&4_097_u16.to_le_bytes());
+    // A valid GIF whose 6,000 x 6,000 RGBA output exceeds the 128 MiB
+    // allocation limit, although each side is within the dimension limit.
+    let crowded = gif_screen(6_000);
     let archive = Archive::new(&[
         ("Plain.epub", epub(Declared::None)),
         (
