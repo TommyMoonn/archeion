@@ -7,8 +7,6 @@
 //! carries it: the name field reads as invalid and the location group is
 //! described by it (A11Y-021).
 
-use std::time::Instant;
-
 use domain::archive_registry::{NameProblem, create_destination, validate_folder_name};
 use gpui::{
     AnyElement, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role,
@@ -22,11 +20,11 @@ use super::{ArchiveError, ArchiveManager, ArchiveRequest, BUSY, Busy, CreateErro
 
 impl ArchiveManager {
     pub(super) fn show_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.page == Page::Create || self.busy.is_some() {
             return;
         }
         self.page = Page::Create;
-        self.turned = Some((Instant::now(), true));
+        self.transition.turn(true);
         self.feedback = None;
         let name = self.name.read(cx).focus_handle().clone();
         window.focus(&name, cx);
@@ -38,7 +36,7 @@ impl ArchiveManager {
             return;
         }
         self.page = Page::List;
-        self.turned = Some((Instant::now(), false));
+        self.transition.turn(false);
         // The form keeps its values for a later return (DAM-007).
         window.focus(&self.focus.create, cx);
         cx.notify();
@@ -46,6 +44,7 @@ impl ArchiveManager {
 
     pub(super) fn reset_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::List;
+        self.transition = ui::PageEntry::default();
         self.parent = None;
         self.errors = CreateErrors::default();
         self.destination = Scoped::default();

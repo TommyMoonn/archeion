@@ -324,6 +324,40 @@ fn sidebar_drag_previews_reverses_and_only_commits_the_release(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn releasing_the_expanding_sidebar_without_dragging_resumes_from_the_handle(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton};
+    let (_, mut input) = presented_library(
+        cx,
+        None,
+        Presentation {
+            sidebar_width: Some(360),
+            ..GRID
+        },
+    );
+    input.simulate_resize(size(px(1280.), px(720.)));
+    click(&mut input, "toggle-sidebar");
+    input.update(|_, cx| cx.global_mut::<ui::Theme>().animate = true);
+    click(&mut input, "toggle-sidebar");
+    let start = std::time::Instant::now();
+    while input.debug_bounds("resize-sidebar").is_none() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        input.update(|window, cx| window.simulate_next_frame(cx));
+        input.run_until_parked();
+    }
+    let edge = bounds(&mut input, "resize-sidebar").center();
+    input.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+    let held = bounds(&mut input, "library-sidebar").size.width;
+    assert!(held < px(360.));
+    input.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+    let released = bounds(&mut input, "library-sidebar").size.width;
+    assert!(released >= held && released < px(360.));
+    assert_eq!(bounds(&mut input, "library-title").size.width, released);
+    cx.read_global(|w: &Widths, _| assert!(w.0.is_empty()));
+}
+
+#[gpui::test]
 fn sidebar_keyboard_adjustment_collapse_focus_and_narrow_restore(cx: &mut TestAppContext) {
     let (_, mut input) = presented_library(
         cx,
@@ -2469,6 +2503,93 @@ fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppCont
     input.simulate_input("no such series");
     assert_count(&mut input, "0 series shown");
     assert!(input.debug_bounds("series-empty").is_some());
+}
+
+#[gpui::test]
+fn grabbing_the_entering_drawer_keeps_its_edge_under_the_pointer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (_root, _, mut input) = many_books(cx, 2, GRID);
+    input.update(|_, cx| cx.global_mut::<ui::Theme>().animate = true);
+    click(&mut input, "book-0");
+    let start = std::time::Instant::now();
+    let edge = loop {
+        let edge = bounds(&mut input, "resize-details").center();
+        if edge.x < px(1260.) {
+            break edge;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        input.update(|window, cx| window.simulate_next_frame(cx));
+    };
+    let left = MouseButton::Left;
+    let m = Modifiers::none();
+    input.simulate_mouse_down(edge, left, m);
+    let moved = edge - point(px(24.), px(0.));
+    input.simulate_mouse_move(moved, left, m);
+    let handle = bounds(&mut input, "resize-details");
+    assert!((handle.center().x - moved.x).abs() <= px(1.));
+    assert!(px(1280.) - handle.left() < *ui::layout::DETAILS_WIDTHS.start());
+    input.simulate_mouse_up(moved, left, m);
+    cx.read_global(|choices: &DetailsChoices, _| assert!(choices.widths.is_empty()));
+    input.update(|window, cx| {
+        cx.global_mut::<ui::Theme>().animate = false;
+        window.refresh();
+    });
+    assert_eq!(bounds(&mut input, "book-details").size.width, px(336.));
+}
+
+#[gpui::test]
+fn releasing_an_entering_drawer_above_minimum_resumes_the_slide(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let (_root, _, mut input) = many_books(
+        cx,
+        2,
+        Presentation {
+            details_width: 480,
+            ..GRID
+        },
+    );
+    input.update(|_, cx| cx.global_mut::<ui::Theme>().animate = true);
+    click(&mut input, "book-0");
+    let start = std::time::Instant::now();
+    let edge = loop {
+        let handle = bounds(&mut input, "resize-details");
+        if px(1280.) - handle.left() >= *ui::layout::DETAILS_WIDTHS.start() {
+            break handle.center();
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        input.update(|window, cx| window.simulate_next_frame(cx));
+    };
+    input.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
+    let held = bounds(&mut input, "book-details");
+    assert_eq!(held.size.width, px(480.));
+    assert!(held.left() > px(800.));
+    input.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+    let released = bounds(&mut input, "book-details");
+    assert!(released.left() <= held.left() && released.left() > px(800.));
+    cx.read_global(|choices: &DetailsChoices, _| assert!(choices.widths.is_empty()));
+}
+
+#[gpui::test]
+fn a_book_can_reopen_details_during_the_exit(cx: &mut TestAppContext) {
+    let (_root, _, mut input) = many_books(cx, 2, GRID);
+    click(&mut input, "book-0");
+    let open = bounds(&mut input, "book-details");
+    let close = input.update(|window, cx| window.focused(cx).unwrap());
+    input.update(|_, cx| cx.global_mut::<ui::Theme>().animate = true);
+    crate::tests::press(&mut input, "escape");
+    assert!(!input.update(|window, _| close.is_focused(window)));
+    let departing = bounds(&mut input, "book-details");
+    assert!(departing.left() < open.right());
+    click(&mut input, "book-0");
+    assert!(input.update(|window, _| close.is_focused(window)));
+    assert!(bounds(&mut input, "book-details").left() < open.right());
+    input.update(|window, cx| {
+        cx.global_mut::<ui::Theme>().animate = false;
+        window.refresh();
+    });
+    assert_eq!(bounds(&mut input, "book-details"), open);
+    crate::tests::press(&mut input, "escape");
+    assert!(input.debug_bounds("book-details").is_none());
 }
 
 #[gpui::test]

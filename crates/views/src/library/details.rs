@@ -117,7 +117,13 @@ impl LibraryView {
             .as_mut()
             .map(|drag| {
                 drag.pending = false;
-                drag.width
+                // A grab alone pauses the slide. Keep its full layout width
+                // until the drag actually previews a legal new size.
+                if drag.width == drag.start || drag.width < *ui::layout::DETAILS_WIDTHS.start() {
+                    px(f32::from(self.presentation.details_width))
+                } else {
+                    drag.width
+                }
             })
             .unwrap_or_else(|| px(f32::from(self.presentation.details_width)));
         let width = requested.min(content).max(px(1.));
@@ -150,18 +156,12 @@ impl LibraryView {
     fn details_resize_handle(
         &self,
         focus: &FocusHandle,
+        revealed: Pixels,
         theme: &Theme,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let range = &ui::layout::DETAILS_WIDTHS;
-        let width = self
-            .details
-            .drag
-            .as_ref()
-            .map_or(px(f32::from(self.presentation.details_width)), |drag| {
-                drag.width
-            });
         let min = *range.start();
         let max = *range.end();
         let view = cx.weak_entity();
@@ -169,7 +169,7 @@ impl LibraryView {
         let released = cx.weak_entity();
         ui::splitter(
             Control { id: "resize-details", label: "Resize book details".into(), description: Some("Use Left and Right to resize, Shift for larger steps, Home or End for the limits."), focus, availability: Availability::Available },
-            f64::from(f32::from(width)),
+            f64::from(f32::from(revealed.clamp(min, max))),
             ui::SliderRange::new(f64::from(f32::from(min)), f64::from(f32::from(max)), 8.),
             true, theme, &self.modality, window,
             move |value, _, cx| {
@@ -181,9 +181,10 @@ impl LibraryView {
         )
         .debug_selector(|| "resize-details".into())
         .absolute().left_0().top_0().h_full().w(px(6.))
-        .on_mouse_down(MouseButton::Left, cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| {
+        .on_mouse_down(MouseButton::Left, cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
             // The shared splitter still needs this press to take keyboard focus.
-            view.details.drag = Some(Resize { start: width, offset: width + event.position.x, width, pending: false });
+            view.details.drag = Some(Resize { start: revealed, offset: revealed + event.position.x, width: revealed, pending: false });
+            cx.notify();
         }))
         .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" && view.details.drag.is_some() {
@@ -201,7 +202,7 @@ impl LibraryView {
                         return;
                     }
                     cx.stop_propagation();
-                    let next = (drag.offset - event.position.x).round().clamp(min, max);
+                    let next = (drag.offset - event.position.x).round().clamp(min.min(drag.start), max);
                     if next != drag.width {
                         drag.width = next;
                         if !drag.pending { drag.pending = true; cx.notify(); }
@@ -213,8 +214,13 @@ impl LibraryView {
                 let _ = released.update(cx, |view, cx| {
                     if let Some(drag) = view.details.drag.take() {
                         cx.stop_propagation();
-                        let next = (drag.offset - event.position.x).round().clamp(min, max);
-                        if next != drag.start || view.presentation.details_unsaved { view.commit_details_width(next, cx); }
+                        let next = (drag.offset - event.position.x).round().clamp(min.min(drag.start), max);
+                        if next >= min && next != drag.start {
+                            view.commit_details_width(next, cx);
+                        } else if view.presentation.details_unsaved {
+                            // Retry the chosen width, never a partial slide position.
+                            view.commit_details_width(px(f32::from(view.presentation.details_width)), cx);
+                        }
                         cx.notify();
                     }
                 });
@@ -292,9 +298,15 @@ impl LibraryView {
         let open = docked || (visible && !self.details.closing);
         let progress = ui::tween(
             "book-details-slide",
-            if open { 1. } else { 0. },
+            if !open {
+                0.
+            } else if let Some(drag) = &self.details.drag {
+                (drag.width / panel_width).min(1.)
+            } else {
+                1.
+            },
             ui::EMPHASIZED,
-            theme.animate && visible && !docked,
+            theme.animate && visible && !docked && self.details.drag.is_none(),
             window,
             cx,
         );
@@ -596,7 +608,13 @@ impl LibraryView {
         )
         .aria_toggled(gpui::Toggled::from(pinned))
         .debug_selector(|| "pin-details".into());
-        let resize = self.details_resize_handle(&focus.resize, theme, window, cx);
+        let resize = self.details_resize_handle(
+            &focus.resize,
+            (panel_width * progress).round(),
+            theme,
+            window,
+            cx,
+        );
         Some(ui::drawer(
             ui::Dialog {
                 id: "book-details",
@@ -607,6 +625,7 @@ impl LibraryView {
                 fallback: self.details.origin.as_ref().unwrap_or(&self.focus.owner),
                 dismiss: ui::Dismiss::Cancel(Rc::new(move |_, cx| {
                     let _ = view.update(cx, |view, cx| {
+                        view.details.drag = None;
                         view.details.closing = true;
                         cx.notify();
                     });

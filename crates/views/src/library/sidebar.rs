@@ -8,6 +8,7 @@ pub(super) struct Sidebar {
     pub(super) width: Pixels,
     pub(super) resizable: bool,
     drag: Option<Drag>,
+    transitioning: bool,
 }
 
 struct Drag {
@@ -29,6 +30,7 @@ impl LibraryView {
     pub(crate) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar.drag = None;
         self.sidebar.collapsed = !self.sidebar.collapsed;
+        self.sidebar.transitioning = true;
         if self.focus.resize.is_focused(window) {
             window.focus(&self.focus.toggle, cx);
         }
@@ -43,30 +45,38 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let content = self.modality.content_size(window).width;
-        let expanded = self
-            .sidebar
-            .drag
-            .as_mut()
-            .map(|d| {
-                d.pending = false;
-                d.width
-            })
-            .or_else(|| self.presentation.sidebar_width.map(|w| px(f32::from(w))))
-            .unwrap_or_else(|| sidebar_width(content))
-            .min(maximum(content));
         let collapsed = self.sidebar.collapsed;
-        let progress = ui::tween(
+        let rail = SIDEBAR_COLLAPSED_WIDTH.to_pixels(window.rem_size());
+        let target = if collapsed {
+            rail
+        } else {
+            self.sidebar
+                .drag
+                .as_mut()
+                .map(|drag| {
+                    drag.pending = false;
+                    drag.width
+                })
+                .or_else(|| self.presentation.sidebar_width.map(|w| px(f32::from(w))))
+                .unwrap_or_else(|| sidebar_width(content))
+                .min(maximum(content))
+        };
+        // Sample the width itself so a grab can pause expansion at the
+        // visible edge and release can resume toward the saved width.
+        let width = px(ui::tween(
             "sidebar-collapse",
-            if collapsed { 1. } else { 0. },
+            f32::from(target),
             ui::STANDARD,
-            theme.animate,
+            theme.animate && self.sidebar.transitioning && self.sidebar.drag.is_none(),
             window,
             cx,
-        );
-        let rail = SIDEBAR_COLLAPSED_WIDTH.to_pixels(window.rem_size());
-        let width = (expanded + (rail - expanded) * progress).round();
+        ))
+        .round();
+        if self.sidebar.drag.is_none() && width == target.round() {
+            self.sidebar.transitioning = false;
+        }
         self.sidebar.width = width;
-        self.sidebar.resizable = !collapsed && progress == 0.;
+        self.sidebar.resizable = !collapsed && width >= *SIDEBAR_WIDTHS.start();
         let view = cx.weak_entity();
         let action = if collapsed {
             gpui::AccessibleAction::Expand

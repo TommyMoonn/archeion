@@ -9,7 +9,7 @@
 //! popups. The window's overlay owner moves focus in when it opens and back
 //! when it closes.
 
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, BoxShadow, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
@@ -73,9 +73,9 @@ pub enum Dismiss {
 /// A dialog's own state while it is drawn.
 struct State {
     close: FocusHandle,
-    /// When it opened. A later frame, such as its data becoming ready,
+    /// A later frame, such as its data becoming ready,
     /// never replays its entry (INT-026).
-    opened: Instant,
+    entry: motion::Entry,
     /// Whether the press under way began on the backdrop itself.
     pressed: Rc<Cell<bool>>,
     body: Scroll,
@@ -154,16 +154,17 @@ fn surface(
     let c = &theme.colors;
     let state = window.use_keyed_state(ElementId::from(dialog.focus), cx, |_, cx| State {
         close: cx.focus_handle().tab_stop(true),
-        opened: Instant::now(),
+        entry: motion::Entry::start(),
         pressed: Rc::default(),
         body: Scroll::default(),
         body_focus: cx.focus_handle().tab_stop(drawer),
     });
-    let (close_focus, opened, pressed, scroll, body_focus) = {
+    let (close_focus, entry, pressed, scroll, body_focus) = {
         let state = state.read(cx);
         (
             state.close.clone(),
-            state.opened,
+            progress
+                .unwrap_or_else(|| state.entry.shown(motion::EMPHASIZED, theme.animate, window)),
             Rc::clone(&state.pressed),
             state.body.clone(),
             state.body_focus.clone(),
@@ -368,8 +369,6 @@ fn surface(
             }
         }
     };
-    let entry = progress
-        .unwrap_or_else(|| motion::entry(opened, motion::EMPHASIZED, theme.animate, window));
     let id = dialog.id;
     let frame = div()
         .id(id)
@@ -383,7 +382,10 @@ fn surface(
         .when_some(dialog.description, |frame, description| {
             frame.aria_description(description)
         })
-        .when(!docked, |frame| {
+        .when(closing, |frame| {
+            frame.a11y_synthetic_children(|tree| tree.parent_node().set_hidden())
+        })
+        .when(!docked && !closing, |frame| {
             frame.a11y_synthetic_children(|tree| tree.parent_node().set_modal())
         })
         .flex()
@@ -436,6 +438,10 @@ fn surface(
             )
         })
         .children(resize)
+        // Shield only the departing panel. The exposed workspace is live.
+        .when(closing, |frame| {
+            frame.child(div().absolute().inset_0().occlude())
+        })
         .when(!drawer, |frame| frame.child(footer));
     if docked {
         return frame.into_any_element();
@@ -451,8 +457,21 @@ fn surface(
     let reset = Rc::clone(&pressed);
     let unclaim = modality.clone();
     let scrim = canvas(
-        move |_, window, cx| overlay::register(&owner, modal.clone(), window, cx),
-        move |bounds, (bottom, since), window, _| {
+        move |_, window, cx| {
+            if closing {
+                overlay::retire(&owner, modal.focus.clone());
+                progress
+            } else {
+                overlay::register(&owner, modal.clone(), progress, animate, window, cx)
+            }
+        },
+        move |bounds, shown, window, _| {
+            if let Some(shown) = shown {
+                window.paint_quad(fill(bounds, backdrop_color.opacity(shown)));
+            }
+            if closing {
+                return;
+            }
             // Every press starts unclaimed and not on the backdrop.
             window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
                 if phase == DispatchPhase::Capture {
@@ -460,12 +479,6 @@ fn surface(
                     unclaim.take_claim();
                 }
             });
-            // One backdrop for a whole blocking stack (LAY-020, CMP-022).
-            if bottom {
-                let shown = progress
-                    .unwrap_or_else(|| motion::entry(since, motion::EMPHASIZED, animate, window));
-                window.paint_quad(fill(bounds, backdrop_color.opacity(shown)));
-            }
         },
     )
     .absolute()
@@ -474,7 +487,7 @@ fn surface(
     .size_full();
     let backdrop = div()
         .id("dialog-backdrop")
-        .occlude()
+        .when(!closing, |backdrop| backdrop.occlude())
         .relative()
         .flex()
         .items_center()
@@ -484,12 +497,7 @@ fn surface(
         .h(viewport.height)
         .child(scrim)
         .child(frame)
-        .when(closing, |backdrop| {
-            backdrop
-                .capture_key_down(|_, _, cx| cx.stop_propagation())
-                .child(div().absolute().inset_0().occlude())
-        })
-        .when_some(cancel, |backdrop, cancel| {
+        .when_some(cancel.filter(|_| !closing), |backdrop, cancel| {
             let claim = modality.clone();
             let down = Rc::clone(&pressed);
             backdrop

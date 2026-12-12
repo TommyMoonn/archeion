@@ -10,7 +10,7 @@
 //! keys reach it first, so Escape closes it before the dialog, and it adds
 //! no backdrop of its own.
 
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     Anchor, Anchored, App, Bounds, BoxShadow, Context, Deferred, Div, Edges, ElementId,
@@ -54,8 +54,7 @@ pub(crate) struct Popup {
     /// Closes the popup when focus leaves it or its window is deactivated,
     /// while it is open.
     blur: Option<Subscription>,
-    /// When it last opened, for its entry.
-    opened: Instant,
+    entry: motion::Entry,
 }
 
 #[derive(Clone)]
@@ -78,7 +77,7 @@ impl Popup {
             items: Vec::new(),
             scroll: Scroll::default(),
             blur: None,
-            opened: Instant::now(),
+            entry: motion::Entry::default(),
         }
     }
 
@@ -110,8 +109,10 @@ pub(crate) fn open(
 ) {
     let entity = popup.downgrade();
     popup.update(cx, |popup, cx| {
+        if popup.open.is_none() {
+            popup.entry = motion::Entry::start();
+        }
         popup.open = Some(opening);
-        popup.opened = Instant::now();
         popup.scroll.handle.set_offset(point(px(0.), px(0.)));
         // Focus leaving the popup closes it where focus went, so a closed
         // popup never pulls focus back (A11Y-016). Deactivating the window
@@ -342,12 +343,7 @@ pub(crate) fn frame(
         .bg(c.popup)
         .text_color(c.text)
         .shadow(shadow)
-        .opacity(motion::entry(
-            state.opened,
-            motion::FAST,
-            theme.animate,
-            window,
-        ))
+        .opacity(state.entry.shown(motion::FAST, theme.animate, window))
         .on_mouse_down_out(move |event, window, cx| {
             // A trigger's own press closes its popup through its click.
             if trigger && anchor.is_some_and(|anchor| anchor.contains(&event.position)) {

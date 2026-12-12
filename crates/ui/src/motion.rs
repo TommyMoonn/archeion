@@ -115,47 +115,96 @@ pub fn tween(
     value
 }
 
-/// The opacity of a surface that entered at `opened`: rising over
-/// `duration` when motion plays, otherwise fully shown at once. Its exit is
-/// immediate, so a closing surface never holds input or focus.
-pub(crate) fn entry(opened: Instant, duration: Duration, animate: bool, window: &Window) -> f32 {
-    let tween = Tween {
-        from: 0.,
-        to: 1.,
-        start: opened,
-        duration: if animate { duration } else { Duration::ZERO },
-    };
-    let now = Instant::now();
-    if !tween.settled(now) {
-        window.request_animation_frame();
+/// A one-shot entrance. Once a surface has been shown in full, enabling
+/// motion again must not fade it back out.
+#[derive(Default)]
+pub(crate) struct Entry(std::cell::Cell<Option<Instant>>);
+
+impl Entry {
+    pub fn start() -> Self {
+        Self(std::cell::Cell::new(Some(Instant::now())))
     }
-    tween.value(now)
+
+    fn sample(&self, now: Instant, duration: Duration, animate: bool) -> f32 {
+        let Some(start) = self.0.get() else { return 1. };
+        let tween = Tween {
+            from: 0.,
+            to: 1.,
+            start,
+            duration,
+        };
+        if !animate || tween.settled(now) {
+            self.0.set(None);
+            return 1.;
+        }
+        tween.value(now)
+    }
+
+    pub fn shown(&self, duration: Duration, animate: bool, window: &Window) -> f32 {
+        let shown = self.sample(Instant::now(), duration, animate);
+        if shown < 1. {
+            window.request_animation_frame();
+        }
+        shown
+    }
 }
 
-/// A page that replaced another in the same region at `turned`: it fades
-/// in from a small offset on the side it travels from, forward from the
-/// right and back from the left. Without motion, or once settled, it simply
-/// stands in place.
-pub fn page_entry(
-    page: Div,
-    turned: Option<(Instant, bool)>,
-    theme: &Theme,
-    window: &Window,
-) -> Div {
-    const OFFSET: f32 = 6.;
-    let Some((turned, forward)) = turned else {
-        return page;
-    };
-    let shown = entry(turned, PAGE, theme.animate, window);
-    let rest = (1. - shown) * if forward { OFFSET } else { -OFFSET };
-    page.relative().left(px(rest)).opacity(shown)
+/// Replacement pages share one entrance. A second navigation swaps content
+/// immediately and finishes the remaining travel without resetting opacity.
+#[derive(Default)]
+pub struct PageEntry {
+    entry: Entry,
+    forward: bool,
+}
+
+impl PageEntry {
+    pub fn turn(&mut self, forward: bool) {
+        self.turn_at(forward, Instant::now());
+    }
+
+    fn turn_at(&mut self, forward: bool, now: Instant) {
+        if self.entry.sample(now, PAGE, true) == 1. {
+            self.entry.0.set(Some(now));
+            self.forward = forward;
+        }
+    }
+
+    pub fn render(&self, page: Div, theme: &Theme, window: &Window) -> Div {
+        let shown = self.entry.shown(PAGE, theme.animate, window);
+        let rest = (1. - shown) * if self.forward { 6. } else { -6. };
+        page.relative().left(px(rest)).opacity(shown)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{STANDARD, Tween};
+    use super::{Entry, PAGE, PageEntry, STANDARD, Tween};
+
+    #[test]
+    fn enabling_motion_does_not_replay_a_visible_surface() {
+        let entry = Entry::start();
+        let now = Instant::now();
+        assert_eq!(entry.sample(now, STANDARD, false), 1.);
+        assert_eq!(entry.sample(now, STANDARD, true), 1.);
+    }
+
+    #[test]
+    fn rapid_page_changes_keep_the_visible_offset_and_opacity() {
+        let mut page = PageEntry::default();
+        let start = Instant::now();
+        page.turn_at(true, start);
+        let now = start + PAGE / 2;
+        let shown = page.entry.sample(now, PAGE, true);
+        assert!(shown > 0. && shown < 1.);
+        page.turn_at(false, now);
+        assert!(page.forward);
+        assert_eq!(page.entry.sample(now, PAGE, true), shown);
+        assert_eq!(page.entry.sample(now + PAGE, PAGE, true), 1.);
+        page.turn_at(false, now + PAGE);
+        assert!(!page.forward);
+    }
 
     #[test]
     fn a_reversed_transition_continues_from_the_value_shown() {

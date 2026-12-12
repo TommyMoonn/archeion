@@ -11,10 +11,10 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, BoxShadow, Div, FocusHandle,
-    InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
-    Role, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription,
-    Task, Window, canvas, div, point, prelude::FluentBuilder, px,
+    AnyElement, App, Bounds, BoxShadow, Div, FocusHandle, InteractiveElement, IntoElement,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Role, ScrollEvent, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, point,
+    prelude::FluentBuilder, px,
 };
 
 use crate::{
@@ -296,6 +296,7 @@ impl<K: Clone + PartialEq> Timing<K> {
 #[derive(Default)]
 pub(crate) struct Tooltips {
     timing: Timing<FocusHandle>,
+    entry: crate::motion::Entry,
     task: Option<Task<()>>,
     /// Dismisses the tooltip on any key, before key bindings can consume
     /// the key, as a text field's Escape would.
@@ -440,6 +441,7 @@ fn update(
     if before != after {
         tooltips.tooltip = None;
         if after.is_some() {
+            tooltips.entry = crate::motion::Entry::start();
             tooltips.opened_in = Some((window.viewport_size(), window.is_window_active()));
         }
         redraw(drawing, window);
@@ -692,16 +694,14 @@ fn tip(lines: Vec<SharedString>, owner: &Owner, theme: &Theme, window: &Window) 
             .left_0()
             .size_full(),
         );
-    if theme.animate && !owner.borrow().timing.instant() {
-        tip.with_animation(
-            "entry",
-            Animation::new(ENTRY).with_easing(crate::motion::ease),
-            |tip, delta| tip.relative().top(px(-2. * (1. - delta))).opacity(delta),
-        )
+    let owner = owner.borrow();
+    let shown = owner
+        .entry
+        .shown(ENTRY, theme.animate && !owner.timing.instant(), window);
+    tip.relative()
+        .top(px(-2. * (1. - shown)))
+        .opacity(shown)
         .into_any_element()
-    } else {
-        tip.into_any_element()
-    }
 }
 
 #[cfg(test)]
