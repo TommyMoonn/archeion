@@ -179,9 +179,9 @@ impl LibraryView {
         )
         .debug_selector(|| "resize-details".into())
         .absolute().left_0().top_0().h_full().w(px(6.))
-        .on_mouse_down(MouseButton::Left, cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
+        .on_mouse_down(MouseButton::Left, cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| {
+            // The shared splitter still needs this press to take keyboard focus.
             view.details.drag = Some(Resize { start: width, offset: width + event.position.x, width, pending: false });
-            cx.stop_propagation();
         }))
         .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" && view.details.drag.is_some() {
@@ -346,6 +346,7 @@ impl LibraryView {
             let picture = cover(
                 shown,
                 size(width, width * 1.5),
+                gpui::Size::default(),
                 ui::layout::radius::MENU,
                 gpui::px(30.),
                 None,

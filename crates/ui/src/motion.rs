@@ -5,6 +5,9 @@
 //! meaningful entry and geometry changes, never delays input, focus or
 //! dismissal, and is never the only sign of a state change.
 
+mod press;
+pub(crate) use press::{Presses, inset};
+
 use std::time::{Duration, Instant};
 
 use gpui::{App, Div, ElementId, Styled, Window, px};

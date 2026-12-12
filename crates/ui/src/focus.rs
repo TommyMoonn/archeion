@@ -26,6 +26,7 @@ use crate::{loading, overlay, scroll, tooltip::Tooltips};
 /// clear so the caption keeps working (LAY-001, CMP-021).
 #[derive(Clone, Default)]
 pub struct FocusModality {
+    pub(crate) presses: crate::motion::Presses,
     keyboard: Rc<Cell<bool>>,
     /// Whether the indicator showed before the latest pointer press.
     before_press: Rc<Cell<bool>>,
@@ -45,6 +46,8 @@ impl FocusModality {
     /// `focus` is the root's own focus, which contains everything the window
     /// draws; it is where focus goes when nothing better survives.
     pub fn track(&self, root: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
+        self.presses.frame();
+        let root = self.presses.listen(root);
         self.tooltips.borrow_mut().frame();
         self.reveals.borrow_mut().frame();
         let root = overlay::track(self, root.track_focus(focus), focus);

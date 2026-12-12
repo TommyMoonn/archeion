@@ -18,7 +18,7 @@ use domain::{
 use gpui::{
     AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
     ObjectFit, ParentElement, Pixels, Role, SharedString, Size, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, point, prelude::FluentBuilder, px, relative, rems, size,
+    Window, div, point, prelude::FluentBuilder, px, relative, rems, size,
 };
 use ui::{
     Availability, Control, IconRole, Readiness, Theme, TypeRole, TypeStyle, Typography,
@@ -471,15 +471,19 @@ impl LibraryView {
                 .border(ui::layout::BORDER)
                 .border_color(c.line)
                 .bg(c.panel)
-                .child(cover(
-                    shown,
-                    size(reference(42., rem), reference(63., rem)),
-                    ui::layout::radius::SMALL,
-                    reference(16., rem),
-                    None,
-                    false,
-                    theme,
-                ))
+                .child({
+                    let bounds = size(reference(42., rem), reference(63., rem));
+                    cover(
+                        shown,
+                        bounds,
+                        self.modality.card_inset(&item.focus, theme, window, bounds),
+                        ui::layout::radius::SMALL,
+                        reference(16., rem),
+                        None,
+                        false,
+                        theme,
+                    )
+                })
                 .child(
                     div()
                         .flex()
@@ -992,6 +996,7 @@ impl LibraryView {
         let line = |pixels: f32, style: TypeStyle| style.size.to_pixels(rem) * pixels;
         let title = item.title.track(
             div()
+                .debug_selector(move || format!("book-title-{position}"))
                 .h(line(COPY_LINE * 2., title_style))
                 .line_clamp(2)
                 .text_ellipsis()
@@ -1023,21 +1028,25 @@ impl LibraryView {
             Self::details_action(book.id.clone(), cx),
         )
         .debug_selector(move || format!("book-{position}"))
-        .group("book-card")
         .flex_none()
         .flex()
         .flex_col()
         .w(width)
         .h(layout.item.height)
-        .child(cover(
-            shown,
-            size(width, cover_height),
-            ui::layout::radius::MENU,
-            reference(30., rem),
-            progress_percent(book),
-            selected || inspected,
-            theme,
-        ))
+        .child({
+            let bounds = size(width, cover_height);
+            cover(
+                shown,
+                bounds,
+                self.modality.card_inset(&item.focus, theme, window, bounds),
+                ui::layout::radius::MENU,
+                reference(30., rem),
+                progress_percent(book),
+                selected || inspected,
+                theme,
+            )
+            .debug_selector(move || format!("book-cover-{position}"))
+        })
         .when(selected, |card| {
             card.child(
                 div()
@@ -1159,6 +1168,7 @@ impl LibraryView {
         .child(cover(
             shown,
             size(cover_width, cover_width * 1.5),
+            Size::default(),
             ui::layout::radius::SMALL,
             reference(18., rem),
             None,
@@ -1340,6 +1350,7 @@ impl LibraryView {
         .child(cover(
             shown,
             size(reference(ROW_COVER, rem), reference(ROW_COVER * 1.5, rem)),
+            Size::default(),
             ui::layout::radius::SMALL,
             reference(18., rem),
             None,
@@ -1454,9 +1465,11 @@ fn inspection_outline(theme: &Theme, radius: gpui::Rems) -> Div {
 /// A cover in its reserved bounds: the artwork, a static placeholder until
 /// it arrives, or the fallback when there is none. Overlays never change
 /// the bounds (STATE-028, DLIB-007).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn cover(
     shown: Shown,
     bounds: Size<Pixels>,
+    inset: Size<Pixels>,
     radius: gpui::Rems,
     glyph: Pixels,
     progress: Option<u16>,
@@ -1465,6 +1478,9 @@ pub(super) fn cover(
 ) -> Div {
     let c = &theme.colors;
     let fallback = matches!(shown, Shown::Fallback);
+    let panel = c.panel;
+    let line = c.line;
+    let accent = c.accent;
     div()
         .relative()
         .flex()
@@ -1473,30 +1489,59 @@ pub(super) fn cover(
         .justify_center()
         .w(bounds.width)
         .h(bounds.height)
-        .overflow_hidden()
-        .rounded(radius)
-        .border(ui::layout::BORDER)
-        .border_color(c.line)
-        .group_hover("book-card", |cover| cover.border_color(c.line))
-        .bg(c.panel)
-        .map(|cover| match shown {
-            Shown::Image(image) => cover.child(
-                img(image)
-                    .size_full()
-                    .rounded(radius)
-                    .object_fit(ObjectFit::Cover),
-            ),
-            Shown::Pending | Shown::Fallback => cover.child(
-                // The spine line of the plain artwork.
-                div()
-                    .absolute()
-                    .top(relative(0.09))
-                    .bottom(relative(0.09))
-                    .left(relative(0.11))
-                    .w(ui::layout::BORDER)
-                    .bg(c.line),
-            ),
-        })
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |slot, _, window, _| {
+                    let radius = radius.to_pixels(window.rem_size());
+                    let border = ui::layout::BORDER;
+                    let face = inset_face(slot, inset, window.scale_factor());
+                    window.paint_quad(gpui::quad(
+                        face,
+                        radius,
+                        panel,
+                        border,
+                        line,
+                        gpui::BorderStyle::Solid,
+                    ));
+                    let inside = face.dilate(-border);
+                    match shown {
+                        Shown::Image(image) => {
+                            // Compute the source crop from the original slot. Fitting to
+                            // each rounded frame can move the crop sideways by a texel.
+                            let fitted = cover_crop(slot.dilate(-border), inside, image.size(0));
+                            if let Err(error) =
+                                window.paint_image(inside, fitted, radius.into(), image, 0, false)
+                            {
+                                eprintln!("Could not paint book cover: {error}");
+                            }
+                        }
+                        Shown::Pending | Shown::Fallback => {
+                            let spine = gpui::Bounds::new(
+                                point(
+                                    inside.left() + inside.size.width * 0.11,
+                                    inside.top() + inside.size.height * 0.09,
+                                ),
+                                size(border, inside.size.height * 0.82),
+                            );
+                            window.paint_quad(gpui::fill(spine, line));
+                        }
+                    }
+                    if selected {
+                        window.paint_quad(gpui::quad(
+                            inside,
+                            radius,
+                            gpui::transparent_black(),
+                            px(2.),
+                            accent,
+                            gpui::BorderStyle::Solid,
+                        ));
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
         .when(fallback, |cover| {
             cover.child(
                 ui::icon(IconRole::Book, theme)
@@ -1507,16 +1552,34 @@ pub(super) fn cover(
         .when_some(progress, |cover, percent| {
             cover.child(progress_badge(percent, theme))
         })
-        .when(selected, |cover| {
-            cover.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(radius)
-                    .border_2()
-                    .border_color(c.accent),
-            )
-        })
+}
+
+// Move opposite edges by the same whole device pixels, even at fractional DPI.
+fn inset_face(
+    mut slot: gpui::Bounds<Pixels>,
+    inset: Size<Pixels>,
+    scale: f32,
+) -> gpui::Bounds<Pixels> {
+    let delta = inset.map(|v| (v * scale).round() / scale);
+    slot.origin.x += delta.width;
+    slot.origin.y += delta.height;
+    slot.size.width -= delta.width * 2.;
+    slot.size.height -= delta.height * 2.;
+    slot
+}
+
+fn cover_crop(
+    slot: gpui::Bounds<Pixels>,
+    face: gpui::Bounds<Pixels>,
+    image: Size<gpui::DevicePixels>,
+) -> gpui::Bounds<Pixels> {
+    let fitted = ObjectFit::Cover.get_bounds(slot, image);
+    let width = face.size.width * (fitted.size.width / slot.size.width);
+    let height = face.size.height * (fitted.size.height / slot.size.height);
+    gpui::Bounds::new(
+        face.center() - point(width / 2., height / 2.),
+        size(width, height),
+    )
 }
 
 /// A book's reading progress over its cover. Fixed colors keep it legible on
@@ -1552,3 +1615,30 @@ fn progress_badge(percent: u16, theme: &Theme) -> Div {
 
 #[cfg(all(test, windows))]
 mod tests;
+
+#[cfg(test)]
+mod press_tests {
+    use super::*;
+    use gpui::{Bounds, DevicePixels};
+
+    #[test]
+    fn fractional_dpi_keeps_the_artwork_center_and_source_crop_stationary() {
+        let slot = Bounds::new(point(px(8.25), px(17.75)), size(px(151.), px(226.5)));
+        let image = size(DevicePixels(600), DevicePixels(720));
+        let original = ObjectFit::Cover.get_bounds(slot, image);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            for step in 0..=100 {
+                let depth = step as f32 / 100.;
+                let face = inset_face(slot, size(px(depth), px(1.5 * depth)), scale);
+                let crop = cover_crop(slot, face, image);
+                assert!((face.center().x - slot.center().x).abs() < px(0.001));
+                assert!((crop.center().x - slot.center().x).abs() < px(0.001));
+                assert!(
+                    (face.size.width / crop.size.width - slot.size.width / original.size.width)
+                        .abs()
+                        < 1e-5
+                );
+            }
+        }
+    }
+}

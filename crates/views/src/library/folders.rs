@@ -661,6 +661,18 @@ fn folder_item(
                 .size(rems(if cards { 22. / 16. } else { 19. / 16. }))
                 .text_color(c.accent),
         );
+    let icon = if cards || compact {
+        let side = rems(30. / 16.).to_pixels(window.rem_size());
+        let delta = modality.card_inset(&item.focus, theme, window, gpui::size(side, side));
+        div().relative().flex_none().size(side).child(
+            icon.absolute()
+                .left(delta.width)
+                .top(delta.height)
+                .size(side - delta.width * 2.),
+        )
+    } else {
+        icon
+    };
     let title_style = TypeStyle {
         weight: FontWeight::SEMIBOLD,
         ..TypeRole::Body.style()

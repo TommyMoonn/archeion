@@ -209,6 +209,91 @@ fn bounds(input: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixel
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
+fn wait_for_face(input: &mut VisualTestContext, slot: Bounds<Pixels>, contracted: bool) {
+    let start = std::time::Instant::now();
+    loop {
+        input.run_until_parked();
+        let face = input.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .map(|quad| quad.bounds.map(|v| px(v.0 / window.scale_factor())))
+                .find(|bounds| {
+                    (bounds.left() - slot.left()).abs() < px(4.)
+                        && (bounds.top() - slot.top()).abs() < px(4.)
+                        && (bounds.size.width - slot.size.width).abs() < px(6.)
+                        && (bounds.size.height - slot.size.height).abs() < px(6.)
+                })
+        });
+        if let Some(face) = face {
+            assert_eq!(face.center(), slot.center(), "paint must stay centered");
+            if (face.size.height < slot.size.height) == contracted {
+                return;
+            }
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "expected contracted={contracted} in {slot:?}, got {face:?}"
+        );
+        input.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+    }
+}
+
+#[gpui::test]
+fn press_feedback_preserves_targets_and_stops_when_motion_is_disabled(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "first.epub", Some("original.epub"));
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (_, mut input) = library(cx, Some((archive, ready)));
+    input.update(|window, cx| {
+        window.activate_window();
+        cx.global_mut::<ui::Theme>().animate = true;
+        window.refresh();
+    });
+    let left = gpui::MouseButton::Left;
+    let modifiers = gpui::Modifiers::none();
+    for selector in ["nav-library", "toggle-sidebar"] {
+        let target = bounds(&mut input, selector);
+        input.simulate_mouse_down(target.center(), left, modifiers);
+        assert_eq!(bounds(&mut input, selector), target);
+        input.simulate_mouse_up(gpui::point(px(1.), px(1.)), left, modifiers);
+    }
+    for selector in ["library-view-grid", "library-view-list"] {
+        let target = bounds(&mut input, selector);
+        input.simulate_mouse_down(target.center(), left, modifiers);
+        wait_for_face(&mut input, target, true);
+        assert_eq!(bounds(&mut input, selector), target);
+        input.simulate_mouse_up(target.center(), left, modifiers);
+    }
+    assert_eq!(
+        cx.read_global(|chosen: &Chosen, _| chosen.0.clone()),
+        [BookView::List]
+    );
+    let card = bounds(&mut input, "book-0");
+    let title = bounds(&mut input, "book-title-0");
+    let cover = bounds(&mut input, "book-cover-0");
+    input.simulate_mouse_down(card.center(), left, modifiers);
+    wait_for_face(&mut input, cover, true);
+    assert_eq!(bounds(&mut input, "book-0"), card);
+    assert_eq!(bounds(&mut input, "book-title-0"), title);
+    input.simulate_mouse_up(gpui::point(px(1.), px(1.)), left, modifiers);
+    wait_for_face(&mut input, cover, false);
+    assert_eq!(bounds(&mut input, "book-title-0"), title);
+    input.simulate_mouse_down(card.center(), left, modifiers);
+    wait_for_face(&mut input, cover, true);
+    input.update(|window, cx| {
+        cx.global_mut::<ui::Theme>().animate = false;
+        window.refresh();
+    });
+    assert_eq!(bounds(&mut input, "book-cover-0"), cover);
+    wait_for_face(&mut input, cover, false);
+    input.simulate_mouse_up(card.center(), left, modifiers);
+    assert!(input.debug_bounds("book-details").is_some());
+}
+
 #[gpui::test]
 fn sidebar_drag_previews_reverses_and_only_commits_the_release(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point};
@@ -504,6 +589,8 @@ fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
     );
     crate::tests::press(&mut input, "tab enter");
     assert!(input.debug_bounds("library-no-favorites").is_none());
+    crate::tests::press(&mut input, "tab enter");
+    assert!(input.debug_bounds("series-empty").is_some());
     crate::tests::press(&mut input, "tab enter");
     assert!(input.debug_bounds("library-no-favorites").is_some());
     crate::tests::press(&mut input, "tab enter");

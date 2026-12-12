@@ -181,7 +181,7 @@ fn choices<T: Copy + PartialEq + 'static>(
                     .map_or(Availability::Available, Availability::Unavailable),
             };
             let toggled = Toggled::from(chosen);
-            let element = base(
+            let mut element = base(
                 control,
                 Role::RadioButton,
                 entry == Some(index),
@@ -194,6 +194,10 @@ fn choices<T: Copy + PartialEq + 'static>(
                 window,
                 |_| {},
             );
+            if matches!(content, Content::Text(_)) {
+                element.face_radius = radius::SEGMENT;
+            }
+            let depth = element.depth;
             let element = activatable(element, look, Ring::Inside, theme, move |window, cx| {
                 if !chosen {
                     choose(option, window, cx)
@@ -204,11 +208,16 @@ fn choices<T: Copy + PartialEq + 'static>(
             match content {
                 Content::Icon(icon) => {
                     let side = icon_square(theme.density);
+                    let scale = 1. - 0.04 * depth;
+                    let icon = glyph(icon, look, unavailable, theme)
+                        .size(reference(18.))
+                        .with_transformation(gpui::Transformation::scale(gpui::size(scale, scale)));
                     element
                         .flex_none()
                         .size(side)
                         .min_h(side)
-                        .child(glyph(icon, look, unavailable, theme).size(reference(18.)))
+                        .debug_selector(move || segment.id.into())
+                        .child(icon)
                 }
                 Content::Text(size) => element
                     .min_w_0()

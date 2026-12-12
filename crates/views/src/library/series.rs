@@ -664,15 +664,19 @@ impl LibraryView {
                         let border = c.line;
                         move |style| style.bg(fill).border_color(border)
                     })
-                    .child(cover(
-                        shown,
-                        size(cover_width, cover_width * 1.5),
-                        ui::layout::radius::CONTROL,
-                        rems(20. / 16.).to_pixels(rem),
-                        None,
-                        false,
-                        theme,
-                    ))
+                    .child({
+                        let bounds = size(cover_width, cover_width * 1.5);
+                        cover(
+                            shown,
+                            bounds,
+                            self.modality.card_inset(&item.focus, theme, window, bounds),
+                            ui::layout::radius::CONTROL,
+                            rems(20. / 16.).to_pixels(rem),
+                            None,
+                            false,
+                            theme,
+                        )
+                    })
                     .child(
                         div()
                             .flex()

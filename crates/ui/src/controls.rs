@@ -1061,6 +1061,8 @@ fn contrast_disabled(rest: Paint, c: &Palette) -> Paint {
 /// A control's identity, accessible text, focus and availability, which every
 /// control shares whatever its look and input.
 pub(crate) struct Base {
+    pub(crate) depth: f32,
+    pub(crate) face_radius: gpui::Rems,
     pub element: Stateful<Div>,
     /// Why the control cannot be used now, if it cannot.
     pub unavailable: Option<&'static str>,
@@ -1117,9 +1119,17 @@ pub(crate) fn base(
     // An unavailable control takes no focus from any input method, including
     // assistive technology; focus it already holds stays (A11Y-002).
     let tracked = !excluded || focus.is_focused(window);
+    let button = matches!(role, Role::Button | Role::RadioButton);
+    let pressable = (button || role == Role::ListItem) && theme.animate && !disabled;
+    let depth = if button {
+        modality.presses.depth(focus, pressable, window)
+    } else {
+        0.
+    };
     let element = div()
         .id(id)
         .relative()
+        .when(pressable, |element| modality.presses.track(element, focus))
         .when(tracked, |element| {
             element.track_focus(&focus.clone().tab_stop(tab_stop && !excluded))
         })
@@ -1152,8 +1162,12 @@ pub(crate) fn base(
     // release, and could activate on a later release elsewhere (CMP-036).
     // GPUI runs this after the control's own press and click bookkeeping but
     // before its focus transfer, so the control moves focus itself.
+    let presses = modality.presses.clone();
     let element = element.on_mouse_down(MouseButton::Left, move |_, window, cx| {
         cx.stop_propagation();
+        if pressable {
+            presses.down(&press_focus, window);
+        }
         if !excluded {
             window.focus(&press_focus, cx);
         }
@@ -1182,6 +1196,8 @@ pub(crate) fn base(
         None => element,
     };
     Base {
+        depth,
+        face_radius: radius::CONTROL,
         element,
         unavailable,
         indicated,
@@ -1229,6 +1245,8 @@ fn activatable_with_event(
 ) -> Stateful<Div> {
     let c = &theme.colors;
     let Base {
+        depth,
+        face_radius,
         element,
         unavailable,
         indicated,
@@ -1251,6 +1269,9 @@ fn activatable_with_event(
         Ring::Inside if rest.fill == c.focus => rest.text,
         _ => c.focus,
     };
+    let moving = depth != 0.;
+    let held = modality.presses.held();
+    let surface = move |color| if moving { transparent() } else { color };
     let element = element
         .group(GROUP)
         .flex()
@@ -1261,8 +1282,40 @@ fn activatable_with_event(
         // Every state keeps the same border width, so no state moves the
         // control or its neighbors (INT-007).
         .border(BORDER)
-        .border_color(rest.line)
-        .bg(rest.fill)
+        .border_color(surface(rest.line))
+        .bg(surface(rest.fill))
+        .when(moving, |element| {
+            element.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let mut face = bounds.dilate(BORDER);
+                        let delta = motion::inset(face.size, depth, 0.04);
+                        let paint = if !face.contains(&window.mouse_position()) {
+                            rest
+                        } else if held {
+                            look.pressed
+                        } else {
+                            look.hover
+                        };
+                        face.origin.x += delta.width;
+                        face.origin.y += delta.height;
+                        face.size.width -= delta.width * 2.;
+                        face.size.height -= delta.height * 2.;
+                        window.paint_quad(gpui::quad(
+                            face,
+                            face_radius.to_pixels(window.rem_size()),
+                            paint.fill,
+                            BORDER,
+                            paint.line,
+                            gpui::BorderStyle::Solid,
+                        ));
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+        })
         .text_color(rest.text)
         .when(indicated, |element| {
             element.child(focus_ring(ring, ring_color))
@@ -1279,14 +1332,14 @@ fn activatable_with_event(
         .cursor_pointer()
         .hover(move |style| {
             style
-                .bg(hover.fill)
-                .border_color(hover.line)
+                .bg(surface(hover.fill))
+                .border_color(surface(hover.line))
                 .text_color(hover.text)
         })
         .active(move |style| {
             style
-                .bg(pressed.fill)
-                .border_color(pressed.line)
+                .bg(surface(pressed.fill))
+                .border_color(surface(pressed.line))
                 .text_color(pressed.text)
         })
         .on_click(move |event, window, cx| {
