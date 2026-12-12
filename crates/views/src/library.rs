@@ -45,6 +45,7 @@ use crate::{WindowKind, archive_manager::ActiveArchive};
 
 mod collection;
 mod covers;
+mod details;
 mod folders;
 mod route;
 mod series;
@@ -276,6 +277,7 @@ pub struct LibraryView {
     presented: Option<Presented>,
     freshness: Freshness,
     confirming_rescan: bool,
+    details: details::Details,
     presentation: Presentation,
     actions: LibraryActions,
     modality: FocusModality,
@@ -483,6 +485,7 @@ impl LibraryView {
             presented: None,
             freshness,
             confirming_rescan: false,
+            details: details::Details::default(),
             presentation,
             actions,
             modality: modality.clone(),
@@ -803,6 +806,7 @@ impl LibraryView {
     /// first book in view. Leaving clears the selection (LIB-018).
     fn leave(&mut self) -> route::Position {
         self.selected.clear();
+        self.details = details::Details::default();
         self.restore.take().unwrap_or_else(|| {
             if self.destination == Collection::Series {
                 return self.series_anchor.take().map_or_else(
@@ -1417,6 +1421,7 @@ impl Render for LibraryView {
         }
         let sidebar = self.render_sidebar(sidebar, revealed, &theme, window, cx);
         let workspace = self.render_workspace(workspace, content.width, books, &theme, window, cx);
+        let details = self.render_details(&theme, window, cx);
         for image in self.covers.end_frame() {
             cx.drop_image(image, Some(window));
         }
@@ -1451,6 +1456,7 @@ impl Render for LibraryView {
             }))
             .child(sidebar)
             .child(workspace)
+            .children(details)
             .when(self.confirming_rescan, |root| {
                 root.child(self.rescan_dialog(&theme, window, cx))
             })

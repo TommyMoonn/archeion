@@ -28,14 +28,16 @@ mod typography;
 
 pub use brand::logo;
 pub use chrome::{Caption, CaptionCommand, TitleBar, TitleBarLeading, caption_commands, title_bar};
-pub use collection::{collection_item, png_image, rgba_image, selection_mark};
+pub use collection::{
+    collection_activation, collection_item, png_image, rgba_image, selection_mark,
+};
 pub use controls::{
     Availability, ButtonVariant, CheckState, Control, RowMark, action_row, button, checkbox,
     compact_icon_label_button, group, icon_button, icon_label_button, icon_toggle, list_row,
     nav_item, nav_item_leaving, nav_item_with_extent, preference_row, preference_switch, status,
     switch,
 };
-pub use dialog::{Dialog, Dismiss, Request, dialog};
+pub use dialog::{Dialog, Dismiss, Request, dialog, drawer};
 pub use feedback::{
     Expiry, Operation, Progress, Stage, Tone, empty_state, failure_state, notice, operation,
     page_empty_state, page_failure_state, panel_empty_state, panel_failure_state, status_line,

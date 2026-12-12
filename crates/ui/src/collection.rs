@@ -2,10 +2,11 @@
 //! A11Y-012), with the shared selection mark and cover artwork decoding.
 
 use gpui::{
-    Div, ParentElement, Pixels, RenderImage, Role, SharedString, Stateful,
+    App, Div, FocusHandle, ParentElement, Pixels, RenderImage, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use image::{Frame, ImageFormat};
+use std::rc::Rc;
 
 use crate::{
     Control, FocusModality, IconRole, Theme,
@@ -57,6 +58,31 @@ pub fn collection_item(
         .when(base.indicated, |item| {
             item.child(focus_ring(Ring::Outside, theme.colors.focus).rounded(ring))
         })
+}
+
+/// Attach an action to an existing available collection item without replacing
+/// its layout or introducing another focus target.
+pub fn collection_activation(
+    item: Stateful<Div>,
+    focus: &FocusHandle,
+    modality: &FocusModality,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let activate = Rc::new(activate);
+    let click = Rc::clone(&activate);
+    let owner = modality.clone();
+    let target = focus.clone();
+    item.cursor_pointer()
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            if !owner.blocks(&target, window) {
+                click(window, cx);
+            }
+        })
+        .on_a11y_action(
+            gpui::AccessibleAction::Click,
+            modality.guard(focus, move |_, window, cx| activate(window, cx)),
+        )
 }
 
 /// The shared mark of a selected item, in the item's top-leading corner or

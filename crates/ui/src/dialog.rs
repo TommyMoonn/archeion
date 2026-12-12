@@ -79,6 +79,7 @@ struct State {
     /// Whether the press under way began on the backdrop itself.
     pressed: Rc<Cell<bool>>,
     body: Scroll,
+    body_focus: FocusHandle,
 }
 
 /// Draws `dialog` in front of its window with its heading, a close button,
@@ -94,39 +95,83 @@ pub fn dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> Deferred {
+    surface(dialog, body, actions, false, theme, modality, window, cx)
+}
+
+/// Right-edge blocking surface. Shares dismissal, focus, backdrop and scroll
+/// ownership with centered dialogs; it never participates in content layout.
+pub fn drawer(
+    dialog: Dialog,
+    body: impl IntoElement,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &mut Window,
+    cx: &mut App,
+) -> Deferred {
+    surface(dialog, body, Vec::new(), true, theme, modality, window, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn surface(
+    dialog: Dialog,
+    body: impl IntoElement,
+    actions: Vec<AnyElement>,
+    drawer: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &mut Window,
+    cx: &mut App,
+) -> Deferred {
     let c = &theme.colors;
     let state = window.use_keyed_state(ElementId::from(dialog.focus), cx, |_, cx| State {
         close: cx.focus_handle().tab_stop(true),
         opened: Instant::now(),
         pressed: Rc::default(),
         body: Scroll::default(),
+        body_focus: cx.focus_handle().tab_stop(drawer),
     });
-    let (close_focus, opened, pressed, scroll) = {
+    let (close_focus, opened, pressed, scroll, body_focus) = {
         let state = state.read(cx);
         (
             state.close.clone(),
             state.opened,
             Rc::clone(&state.pressed),
             state.body.clone(),
+            state.body_focus.clone(),
         )
     };
     // The backdrop covers the content below the title bar, whose caption
     // stays usable while the dialog blocks the content (LAY-001, LAY-020).
     let viewport = modality.content_size(window);
     let inset = OVERLAY_INSET.to_pixels(window.rem_size());
-    let width = reference(WIDTH)
-        .to_pixels(window.rem_size())
-        .min(viewport.width - inset * 2.);
+    let width = if drawer {
+        reference(336.)
+            .to_pixels(window.rem_size())
+            .min(viewport.width)
+    } else {
+        reference(WIDTH)
+            .to_pixels(window.rem_size())
+            .min(viewport.width - inset * 2.)
+    };
     let cancel = match &dialog.dismiss {
         Dismiss::Cancel(cancel) => Some(Rc::clone(cancel)),
         Dismiss::Unavailable(_) => None,
     };
     let close = crate::icon_button(
         Control {
-            id: "dialog-close",
-            label: "Close".into(),
+            id: if drawer {
+                "drawer-close"
+            } else {
+                "dialog-close"
+            },
+            label: if drawer {
+                format!("Close {}", dialog.title.to_lowercase())
+            } else {
+                "Close".to_owned()
+            }
+            .into(),
             description: None,
-            focus: &close_focus,
+            focus: if drawer { dialog.initial } else { &close_focus },
             availability: match dialog.dismiss {
                 Dismiss::Cancel(_) => Availability::Available,
                 Dismiss::Unavailable(reason) => Availability::Unavailable(reason),
@@ -145,10 +190,26 @@ pub fn dialog(
             }
         },
     );
+    let close = close.debug_selector(move || {
+        if drawer {
+            "drawer-close".into()
+        } else {
+            "dialog-close".into()
+        }
+    });
     let header = div()
         .flex()
         .flex_none()
         .items_start()
+        .when(drawer, |header| {
+            header
+                .items_center()
+                .min_h(reference(56.))
+                .pl(reference(22.))
+                .pr(reference(18.))
+                .border_b(BORDER)
+                .border_color(c.divider)
+        })
         .justify_between()
         .gap(theme.density.control_gap())
         .child(
@@ -157,9 +218,23 @@ pub fn dialog(
                 .min_w_0()
                 .role(Role::Heading)
                 .aria_level(2)
-                .typography(TypeRole::DialogTitle.style(), theme)
-                .text_color(c.text_strong)
-                .child(dialog.title.clone()),
+                .typography(
+                    if drawer {
+                        TypeRole::Caption.style()
+                    } else {
+                        TypeRole::DialogTitle.style()
+                    },
+                    theme,
+                )
+                .when(drawer, |title| {
+                    title.font_weight(gpui::FontWeight::SEMIBOLD)
+                })
+                .text_color(if drawer { c.muted } else { c.text_strong })
+                .child(if drawer {
+                    SharedString::from(dialog.title.to_uppercase())
+                } else {
+                    dialog.title.clone()
+                }),
         )
         .child(close);
     // The body's scrollbar sits in the dialog's padding, so its text keeps
@@ -169,8 +244,18 @@ pub fn dialog(
             .id("dialog-body")
             .flex_1()
             .min_h_0()
-            .mt(reference(20.))
-            .mr(-scroll::GUTTER),
+            .when(drawer, |body| {
+                body.track_focus(&body_focus)
+                    .role(Role::Group)
+                    .aria_label("Details content")
+                    .border(BORDER)
+                    .border_color(if modality.indicates(&body_focus, window) {
+                        c.focus
+                    } else {
+                        gpui::transparent_black()
+                    })
+            })
+            .when(!drawer, |body| body.mt(reference(20.)).mr(-scroll::GUTTER)),
         &scroll,
         theme,
         modality,
@@ -178,6 +263,7 @@ pub fn dialog(
             .flex()
             .flex_col()
             .gap(reference(10.))
+            .when(drawer, |body| body.p(reference(26.)).min_w_0())
             .children(
                 dialog
                     .description
@@ -229,8 +315,10 @@ pub fn dialog(
         }
     };
     let entry = motion::entry(opened, motion::EMPHASIZED, theme.animate, window);
+    let id = dialog.id;
     let frame = div()
-        .id(dialog.id)
+        .id(id)
+        .debug_selector(move || id.into())
         .track_focus(dialog.focus)
         .role(Role::Dialog)
         .aria_label(dialog.title)
@@ -241,16 +329,27 @@ pub fn dialog(
         .flex()
         .flex_col()
         .w(width)
-        .max_h(viewport.height - inset * 2.)
-        .p(DIALOG_PADDING)
-        .border(BORDER)
+        .when(!drawer, |frame| {
+            frame
+                .max_h(viewport.height - inset * 2.)
+                .p(DIALOG_PADDING)
+                .border(BORDER)
+                .rounded(radius::DIALOG)
+                .bg(c.dialog)
+        })
+        .when(drawer, |frame| {
+            frame
+                .h(viewport.height)
+                .relative()
+                .left(width * (1. - entry))
+                .border_l(BORDER)
+                .bg(c.canvas)
+        })
         .border_color(c.divider)
-        .rounded(radius::DIALOG)
-        .bg(c.dialog)
         .text_color(c.text)
         .typography(TypeRole::Body.style(), theme)
         .shadow(shadow)
-        .opacity(entry)
+        .when(!drawer, |frame| frame.opacity(entry))
         .on_key_down(keys)
         // A press or release inside the dialog, such as the end of a drag
         // that began on the backdrop or the start of one that ends there,
@@ -265,7 +364,7 @@ pub fn dialog(
         })
         .child(header)
         .child(body)
-        .child(footer);
+        .when(!drawer, |frame| frame.child(footer));
     let modal = Modal {
         focus: dialog.focus.clone(),
         initial: dialog.initial.clone(),
@@ -304,6 +403,7 @@ pub fn dialog(
         .flex()
         .items_center()
         .justify_center()
+        .when(drawer, |backdrop| backdrop.justify_end().overflow_hidden())
         .w(viewport.width)
         .h(viewport.height)
         .child(scrim)

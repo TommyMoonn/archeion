@@ -1232,3 +1232,50 @@ fn preferences_dir(root: &Path) -> PathBuf {
     root.join(Installation::Installed.identity())
         .join("data/records")
 }
+
+#[test]
+fn book_details_reading_facts_follow_current_source() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let mut publication = fixture_book(root);
+    let records = ReadingRecords::open(root).unwrap();
+    let id = "details book";
+    let path = Path::new("book.epub");
+    assert_eq!(
+        records.details(id, Some(path)).unwrap().status,
+        Some(ReadingStatus::Unread)
+    );
+    let reader = ready(&records, id);
+    reader.record_opened(123).unwrap();
+    reader
+        .accept_position(
+            &point(&mut publication, id, 9),
+            Some(BookProgress::try_from(3400).unwrap()),
+        )
+        .unwrap()
+        .commit()
+        .unwrap();
+    drop((reader, publication));
+    let saved = records.details(id, Some(path)).unwrap();
+    assert_eq!(
+        saved.status,
+        Some(ReadingStatus::InProgress(
+            BookProgress::try_from(3400).unwrap()
+        ))
+    );
+    assert_eq!(saved.last_opened_at_ms, Some(123));
+    assert!(saved.has_current_position);
+    fs::write(root.join(path), REPLACEMENT).unwrap();
+    let replaced = records.details(id, Some(path)).unwrap();
+    assert_eq!(replaced.status, None);
+    assert!(replaced.position_unverified);
+    assert!(!replaced.has_current_position);
+    assert_eq!(records.details(id, None).unwrap(), replaced);
+    records.set_manual_completion(id, true).unwrap();
+    assert_eq!(
+        records.details(id, None).unwrap().status,
+        Some(ReadingStatus::Completed)
+    );
+    fs::write(reading_file(root), b"invalid record").unwrap();
+    assert!(records.details(id, Some(path)).is_err());
+}

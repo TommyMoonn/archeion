@@ -82,6 +82,16 @@ impl ReadingStatus {
     }
 }
 
+/// Reading facts for the details of one book. Saved progress is only
+/// current when its position belongs to the present source.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReadingDetails {
+    pub status: Option<ReadingStatus>,
+    pub last_opened_at_ms: Option<u64>,
+    pub position_unverified: bool,
+    pub has_current_position: bool,
+}
+
 impl ReadingRecord {
     /// Use measured progress only after resolving its saved source. The
     /// manual flag applies independently of source reconciliation.
@@ -279,6 +289,35 @@ impl ReadingRecords {
         current
             .map(|current| current.data.unpack(book_id, current.revisions))
             .transpose()
+    }
+
+    /// Resolve the selected book's reading facts without opening a reader
+    /// session or changing any durable record. No file is opened for an
+    /// absent or otherwise unavailable book.
+    pub fn details(&self, book_id: &str, path: Option<&Path>) -> io::Result<ReadingDetails> {
+        let record = self.read(book_id)?.unwrap_or_default();
+        let position_unverified = match (&record.position, path) {
+            (Some(position), Some(path)) => {
+                !self.matches_source(path, position.source_revision())?
+            }
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        let status = if position_unverified && !record.manually_marked_read {
+            None
+        } else {
+            Some(record.status(if position_unverified {
+                None
+            } else {
+                record.progress
+            }))
+        };
+        Ok(ReadingDetails {
+            status,
+            last_opened_at_ms: record.last_opened_at_ms,
+            position_unverified,
+            has_current_position: record.position.is_some() && !position_unverified,
+        })
     }
 
     /// On a newly opened store, identify which catalog identities have record files.

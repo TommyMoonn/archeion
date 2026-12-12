@@ -419,7 +419,7 @@ fn snapshot_changes_keep_the_page_scroll_position(cx: &mut TestAppContext) {
     assert!((first.top() - shifted_book.top() - moved).abs() <= px(1.));
     assert_eq!(bounds(&mut input, "library-sidebar"), sidebar);
     assert_eq!(bounds(&mut input, "library-title"), title_bar);
-    input.simulate_click(shifted_book.center(), gpui::Modifiers::none());
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown");
     input.run_until_parked();
     let position = offset(&mut input);
@@ -1179,6 +1179,20 @@ fn library_view(
         .unwrap()
 }
 
+/// Establish keyboard focus without activating Book Details. Scroll tests
+/// are concerned with traversal, not the action attached to the book.
+fn focus_first_book(window: WindowHandle<HostWindow>, input: &mut VisualTestContext) {
+    input.run_until_parked();
+    let view = library_view(window, input);
+    input.update(|window, cx| {
+        let library = view.read(cx);
+        let books = library.shown_books().unwrap();
+        let book = &books.index.books()[books.result.books[0]];
+        let focus = library.items.get(&book.id).unwrap().focus.clone();
+        window.focus(&focus, cx);
+    });
+}
+
 /// Ordinary wheel scrolling stays continuous with decorative animations off
 /// (INT-018, INT-024). Drive the real wheel handler and display-frame callback
 /// using the test clock, rather than testing an easing implementation.
@@ -1248,8 +1262,7 @@ fn a_large_collection_draws_only_the_books_near_the_view(cx: &mut TestAppContext
 
         let header = bounds(&mut input, "library-header");
         let viewport = bounds(&mut input, "library-page-region");
-        let book = bounds(&mut input, "book-0");
-        input.simulate_click(book.center(), gpui::Modifiers::none());
+        focus_first_book(window, &mut input);
         crate::tests::press(&mut input, "end");
         assert!(
             input
@@ -1276,8 +1289,7 @@ fn a_large_collection_draws_only_the_books_near_the_view(cx: &mut TestAppContext
 fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
     let count = 400;
     let (_root, window, mut input) = many_books(cx, count, GRID);
-    let book = bounds(&mut input, "book-0");
-    input.simulate_click(book.center(), gpui::Modifiers::none());
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown pagedown pagedown");
     let view = library_view(window, &mut input);
     let anchored = |input: &mut VisualTestContext| {
@@ -1415,7 +1427,7 @@ fn items_keep_one_geometry_whatever_their_content_or_selection(cx: &mut TestAppC
 fn the_same_archive_at_another_folder_starts_at_its_top(cx: &mut TestAppContext) {
     let (root, window, mut input) = many_books(cx, 60, LIST);
     let book = bounds(&mut input, "book-0");
-    input.simulate_click(book.center(), gpui::Modifiers::none());
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown");
     let view = library_view(window, &mut input);
     assert!(input.update(|_, cx| view.read(cx).page_scroll.offset()) > px(0.));
@@ -1565,7 +1577,7 @@ fn rescan_requires_confirmation_for_the_current_archive(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_destination_returns_to_its_first_book_without_its_selection(cx: &mut TestAppContext) {
     let (_root, window, mut input) = many_books(cx, 400, GRID);
-    click(&mut input, "book-0");
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown pagedown pagedown");
     let first = top_book(window, &mut input);
     assert!(!first.starts_with("0000"), "{first}");
@@ -1614,7 +1626,7 @@ fn a_destination_returns_to_its_first_book_without_its_selection(cx: &mut TestAp
 #[gpui::test]
 fn a_return_from_between_rows_keeps_the_next_row_in_view(cx: &mut TestAppContext) {
     let (_root, window, mut input) = many_books(cx, 400, GRID);
-    click(&mut input, "book-0");
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown pagedown");
     let view = library_view(window, &mut input);
     let offset =
@@ -1691,7 +1703,7 @@ fn a_return_from_between_rows_keeps_the_next_row_in_view(cx: &mut TestAppContext
 #[gpui::test]
 fn a_return_reconciles_a_changed_or_removed_target(cx: &mut TestAppContext) {
     let (_root, window, mut input) = many_books(cx, 60, LIST);
-    click(&mut input, "book-0");
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown");
     let view = library_view(window, &mut input);
     let archive = input.update(|_, cx| view.read(cx).presented.as_ref().unwrap().archive.clone());
@@ -1710,7 +1722,7 @@ fn a_return_reconciles_a_changed_or_removed_target(cx: &mut TestAppContext) {
     click(&mut input, "library-search");
     crate::tests::press(&mut input, "escape");
     assert!(top_book(window, &mut input).starts_with("0000"));
-    click(&mut input, "book-0");
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown");
     let deep = top_book(window, &mut input);
     assert!(!deep.starts_with("0000"));
@@ -1770,7 +1782,7 @@ fn each_archive_returns_to_its_own_destination_search_and_place(cx: &mut TestApp
     click(&mut input, "library-search");
     input.simulate_input("Long");
     input.run_until_parked();
-    click(&mut input, "book-0");
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown");
     let first = top_book(window, &mut input);
     assert!(first.contains("Long"));
@@ -1821,8 +1833,7 @@ fn undo_does_not_carry_a_search_across_archives(cx: &mut TestAppContext) {
 fn a_short_result_deep_in_a_long_collection_is_drawn(cx: &mut TestAppContext) {
     let count = 400;
     let (_root, window, mut input) = many_books(cx, count, GRID);
-    let book = bounds(&mut input, "book-0");
-    input.simulate_click(book.center(), gpui::Modifiers::none());
+    focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "end");
     assert!(drawn(&mut input, count).contains(&(count - 1)));
     // Apply the query through the existing owner without focusing the
@@ -2350,4 +2361,100 @@ fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppCont
     input.simulate_input("no such series");
     assert_count(&mut input, "0 series shown");
     assert!(input.debug_bounds("series-empty").is_some());
+}
+
+/// Book inspection must preserve collection geometry and show only the
+/// selected book's accepted metadata and current reading record.
+#[gpui::test]
+fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "first.epub", Some("original.epub"));
+    add(&archive.root, "second.epub", Some("other-publication.epub"));
+    let snapshot = reconcile(&archive.root);
+    let (_, first) = snapshot
+        .scan
+        .books
+        .iter()
+        .zip(&snapshot.present)
+        .find(|(book, _)| book.path == Path::new("first.epub"))
+        .unwrap();
+    record_progress(&archive.root, &first.id, "first.epub");
+    let (window, mut input) = library(cx, Some((archive.clone(), Library::Ready(snapshot))));
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    input.run_until_parked();
+    let view = library_view(window, &mut input);
+    let first_position = input.update(|_, cx| {
+        let books = view.read(cx).shown_books().unwrap();
+        books
+            .result
+            .books
+            .iter()
+            .position(|&at| books.index.books()[at].path == Path::new("first.epub"))
+            .unwrap()
+    });
+    let (first, second) = if first_position == 0 {
+        ("book-0", "book-1")
+    } else {
+        ("book-1", "book-0")
+    };
+    let before = bounds(&mut input, first);
+    click(&mut input, first);
+    assert_eq!(bounds(&mut input, first), before);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Reading progress 34%"), "{tree}");
+    assert!(tree.contains("first.epub"));
+    assert!(tree.contains("Last opened"));
+    // The EPUB has an identifier, but advanced fields belong to the editor.
+    assert!(!tree.contains("urn:archeion:c6"));
+    crate::tests::press(&mut input, "escape");
+    assert!(input.debug_bounds("book-details").is_none());
+    click(&mut input, second);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("second.epub"));
+    assert!(tree.contains("Unread"));
+    assert!(!tree.contains("Reading progress 34%"));
+    crate::tests::press(&mut input, "escape");
+    fs::remove_file(archive.root.join("second.epub")).unwrap();
+    window
+        .update(&mut input, |host, window, cx| {
+            host.set_archive(
+                Some((archive.clone(), Library::Ready(reconcile(&archive.root)))),
+                Freshness::Current,
+                window,
+                cx,
+            );
+        })
+        .unwrap();
+    input.run_until_parked();
+    // Catalog reconciliation may order a missing title differently. Use
+    // its accepted identity, not its former position, to choose the row.
+    let missing_position = input.update(|_, cx| {
+        let books = view.read(cx).shown_books().unwrap();
+        books
+            .result
+            .books
+            .iter()
+            .position(|&at| books.index.books()[at].path == Path::new("second.epub"))
+            .unwrap()
+    });
+    click(
+        &mut input,
+        if missing_position == 0 {
+            "book-0"
+        } else {
+            "book-1"
+        },
+    );
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Book file missing"));
+    assert!(!tree.contains("Continue reading"));
+    window
+        .update(&mut input, |host, window, cx| {
+            host.set_archive(None, Freshness::Current, window, cx);
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert!(input.debug_bounds("book-details").is_none());
 }

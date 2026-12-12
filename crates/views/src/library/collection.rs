@@ -434,21 +434,26 @@ impl LibraryView {
                         .as_ref()
                         .map_or_else(String::new, |author| format!("{author}. "))
                 );
-                let card = ui::collection_item(
-                    Control {
-                        id: "continue-book",
-                        label: book.title.clone().into(),
-                        description: None,
-                        focus: &item.focus,
-                        availability: Availability::Available,
-                    },
-                    Some(description.into()),
-                    false,
-                    clipped,
-                    reference(6., rem),
-                    theme,
+                let card = ui::collection_activation(
+                    ui::collection_item(
+                        Control {
+                            id: "continue-book",
+                            label: book.title.clone().into(),
+                            description: None,
+                            focus: &item.focus,
+                            availability: Availability::Available,
+                        },
+                        Some(description.into()),
+                        false,
+                        clipped,
+                        reference(6., rem),
+                        theme,
+                        &self.modality,
+                        window,
+                    ),
+                    &item.focus,
                     &self.modality,
-                    window,
+                    Self::details_action(book.id.clone(), cx),
                 )
                 .flex_none()
                 .flex()
@@ -986,21 +991,26 @@ impl LibraryView {
                 .child(label.clone()),
         );
         let meta = self.meta_line(book, &item.detail, theme);
-        ui::collection_item(
-            Control {
-                id: "book",
-                label,
-                description: None,
-                focus: &item.focus,
-                availability: Availability::Available,
-            },
-            description,
-            selected,
-            clipped,
-            rems(12. / 16.).to_pixels(rem),
-            theme,
+        ui::collection_activation(
+            ui::collection_item(
+                Control {
+                    id: "book",
+                    label,
+                    description: None,
+                    focus: &item.focus,
+                    availability: Availability::Available,
+                },
+                description,
+                selected,
+                clipped,
+                rems(12. / 16.).to_pixels(rem),
+                theme,
+                &self.modality,
+                window,
+            ),
+            &item.focus,
             &self.modality,
-            window,
+            Self::details_action(book.id.clone(), cx),
         )
         .debug_selector(move || format!("book-{position}"))
         .group("book-card")
@@ -1101,21 +1111,26 @@ impl LibraryView {
             },
             rem,
         );
-        ui::collection_item(
-            Control {
-                id: "book",
-                label: book.title.clone().into(),
-                description: None,
-                focus: &item.focus,
-                availability: Availability::Available,
-            },
-            Some(description.into()),
-            selected,
-            clipped,
-            ui::layout::radius::CONTROL.to_pixels(rem),
-            theme,
+        ui::collection_activation(
+            ui::collection_item(
+                Control {
+                    id: "book",
+                    label: book.title.clone().into(),
+                    description: None,
+                    focus: &item.focus,
+                    availability: Availability::Available,
+                },
+                Some(description.into()),
+                selected,
+                clipped,
+                ui::layout::radius::CONTROL.to_pixels(rem),
+                theme,
+                &self.modality,
+                window,
+            ),
+            &item.focus,
             &self.modality,
-            window,
+            Self::details_action(book.id.clone(), cx),
         )
         .debug_selector(move || format!("book-{position}"))
         .flex()
@@ -1261,21 +1276,26 @@ impl LibraryView {
             .child(self.meta_line(book, &item.detail, theme));
         identity.style().flex_grow = Some(1.2);
         identity.style().flex_shrink = Some(1.);
-        ui::collection_item(
-            Control {
-                id: "book",
-                label,
-                description: None,
-                focus: &item.focus,
-                availability: Availability::Available,
-            },
-            description,
-            selected,
-            clipped,
-            ui::layout::radius::CONTROL.to_pixels(rem),
-            theme,
+        ui::collection_activation(
+            ui::collection_item(
+                Control {
+                    id: "book",
+                    label,
+                    description: None,
+                    focus: &item.focus,
+                    availability: Availability::Available,
+                },
+                description,
+                selected,
+                clipped,
+                ui::layout::radius::CONTROL.to_pixels(rem),
+                theme,
+                &self.modality,
+                window,
+            ),
+            &item.focus,
             &self.modality,
-            window,
+            Self::details_action(book.id.clone(), cx),
         )
         .debug_selector(move || format!("book-{position}"))
         .flex()
