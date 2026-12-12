@@ -16,9 +16,9 @@ use domain::{
     reading_records::ReadingStatus,
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, Pixels, Role, SharedString, Size, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, prelude::FluentBuilder, px, relative, rems, size,
+    AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, Pixels, Role, SharedString, Size, StatefulInteractiveElement, Styled,
+    StyledImage, Window, div, img, point, prelude::FluentBuilder, px, relative, rems, size,
 };
 use ui::{
     Availability, Control, IconRole, Readiness, Theme, TypeRole, TypeStyle, Typography,
@@ -372,6 +372,10 @@ impl ContinueLayout {
 }
 
 impl LibraryView {
+    fn is_inspected(&self, book: &IndexedBook) -> bool {
+        self.selected.is_empty() && self.details.inspects(&book.id)
+    }
+
     fn render_continuation(
         &mut self,
         books: &Books,
@@ -403,6 +407,7 @@ impl LibraryView {
             for entry in chunk {
                 let book = &books.index.books()[entry.at];
                 let shown = self.covers.show(book);
+                let inspected = self.is_inspected(book);
                 let item = self
                     .continuation_items
                     .entry(book.id.clone())
@@ -444,7 +449,7 @@ impl LibraryView {
                             availability: Availability::Available,
                         },
                         Some(description.into()),
-                        false,
+                        inspected,
                         clipped,
                         reference(6., rem),
                         theme,
@@ -508,7 +513,11 @@ impl LibraryView {
                                 .text_color(c.accent)
                                 .child(format!("{progress}%")),
                         ),
-                );
+                )
+                .when(inspected, |card| {
+                    card.shadow(inspection_shadow(theme))
+                        .child(inspection_outline(theme, ui::layout::radius::CONTROL))
+                });
                 row = row.child(
                     div()
                         .id(SharedString::from(format!(
@@ -957,6 +966,7 @@ impl LibraryView {
         let rem = window.rem_size();
         let shown = self.covers.show(book);
         let selected = self.selected.contains(&book.id);
+        let inspected = self.is_inspected(book);
         let item = self.item(book, cx);
         let title_style = TypeStyle {
             weight: FontWeight::SEMIBOLD,
@@ -1001,7 +1011,7 @@ impl LibraryView {
                     availability: Availability::Available,
                 },
                 description,
-                selected,
+                selected || inspected,
                 clipped,
                 rems(12. / 16.).to_pixels(rem),
                 theme,
@@ -1025,7 +1035,7 @@ impl LibraryView {
             ui::layout::radius::MENU,
             reference(30., rem),
             progress_percent(book),
-            selected,
+            selected || inspected,
             theme,
         ))
         .when(selected, |card| {
@@ -1070,6 +1080,7 @@ impl LibraryView {
         let rem = window.rem_size();
         let shown = self.covers.show(book);
         let selected = self.selected.contains(&book.id);
+        let inspected = self.is_inspected(book);
         let item = self.item(book, cx);
         let title_style = TypeStyle {
             weight: FontWeight::SEMIBOLD,
@@ -1121,7 +1132,7 @@ impl LibraryView {
                     availability: Availability::Available,
                 },
                 Some(description.into()),
-                selected,
+                selected || inspected,
                 clipped,
                 ui::layout::radius::CONTROL.to_pixels(rem),
                 theme,
@@ -1190,6 +1201,10 @@ impl LibraryView {
                 ),
         )
         .when(selected, |row| row.child(ui::selection_mark(true, theme)))
+        .when(inspected && !selected, |row| {
+            row.shadow(inspection_shadow(theme))
+                .child(inspection_outline(theme, ui::layout::radius::MENU))
+        })
         .into_any_element()
     }
 
@@ -1210,6 +1225,7 @@ impl LibraryView {
         let rem = window.rem_size();
         let shown = self.covers.show(book);
         let selected = self.selected.contains(&book.id);
+        let inspected = self.is_inspected(book);
         let item = self.item(book, cx);
         let title_style = TypeStyle {
             weight: FontWeight::SEMIBOLD,
@@ -1286,7 +1302,7 @@ impl LibraryView {
                     availability: Availability::Available,
                 },
                 description,
-                selected,
+                selected || inspected,
                 clipped,
                 ui::layout::radius::CONTROL.to_pixels(rem),
                 theme,
@@ -1363,6 +1379,10 @@ impl LibraryView {
                     .child(ui::selection_mark(true, theme)),
             )
         })
+        .when(inspected && !selected, |row| {
+            row.shadow(inspection_shadow(theme))
+                .child(inspection_outline(theme, rems(0.)))
+        })
         .into_any_element()
     }
 
@@ -1398,6 +1418,37 @@ impl LibraryView {
                 )
             })
     }
+}
+
+/// The inspected item gets a restrained foreground glow. A one-pixel
+/// downward offset keeps it reading as depth rather than a flat halo; forced
+/// contrast relies on the crisp outline instead of a shadow.
+fn inspection_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    if theme.colors.contrast {
+        return Vec::new();
+    }
+    vec![BoxShadow {
+        color: theme.colors.text.opacity(0.18),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(6.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
+/// An inset, two-pixel outline that does not change the item's geometry.
+fn inspection_outline(theme: &Theme, radius: gpui::Rems) -> Div {
+    let color = if theme.colors.contrast {
+        theme.colors.text
+    } else {
+        theme.colors.text.opacity(0.72)
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(radius)
+        .border_2()
+        .border_color(color)
 }
 
 /// A cover in its reserved bounds: the artwork, a static placeholder until

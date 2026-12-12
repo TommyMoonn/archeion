@@ -30,6 +30,12 @@ pub(super) struct Details {
     drag: Option<Resize>,
 }
 
+impl Details {
+    pub(super) fn inspects(&self, id: &BookId) -> bool {
+        self.selected.as_ref() == Some(id)
+    }
+}
+
 struct Resize {
     start: Pixels,
     offset: Pixels,

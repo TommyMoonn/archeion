@@ -2362,6 +2362,14 @@ fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppCont
     assert!(input.debug_bounds("book-0").is_some());
     assert!(input.debug_bounds("book-1").is_some());
     assert!(input.debug_bounds("library-search").is_none());
+    let volume_before = bounds(&mut input, "book-0");
+    click(&mut input, "book-0");
+    assert_eq!(bounds(&mut input, "book-0"), volume_before);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 1, "{tree}");
+    crate::tests::press(&mut input, "escape");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 0, "{tree}");
     click(&mut input, "series-back");
     assert_count(&mut input, "1 series shown");
     click(&mut input, "nav-library");
@@ -2416,12 +2424,16 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
     click(&mut input, first);
     assert_eq!(bounds(&mut input, first), before);
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 2, "{tree}");
     assert!(tree.contains("Reading · 34%"), "{tree}");
     assert!(tree.contains("first.epub"));
     crate::tests::press(&mut input, "escape");
     assert!(input.debug_bounds("book-details").is_none());
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 0, "{tree}");
     click(&mut input, second);
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 1, "{tree}");
     assert!(tree.contains("second.epub"));
     assert!(tree.contains("Unread"));
     assert!(!tree.contains("Reading · 34%"));
@@ -2458,6 +2470,7 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
         },
     );
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 1, "{tree}");
     assert!(tree.contains("Book file missing"));
     assert!(!tree.contains("Continue reading"));
     window
@@ -2467,6 +2480,44 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
         .unwrap();
     input.run_until_parked();
     assert!(input.debug_bounds("book-details").is_none());
+}
+
+/// The inspected book remains identifiable in List without changing row geometry.
+#[gpui::test]
+fn book_details_marks_the_inspected_list_row_without_reflow(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "first.epub", Some("original.epub"));
+    add(&archive.root, "second.epub", Some("other-publication.epub"));
+    let snapshot = reconcile(&archive.root);
+    let (window, mut input) =
+        presented_library(cx, Some((archive, Library::Ready(snapshot))), LIST);
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    input.run_until_parked();
+    let view = library_view(window, &mut input);
+    let first_position = input.update(|_, cx| {
+        let books = view.read(cx).shown_books().unwrap();
+        books
+            .result
+            .books
+            .iter()
+            .position(|&at| books.index.books()[at].path == Path::new("first.epub"))
+            .unwrap()
+    });
+    let selector = if first_position == 0 {
+        "book-0"
+    } else {
+        "book-1"
+    };
+    let before = bounds(&mut input, selector);
+    click(&mut input, selector);
+    assert_eq!(bounds(&mut input, selector), before);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 1, "{tree}");
+    crate::tests::press(&mut input, "escape");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert_eq!(tree.matches("\"selected\": true").count(), 0, "{tree}");
 }
 
 /// The same selected book survives pinning and temporary fallback. Only a
