@@ -50,7 +50,7 @@ fn the_index_lists_present_and_absent_books_by_title_with_their_presence() {
     fs::remove_file(root.join("gone.epub")).unwrap();
     let index = BookIndex::of_snapshot(&reconcile(root), |_| BookFacts::default());
     let result = index.query(&BookQuery {
-        collection: Collection::Library,
+        collection: BookCollection::Library,
         text: String::new(),
         filters: BookFilters::default(),
         sort: BookSort::Title,
@@ -92,6 +92,10 @@ struct Widths(Vec<u16>);
 impl Global for Widths {}
 
 const GRID: Presentation = Presentation {
+    folder_view: FolderView::List,
+    folder_sort: FolderSort::Name,
+    folder_card_size: CardSize::Medium,
+    folder_unsaved: false,
     sidebar_width: None,
     width_unsaved: false,
     view: BookView::Grid,
@@ -118,6 +122,9 @@ const ACTIONS: LibraryActions = LibraryActions {
     retry: |_, _| {},
     rescan: |_, cx| cx.global_mut::<Rescans>().0 += 1,
     choose_view: |view, cx| cx.global_mut::<Chosen>().0.push(view),
+    choose_folder_view: |_, _| {},
+    choose_folder_sort: |_, _| {},
+    choose_folder_size: |_, _| {},
 };
 
 const MAIN: ui::Caption = ui::Caption {
@@ -481,6 +488,8 @@ fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
     assert!(input.debug_bounds("library-no-favorites").is_none());
     crate::tests::press(&mut input, "tab enter");
     assert!(input.debug_bounds("library-no-favorites").is_some());
+    crate::tests::press(&mut input, "tab enter");
+    assert!(input.debug_bounds("folders-empty").is_some());
     for _ in 0..3 {
         crate::tests::press(&mut input, "tab enter");
     }
@@ -2007,4 +2016,55 @@ fn a_return_within_continue_reading_keeps_its_place(cx: &mut TestAppContext) {
     click(&mut input, "nav-library");
     assert_eq!(offset(&mut input), inside);
     assert!(input.debug_bounds("continue-reading").is_some());
+}
+
+/// The overview is a distinct destination with an independent query and
+/// presentation. It includes empty directories and exposes paths/counts.
+#[gpui::test]
+fn folders_show_real_topology_and_keep_their_search_separate_from_books(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(
+        &archive.root,
+        "Fiction/Volume One/story.epub",
+        Some("original.epub"),
+    );
+    fs::create_dir_all(archive.root.join("Empty")).unwrap();
+    let (window, mut input) = library(
+        cx,
+        Some((archive.clone(), Library::Ready(reconcile(&archive.root)))),
+    );
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    click(&mut input, "nav-folders");
+    assert_count(&mut input, "3 folders shown");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Fiction/Volume One"));
+    assert!(tree.contains("0 books"));
+    assert!(tree.contains("1 book"));
+    click(&mut input, "library-search");
+    input.simulate_input("fiction volume");
+    input.run_until_parked();
+    assert_count(&mut input, "1 folder shown");
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_presentation(
+                Presentation {
+                    folder_view: FolderView::Cards,
+                    folder_card_size: CardSize::Large,
+                    ..GRID
+                },
+                cx,
+            )
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_count(&mut input, "1 folder shown");
+    click(&mut input, "nav-library");
+    assert_count(&mut input, "1 book shown");
+    click(&mut input, "nav-folders");
+    assert_count(&mut input, "1 folder shown");
+    click(&mut input, "library-search");
+    crate::tests::press(&mut input, "escape");
+    assert_count(&mut input, "3 folders shown");
 }

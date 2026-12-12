@@ -24,9 +24,11 @@ use crate::{
 };
 
 mod continuation;
+mod folders;
 mod text;
 
 pub use continuation::ContinueBook;
+pub use folders::{FolderEntry, FolderIndex};
 
 #[cfg(test)]
 mod tests;

@@ -641,3 +641,70 @@ fn continuation_excludes_missing_replaced_and_ambiguous_sources() {
             .is_empty()
     );
 }
+
+/// The overview uses real topology, direct catalog membership and one query
+/// order. Nested books must not inflate a parent folder's count (FLD-001).
+#[test]
+fn folders_keep_empty_directories_and_search_and_sort_the_accepted_topology() {
+    use crate::{book_catalog::BookCatalog, preferences::FolderSort};
+    use std::{fs, sync::atomic::AtomicBool};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    for folder in ["Zeta", "Alpha/Éditions 2", "Alpha/Éditions 10", "Empty"] {
+        fs::create_dir_all(path.join(folder)).unwrap();
+    }
+    let epub = include_bytes!("../../tests/fixtures/original.epub");
+    for book in ["Zeta/a.epub", "Zeta/b.epub", "Alpha/Éditions 2/c.epub"] {
+        fs::write(path.join(book), epub).unwrap();
+    }
+    let catalog = BookCatalog::open(path).unwrap();
+    let generation = catalog.generation().unwrap();
+    let scan = catalog.scan(&AtomicBool::new(false)).unwrap();
+    let snapshot = catalog.publish(generation, scan, 1).unwrap();
+    let index = FolderIndex::of_snapshot(&snapshot);
+    let paths = |text, sort| {
+        index
+            .query(text, sort)
+            .into_iter()
+            .map(|at| index.entries()[at].display_path.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths("", FolderSort::Name),
+        [
+            "Alpha",
+            "Alpha/Éditions 2",
+            "Alpha/Éditions 10",
+            "Empty",
+            "Zeta"
+        ]
+    );
+    assert_eq!(
+        paths("alpha EDITIONS", FolderSort::Path),
+        ["Alpha/Éditions 2", "Alpha/Éditions 10"]
+    );
+    assert!(paths("not present", FolderSort::Name).is_empty());
+    assert_eq!(
+        paths("", FolderSort::MostBooks),
+        [
+            "Zeta",
+            "Alpha/Éditions 2",
+            "Alpha",
+            "Alpha/Éditions 10",
+            "Empty"
+        ]
+    );
+    let count = |folder| {
+        index
+            .entries()
+            .iter()
+            .find(|entry| entry.display_path == folder)
+            .unwrap()
+            .book_count
+    };
+    assert_eq!(count("Alpha"), 0);
+    assert_eq!(count("Empty"), 0);
+    assert_eq!(count("Alpha/Éditions 2"), 1);
+    assert_eq!(count("Zeta"), 2);
+}

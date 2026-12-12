@@ -1,0 +1,659 @@
+//! Read-only Folders overview; nested navigation and filesystem actions are
+//! intentionally owned by subsequent phases.
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+
+use domain::{
+    book_catalog::Reconciliation,
+    book_query::{FolderEntry, FolderIndex},
+    preferences::{CardSize, FolderSort, FolderView},
+};
+use gpui::{
+    AnyElement, AppContext, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, rems,
+};
+use ui::{
+    Availability, ButtonVariant, Choice, Control, IconRole, Readiness, Scoped, Segment, Theme,
+    TypeRole, TypeStyle, Typography,
+};
+
+use super::{
+    Collection, Library, LibraryView, collection::Layout, collection_geometry, counted,
+    page_padding,
+};
+
+#[derive(Clone)]
+pub(super) struct Scope {
+    snapshot: Arc<Reconciliation>,
+    text: String,
+    sort: FolderSort,
+}
+
+impl PartialEq for Scope {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.snapshot, &other.snapshot)
+            && self.text == other.text
+            && self.sort == other.sort
+    }
+}
+
+pub(super) struct Folders {
+    index: Arc<FolderIndex>,
+    pub positions: Vec<usize>,
+    by_path: HashMap<PathBuf, usize>,
+}
+
+pub(super) type ResultState = Scoped<Scope, Arc<Folders>, std::convert::Infallible>;
+
+pub(super) struct Anchor {
+    result: Arc<Folders>,
+    layout: Layout,
+    offset: Pixels,
+    first: Option<PathBuf>,
+}
+
+impl Anchor {
+    pub(super) fn position(&self) -> super::route::Position {
+        let folder = self.first.as_ref().and_then(|path| {
+            let row = self.result.by_path.get(path)? / self.layout.columns;
+            let within = (self.offset - self.layout.row_top(row)) / self.layout.item.height;
+            Some((path.clone(), within))
+        });
+        super::route::Position {
+            offset: self.offset,
+            first: None,
+            folder,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Item {
+    focus: gpui::FocusHandle,
+    name: ui::Extent,
+    path: ui::Extent,
+}
+
+impl LibraryView {
+    pub(super) fn active_search(&self) -> &gpui::Entity<ui::TextInput> {
+        if self.destination == Collection::Folders {
+            &self.folder_search
+        } else {
+            &self.search
+        }
+    }
+
+    pub(super) fn request_folders(&mut self, cx: &mut Context<Self>) {
+        if self.destination != Collection::Folders {
+            return;
+        }
+        let Some((snapshot, index)) =
+            self.presented
+                .as_ref()
+                .and_then(|presented| match &presented.library {
+                    Library::Ready(snapshot) => Some((snapshot.clone(), presented.index.clone())),
+                    _ => None,
+                })
+        else {
+            self.folders = Scoped::default();
+            return;
+        };
+        let scope = Scope {
+            snapshot,
+            text: self.folder_search.read(cx).text().to_owned(),
+            sort: self.presentation.folder_sort,
+        };
+        if self.folders.scope() == Some(&scope)
+            && !matches!(self.folders.readiness(), Readiness::Idle)
+        {
+            return;
+        }
+        let query = scope.clone();
+        let work = cx.background_spawn(async move {
+            let index = index
+                .folders
+                .get_or_init(|| Arc::new(FolderIndex::of_snapshot(&query.snapshot)))
+                .clone();
+            let positions = index.query(&query.text, query.sort);
+            let by_path = positions
+                .iter()
+                .enumerate()
+                .map(|(position, &at)| (index.entries()[at].path.clone(), position))
+                .collect();
+            Ok(Arc::new(Folders {
+                index,
+                positions,
+                by_path,
+            }))
+        });
+        self.folders
+            .load(scope, work, |view: &mut Self| &mut view.folders, cx);
+    }
+
+    pub(super) fn shown_folders(&self) -> Option<Arc<Folders>> {
+        match self.folders.readiness() {
+            Readiness::Ready(current) => Some(current.value.clone()),
+            Readiness::Pending => {
+                let (_, result) = self.folders.retained()?;
+                (!result.positions.is_empty()).then(|| result.clone())
+            }
+            Readiness::Idle | Readiness::Failed(_) => None,
+        }
+    }
+
+    pub(super) fn previous_folder_query(&self) -> bool {
+        matches!(self.folders.readiness(), Readiness::Pending)
+            && self.folders.retained().is_some_and(|(previous, _)| {
+                self.folders.scope().is_some_and(|current| {
+                    current.text != previous.text || current.sort != previous.sort
+                })
+            })
+    }
+
+    pub(super) fn render_folder_controls(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let sort = self.actions.choose_folder_sort;
+        let size = self.actions.choose_folder_size;
+        let view = self.actions.choose_folder_view;
+        let m = &self.modality;
+        let select = ui::select(
+            Control {
+                id: "folder-sort",
+                label: "Sort folders".into(),
+                description: None,
+                focus: &self.focus.folder_sort,
+                availability: Availability::Available,
+            },
+            [
+                (FolderSort::Name, "Name"),
+                (FolderSort::Path, "Path"),
+                (FolderSort::MostBooks, "Most books"),
+            ]
+            .into_iter()
+            .map(|(value, label)| Choice {
+                value,
+                label: label.into(),
+                unavailable: None,
+            })
+            .collect(),
+            &self.presentation.folder_sort,
+            theme,
+            m,
+            window,
+            cx,
+            move |value, _, cx| sort(value, cx),
+        )
+        .debug_selector(|| "folder-sort".into())
+        .min_w(rems(100. / 16.));
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .min_w_0()
+            .child(select);
+        let controls = controls.child(
+            ui::select(
+                Control {
+                    id: "folder-card-size",
+                    label: "Folder card size".into(),
+                    description: None,
+                    focus: &self.focus.folder_size,
+                    availability: if self.presentation.folder_view == FolderView::Cards {
+                        Availability::Available
+                    } else {
+                        Availability::Unavailable("Available in Cards view.")
+                    },
+                },
+                [
+                    (CardSize::Small, "Small"),
+                    (CardSize::Medium, "Medium"),
+                    (CardSize::Large, "Large"),
+                ]
+                .into_iter()
+                .map(|(value, label)| Choice {
+                    value,
+                    label: label.into(),
+                    unavailable: None,
+                })
+                .collect(),
+                &self.presentation.folder_card_size,
+                theme,
+                m,
+                window,
+                cx,
+                move |value, _, cx| size(value, cx),
+            )
+            .debug_selector(|| "folder-card-size".into()),
+        );
+        controls
+            .child(
+                ui::icon_segmented(
+                    "folder-view",
+                    "Folder view",
+                    vec![
+                        (
+                            IconRole::GridView,
+                            Segment {
+                                id: "folder-view-cards",
+                                value: FolderView::Cards,
+                                label: "Cards".into(),
+                                focus: &self.focus.grid_view,
+                                unavailable: None,
+                            },
+                        ),
+                        (
+                            IconRole::ListView,
+                            Segment {
+                                id: "folder-view-list",
+                                value: FolderView::List,
+                                label: "List".into(),
+                                focus: &self.focus.list_view,
+                                unavailable: None,
+                            },
+                        ),
+                    ],
+                    self.presentation.folder_view,
+                    theme,
+                    m,
+                    window,
+                    move |value, _, cx| view(value, cx),
+                )
+                .debug_selector(|| "folder-view".into())
+                .flex_none(),
+            )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_folders(
+        &mut self,
+        result: Option<Arc<Folders>>,
+        width: Pixels,
+        window_width: Pixels,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let region = div()
+            .id("library-folders")
+            .flex()
+            .flex_col()
+            .flex_auto()
+            .flex_shrink_0();
+        let Some(result) = result else {
+            return ui::loading(
+                region,
+                &self.focus.owner,
+                true,
+                "Loading folders",
+                theme,
+                &self.modality,
+            )
+            .into_any_element();
+        };
+        let count = result.positions.len();
+        let ready = matches!(self.folders.readiness(), Readiness::Ready(_));
+        if count == 0 {
+            self.folder_anchor = None;
+            if self
+                .folder_items
+                .values()
+                .any(|item| item.focus.is_focused(window))
+            {
+                let focus = self.folder_search.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+            self.folder_items.clear();
+            self.restore = None;
+            if self.presented.as_ref().is_some_and(|presented| matches!(&presented.library, Library::Ready(snapshot) if !snapshot.scan.issues.is_empty())) {
+                return region.into_any_element();
+            }
+            let searching = !self.folder_search.read(cx).text().is_empty();
+            let mut actions = Vec::new();
+            if searching {
+                let search = self.folder_search.downgrade();
+                actions.push(
+                    ui::button(
+                        Control {
+                            id: "clear-folder-search",
+                            label: "Clear search".into(),
+                            description: None,
+                            focus: &self.focus.clear_search,
+                            availability: Availability::Available,
+                        },
+                        ButtonVariant::Secondary,
+                        theme,
+                        &self.modality,
+                        window,
+                        move |window, cx| {
+                            let _ = search.update(cx, |search, cx| search.clear(window, cx));
+                        },
+                    )
+                    .debug_selector(|| "clear-folder-search".into())
+                    .into_any_element(),
+                );
+            }
+            return region
+                .child(
+                    ui::page_empty_state(
+                        "folders-empty",
+                        if searching {
+                            "No folders found"
+                        } else {
+                            "No folders yet"
+                        },
+                        Some(if searching {
+                            "No folder matches that search.".into()
+                        } else {
+                            "Folders from this library will appear here.".into()
+                        }),
+                        (!searching).then_some(IconRole::Folder),
+                        actions,
+                        theme,
+                    )
+                    .debug_selector(|| "folders-empty".into()),
+                )
+                .into_any_element();
+        }
+        let rem = window.rem_size();
+        let header = self.header_height.get();
+        let (inset, content_width) = collection_geometry(width, window_width, rem);
+        let (_, bottom) = page_padding(window, theme.density);
+        let layout = Layout::folders(
+            self.presentation.folder_view,
+            self.presentation.folder_card_size,
+            content_width,
+            theme.density,
+            rem,
+            header,
+            bottom,
+        );
+        let viewport = self.modality.content_size(window).height;
+        let current = self.page_scroll.offset();
+        let restored = self.restore.take_if(|_| ready).map(|place| {
+            place
+                .folder
+                .and_then(|(path, within)| {
+                    let row = result.by_path.get(&path)? / layout.columns;
+                    Some(layout.row_top(row) + layout.item.height * within)
+                })
+                .unwrap_or(place.offset)
+        });
+        let preserved = self.folder_anchor.as_ref().and_then(|anchor| {
+            if anchor.offset != current
+                || (Arc::ptr_eq(&anchor.result, &result) && anchor.layout == layout)
+            {
+                return None;
+            }
+            let path = anchor.first.as_ref()?;
+            let before = anchor.result.by_path.get(path)? / anchor.layout.columns;
+            let after = result.by_path.get(path)? / layout.columns;
+            let within =
+                (anchor.offset - anchor.layout.row_top(before)) / anchor.layout.item.height;
+            Some(layout.row_top(after) + layout.item.height * within)
+        });
+        let offset = restored
+            .or(preserved)
+            .unwrap_or(current)
+            .clamp(Pixels::ZERO, layout.max_offset(count, viewport));
+        if offset != current {
+            self.page_scroll.scroll_to(offset);
+        }
+        let drawn = layout.drawn(count, offset, viewport);
+        let first = (offset >= layout.top).then(|| {
+            let position = (layout.row_at(offset) * layout.columns).min(count - 1);
+            result.index.entries()[result.positions[position]]
+                .path
+                .clone()
+        });
+        self.folder_anchor = Some(Anchor {
+            result: result.clone(),
+            layout,
+            offset,
+            first,
+        });
+        let cards = self.presentation.folder_view == FolderView::Cards;
+        let size = self.presentation.folder_card_size;
+        let visible = drawn.start * layout.columns..(drawn.end * layout.columns).min(count);
+        let focused = self
+            .folder_items
+            .iter()
+            .find(|(_, item)| item.focus.is_focused(window))
+            .map(|(path, _)| result.by_path.get(path).copied());
+        if matches!(focused, Some(None)) {
+            let focus = self.folder_search.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        }
+        let away = focused
+            .flatten()
+            .filter(|position| !visible.contains(position));
+        self.folder_items.retain(|path, item| {
+            result
+                .by_path
+                .get(path)
+                .is_some_and(|position| visible.contains(position) || item.focus.is_focused(window))
+        });
+        let mut entry = |position: usize| {
+            let folder = &result.index.entries()[result.positions[position]];
+            let item = self
+                .folder_items
+                .entry(folder.path.clone())
+                .or_insert_with(|| Item {
+                    focus: cx.focus_handle().tab_stop(true),
+                    name: ui::Extent::default(),
+                    path: ui::Extent::default(),
+                });
+            div()
+                .id(SharedString::from(format!(
+                    "folder:{}",
+                    folder.display_path
+                )))
+                .flex_none()
+                .child(folder_item(
+                    folder,
+                    item,
+                    &layout,
+                    size,
+                    cards,
+                    theme,
+                    &self.modality,
+                    window,
+                ))
+                .into_any_element()
+        };
+        let mut rows = Vec::with_capacity(drawn.len());
+        for row in drawn.clone() {
+            let start = row * layout.columns;
+            let end = (start + layout.columns).min(count);
+            rows.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h(layout.item.height)
+                    .gap(layout.gap.width)
+                    .children((start..end).map(&mut entry)),
+            );
+        }
+        let away = away.map(|position| {
+            #[allow(clippy::cast_precision_loss)]
+            let column = (position % layout.columns) as f32;
+            div()
+                .absolute()
+                .top(layout.row_top(position / layout.columns) - header)
+                .left(inset + (layout.item.width + layout.gap.width) * column)
+                .child(entry(position))
+        });
+        region
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .h(layout.extent(count) - header)
+                    .child(
+                        div()
+                            .id("folder-list")
+                            .role(Role::List)
+                            .aria_label("Folders")
+                            .absolute()
+                            .left(inset)
+                            .top(layout.row_top(drawn.start) - header)
+                            .w(layout.span())
+                            .flex()
+                            .flex_col()
+                            .gap(layout.gap.height)
+                            .children(rows),
+                    )
+                    .children(away),
+            )
+            .into_any_element()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn folder_item(
+    folder: &FolderEntry,
+    item: &Item,
+    layout: &Layout,
+    size: CardSize,
+    cards: bool,
+    theme: &Theme,
+    modality: &ui::FocusModality,
+    window: &Window,
+) -> AnyElement {
+    let c = &theme.colors;
+    let count = if folder.complete {
+        counted(folder.book_count)
+    } else {
+        format!("{} known", counted(folder.book_count))
+    };
+    let icon = div()
+        .flex()
+        .flex_none()
+        .size(rems(30. / 16.))
+        .items_center()
+        .justify_center()
+        .bg(c.accent_soft)
+        .rounded(ui::layout::radius::CONTROL)
+        .child(
+            ui::icon(IconRole::Folder, theme)
+                .size(rems(if cards { 22. / 16. } else { 19. / 16. }))
+                .text_color(c.accent),
+        );
+    let title_style = TypeStyle {
+        weight: FontWeight::SEMIBOLD,
+        ..TypeRole::Body.style()
+    };
+    let path_style = TypeRole::Caption.style();
+    let show_path = folder.name != folder.display_path;
+    let mut clipped = Vec::new();
+    if item.name.clips(&folder.name, title_style, theme, window) {
+        clipped.push(folder.name.clone().into());
+    }
+    if show_path
+        && item
+            .path
+            .clips(&folder.display_path, path_style, theme, window)
+    {
+        clipped.push(folder.display_path.clone().into());
+    }
+    let copy = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(rems(3. / 16.))
+        .child(
+            item.name.track(
+                div()
+                    .truncate()
+                    .typography(title_style, theme)
+                    .text_color(c.text_strong)
+                    .child(folder.name.clone()),
+            ),
+        )
+        .when(show_path, |copy| {
+            copy.child(
+                item.path.track(
+                    div()
+                        .truncate()
+                        .typography(path_style, theme)
+                        .text_color(c.muted)
+                        .child(folder.display_path.clone()),
+                ),
+            )
+        });
+    let count_label = div()
+        .flex_none()
+        .typography(TypeRole::Meta.style(), theme)
+        .text_color(c.muted)
+        .child(count.clone());
+    let entry = ui::collection_item(
+        Control {
+            id: "folder-item",
+            label: folder.name.clone().into(),
+            description: None,
+            focus: &item.focus,
+            availability: Availability::Available,
+        },
+        Some(format!("{}, {count}", folder.display_path).into()),
+        false,
+        clipped,
+        ui::layout::radius::CONTROL.to_pixels(window.rem_size()),
+        theme,
+        modality,
+        window,
+    )
+    .debug_selector({
+        let path = folder.display_path.clone();
+        move || format!("folder:{path}")
+    })
+    .flex()
+    .flex_none()
+    .w(layout.item.width)
+    .h(layout.item.height)
+    .min_w_0();
+    if cards {
+        let inset = match size {
+            CardSize::Small => 13.,
+            CardSize::Medium => 17.,
+            CardSize::Large => 21.,
+        };
+        entry
+            .flex_col()
+            .justify_between()
+            .p(rems(inset / 16.))
+            .rounded(ui::layout::radius::CARD)
+            .border(ui::layout::BORDER)
+            .border_color(c.line)
+            .bg(c.panel)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap_3()
+                    .child(icon)
+                    .child(copy),
+            )
+            .child(count_label)
+            .into_any_element()
+    } else {
+        entry
+            .items_center()
+            .gap_3()
+            .px(rems(10. / 16.))
+            .border_b(ui::layout::BORDER)
+            .border_color(c.line)
+            .child(icon)
+            .child(copy)
+            .child(count_label)
+            .into_any_element()
+    }
+}

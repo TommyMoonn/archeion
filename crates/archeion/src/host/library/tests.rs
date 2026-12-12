@@ -34,6 +34,9 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             store,
             archives,
             books_view: Choice::default(),
+            folders_view: Choice::default(),
+            folders_sort: Choice::default(),
+            folders_size: Choice::default(),
             sidebar_width: Choice::default(),
         }),
         windows: HashMap::new(),
@@ -173,6 +176,9 @@ fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowH
                     retry,
                     rescan,
                     choose_view,
+                    choose_folder_view,
+                    choose_folder_sort,
+                    choose_folder_size,
                     resize_sidebar,
                 },
             },
@@ -550,8 +556,20 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
                 .books_view
         })
     };
-    assert_eq!(shown_view(cx).view, BookView::Grid);
+    let initial = shown_view(cx);
+    assert_eq!(initial.view, BookView::Grid);
+    assert_eq!(
+        (
+            initial.folder_view,
+            initial.folder_sort,
+            initial.folder_card_size
+        ),
+        (FolderView::List, FolderSort::Name, CardSize::Medium)
+    );
     cx.update(|cx| {
+        choose_folder_view(FolderView::Cards, cx);
+        choose_folder_sort(FolderSort::MostBooks, cx);
+        choose_folder_size(CardSize::Large, cx);
         resize_sidebar(280, cx);
         choose_view(BookView::List, cx);
         resize_sidebar(312, cx);
@@ -563,7 +581,20 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
     assert_eq!(saved(cx), BookView::Grid);
     assert!(!shown_view(cx).unsaved);
     let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    assert_eq!(reopened.read().unwrap().sidebar_width, Some(312));
+    let prefs = reopened.read().unwrap();
+    assert_eq!(prefs.sidebar_width, Some(312));
+    assert_eq!(
+        (
+            prefs.folders_view,
+            prefs.folders_sort,
+            prefs.folders_card_size
+        ),
+        (FolderView::Cards, FolderSort::MostBooks, CardSize::Large)
+    );
+    assert_eq!(
+        (prefs.books_view, prefs.books_card_size),
+        (BookView::Grid, CardSize::Medium)
+    );
 
     let file = root
         .path()
@@ -594,30 +625,62 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
 #[gpui::test]
 fn a_failed_view_choice_restores_the_saved_view_until_retry(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
-    archive(cx, root.path());
-    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
-    let file = root
-        .path()
-        .join(Installation::Development.identity())
-        .join("data/records/preferences.json");
-    let mut permissions = fs::metadata(&file).unwrap().permissions();
-    permissions.set_readonly(true);
-    fs::set_permissions(&file, permissions.clone()).unwrap();
-    cx.update(|cx| choose_view(BookView::List, cx));
-    assert_eq!(shown_view(cx).view, BookView::List);
-    cx.run_until_parked();
-    let failed = shown_view(cx);
-    assert_eq!((failed.view, failed.unsaved), (BookView::Grid, true));
-    assert_eq!(store.read().unwrap().books_view, BookView::Grid);
+    // Each case has one failed edit. Two failures in a single store leave
+    // both recovery drafts occupied, which requires explicit recovery before retry.
+    for (name, choose, view, sort) in [
+        (
+            "books",
+            (|cx: &mut App| choose_view(BookView::List, cx)) as fn(&mut App),
+            BookView::List,
+            FolderSort::Name,
+        ),
+        (
+            "folders",
+            |cx: &mut App| choose_folder_sort(FolderSort::Path, cx),
+            BookView::Grid,
+            FolderSort::Path,
+        ),
+    ] {
+        let local = root.path().join(name);
+        fs::create_dir(&local).unwrap();
+        archive(cx, &local);
+        let store = PreferencesStore::open(&local, Installation::Development).unwrap();
+        let file = local
+            .join(Installation::Development.identity())
+            .join("data/records/preferences.json");
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions.clone()).unwrap();
+        cx.update(choose);
+        let optimistic = shown_view(cx);
+        assert_eq!((optimistic.view, optimistic.folder_sort), (view, sort));
+        cx.run_until_parked();
+        let failed = shown_view(cx);
+        assert_eq!(
+            (failed.view, failed.folder_sort),
+            (BookView::Grid, FolderSort::Name)
+        );
+        assert_eq!(
+            (failed.unsaved, failed.folder_unsaved),
+            (view == BookView::List, sort == FolderSort::Path)
+        );
+        let saved = store.read().unwrap();
+        assert_eq!(
+            (saved.books_view, saved.folders_sort),
+            (BookView::Grid, FolderSort::Name)
+        );
 
-    #[allow(clippy::permissions_set_readonly_false)]
-    permissions.set_readonly(false);
-    fs::set_permissions(&file, permissions).unwrap();
-    cx.update(|cx| choose_view(BookView::List, cx));
-    cx.run_until_parked();
-    let retried = shown_view(cx);
-    assert_eq!((retried.view, retried.unsaved), (BookView::List, false));
-    assert_eq!(store.read().unwrap().books_view, BookView::List);
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&file, permissions).unwrap();
+        cx.update(choose);
+        cx.run_until_parked();
+        let retried = shown_view(cx);
+        assert_eq!((retried.view, retried.folder_sort), (view, sort));
+        assert!(!retried.unsaved && !retried.folder_unsaved);
+        let saved = store.read().unwrap();
+        assert_eq!((saved.books_view, saved.folders_sort), (view, sort));
+    }
 }
 
 #[gpui::test]

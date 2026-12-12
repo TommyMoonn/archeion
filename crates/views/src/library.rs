@@ -23,10 +23,10 @@ use std::{
 use domain::{
     book_catalog::{BookId, Reconciliation},
     book_query::{
-        BookFacts, BookFilters, BookIndex, BookQuery, Collection, ContinueBook, IndexedBook,
-        Outcome, Presence, QueryResult,
+        BookFacts, BookFilters, BookIndex, BookQuery, Collection as BookCollection, ContinueBook,
+        IndexedBook, Outcome, Presence, QueryResult,
     },
-    preferences::{BookSort, BookView, CardSize},
+    preferences::{BookSort, BookView, CardSize, FolderSort, FolderView},
     reading_records::ReadingRecords,
 };
 use gpui::{
@@ -44,6 +44,7 @@ use crate::{WindowKind, archive_manager::ActiveArchive};
 
 mod collection;
 mod covers;
+mod folders;
 mod route;
 #[cfg(all(test, windows))]
 mod tests;
@@ -90,6 +91,9 @@ pub enum Freshness {
 /// The host operations behind the Library's actions.
 #[derive(Clone, Copy)]
 pub struct LibraryActions {
+    pub choose_folder_view: fn(FolderView, &mut App),
+    pub choose_folder_sort: fn(FolderSort, &mut App),
+    pub choose_folder_size: fn(CardSize, &mut App),
     pub resize_sidebar: fn(u16, &mut App),
     /// Opens or activates another window, such as Archive Manager.
     pub open: fn(WindowKind, &mut Window, &mut App) -> bool,
@@ -106,6 +110,10 @@ pub struct LibraryActions {
 /// preferences, which Library, Favorites and folder books share (LIB-006).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Presentation {
+    pub folder_view: FolderView,
+    pub folder_sort: FolderSort,
+    pub folder_card_size: CardSize,
+    pub folder_unsaved: bool,
     pub sidebar_width: Option<u16>,
     pub width_unsaved: bool,
     pub view: BookView,
@@ -116,6 +124,14 @@ pub struct Presentation {
 }
 
 mod sidebar;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Collection {
+    #[default]
+    Library,
+    Favorites,
+    Folders,
+}
 
 /// The width of the sidebar and of the title-bar plane above it, for the
 /// window's content width. A narrow window keeps more room for the books
@@ -165,6 +181,7 @@ struct Presented {
 #[derive(Default)]
 struct SnapshotIndex {
     books: OnceLock<Arc<BookIndex>>,
+    folders: OnceLock<Arc<domain::book_query::FolderIndex>>,
     favorites: OnceLock<Result<HashSet<BookId>, Arc<io::Error>>>,
     continuation: OnceLock<Result<Arc<[ContinueBook]>, Arc<io::Error>>>,
     retired: AtomicBool,
@@ -247,6 +264,11 @@ pub struct LibraryView {
     /// Each destination retains its own result within the presented archive.
     books: CollectionResult,
     favorites: CollectionResult,
+    folders: folders::ResultState,
+    folder_search: Entity<TextInput>,
+    folder_anchor: Option<folders::Anchor>,
+    folder_items: HashMap<std::path::PathBuf, folders::Item>,
+    _folder_search: Subscription,
     page_scroll: Scroll,
     /// Measured page header height, included in the virtual collection coordinates.
     header_height: Rc<Cell<Pixels>>,
@@ -283,6 +305,9 @@ struct Focus {
     owner: FocusHandle,
     library: FocusHandle,
     favorites: FocusHandle,
+    folders: FocusHandle,
+    folder_sort: FocusHandle,
+    folder_size: FocusHandle,
     switcher: FocusHandle,
     about: FocusHandle,
     settings: FocusHandle,
@@ -316,6 +341,9 @@ impl LibraryView {
             resize: stop(),
             library: stop(),
             favorites: stop(),
+            folders: stop(),
+            folder_sort: stop(),
+            folder_size: stop(),
             switcher: stop(),
             about: stop(),
             settings: stop(),
@@ -351,6 +379,27 @@ impl LibraryView {
                 TextInputEvent::Cancelled | TextInputEvent::Submitted => {}
             }
         });
+        let folder_search = cx.new(|cx| {
+            TextInput::search(
+                "folder-search",
+                "Search folders",
+                "Clear folder search",
+                modality,
+                cx,
+            )
+            .placeholder("Search folders")
+        });
+        let folder_subscription = cx.subscribe_in(
+            &folder_search,
+            window,
+            |view, search, event, window, cx| match event {
+                TextInputEvent::Changed => view.request_folders(cx),
+                TextInputEvent::Cancelled if !search.read(cx).text().is_empty() => {
+                    search.update(cx, |search, cx| search.clear(window, cx));
+                }
+                TextInputEvent::Cancelled | TextInputEvent::Submitted => {}
+            },
+        );
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
                 view.cancel_resize(cx);
@@ -374,6 +423,11 @@ impl LibraryView {
             restore: None,
             books: Scoped::default(),
             favorites: Scoped::default(),
+            folders: Scoped::default(),
+            folder_search,
+            folder_anchor: None,
+            folder_items: HashMap::new(),
+            _folder_search: folder_subscription,
             page_scroll: Scroll::default(),
             header_height: Rc::new(Cell::new(Pixels::ZERO)),
             covers: covers::Covers::default(),
@@ -424,6 +478,7 @@ impl LibraryView {
         if !unchanged {
             self.books.cancel();
             self.favorites.cancel();
+            self.folders.cancel();
             if !same_folder {
                 let position = self.leave();
                 let departing = self.presented.as_ref().map(|presented| {
@@ -434,6 +489,7 @@ impl LibraryView {
                         route::Visit {
                             destination: self.destination,
                             search,
+                            folder_search: self.folder_search.read(cx).text().to_owned(),
                             position,
                         },
                     )
@@ -450,9 +506,13 @@ impl LibraryView {
                 self.search.update(cx, |search, cx| {
                     search.set_text(&arrival.search, window, cx)
                 });
+                self.folder_search.update(cx, |search, cx| {
+                    search.set_text(&arrival.folder_search, window, cx)
+                });
                 self.enter(arrival.position);
                 self.books = Scoped::default();
                 self.favorites = Scoped::default();
+                self.folders = Scoped::default();
             }
             self.present(archive);
             self.request_books(cx);
@@ -492,7 +552,11 @@ impl LibraryView {
         if self.presentation != presentation {
             let changed =
                 self.presentation.show_continue_reading != presentation.show_continue_reading;
+            let folder_sort_changed = self.presentation.folder_sort != presentation.folder_sort;
             self.presentation = presentation;
+            if folder_sort_changed && self.destination == Collection::Folders {
+                self.request_folders(cx);
+            }
             if changed {
                 self.request_books(cx);
             }
@@ -557,7 +621,7 @@ impl LibraryView {
 
     /// Moves keyboard focus to the search field (Focus search, CMD-005).
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self.search.read(cx).focus_handle().clone();
+        let focus = self.active_search().read(cx).focus_handle().clone();
         window.focus(&focus, cx);
     }
 
@@ -565,7 +629,10 @@ impl LibraryView {
     /// join it with their controls.
     fn query(&self, cx: &App) -> BookQuery {
         BookQuery {
-            collection: self.destination,
+            collection: match self.destination {
+                Collection::Library | Collection::Folders => BookCollection::Library,
+                Collection::Favorites => BookCollection::Favorites,
+            },
             text: self.search.read(cx).text().to_owned(),
             filters: BookFilters::default(),
             sort: BookSort::Title,
@@ -574,14 +641,14 @@ impl LibraryView {
 
     fn current_result(&self) -> &CollectionResult {
         match self.destination {
-            Collection::Library => &self.books,
+            Collection::Library | Collection::Folders => &self.books,
             Collection::Favorites => &self.favorites,
         }
     }
 
     fn current_result_mut(&mut self) -> &mut CollectionResult {
         match self.destination {
-            Collection::Library => &mut self.books,
+            Collection::Library | Collection::Folders => &mut self.books,
             Collection::Favorites => &mut self.favorites,
         }
     }
@@ -593,7 +660,11 @@ impl LibraryView {
         if self.destination == destination {
             return;
         }
-        self.current_result_mut().cancel();
+        if self.destination == Collection::Folders {
+            self.folders.cancel();
+        } else {
+            self.current_result_mut().cancel();
+        }
         let place = self.leave();
         let next = self.route.navigate(self.destination, place, destination);
         self.destination = destination;
@@ -607,10 +678,19 @@ impl LibraryView {
     fn leave(&mut self) -> route::Position {
         self.selected.clear();
         self.restore.take().unwrap_or_else(|| {
+            if self.destination == Collection::Folders {
+                return self.folder_anchor.take().map_or_else(
+                    || route::Position {
+                        offset: self.page_scroll.offset(),
+                        ..Default::default()
+                    },
+                    |anchor| anchor.position(),
+                );
+            }
             self.anchor.take().map_or_else(
                 || route::Position {
                     offset: self.page_scroll.offset(),
-                    first: None,
+                    ..Default::default()
                 },
                 |anchor| anchor.position(),
             )
@@ -619,6 +699,8 @@ impl LibraryView {
 
     fn enter(&mut self, position: route::Position) {
         self.anchor = None;
+        self.folder_anchor = None;
+        self.folder_items.clear();
         self.continuation_items.clear();
         self.page_scroll.scroll_to(position.offset);
         self.restore = Some(position);
@@ -628,12 +710,17 @@ impl LibraryView {
         match self.destination {
             Collection::Library => "Library",
             Collection::Favorites => "Favorites",
+            Collection::Folders => "Folders",
         }
     }
 
     /// Requests the current destination. Both destinations share the index
     /// but retain their own results; a late result cannot cross destinations.
     fn request_books(&mut self, cx: &mut Context<Self>) {
+        if self.destination == Collection::Folders {
+            self.request_folders(cx);
+            return;
+        }
         let Some((snapshot, index, root)) =
             self.presented
                 .as_ref()
@@ -652,7 +739,7 @@ impl LibraryView {
         };
         let query = self.query(cx);
         let continuation = self.presentation.show_continue_reading
-            && query.collection == Collection::Library
+            && query.collection == BookCollection::Library
             && query.text.is_empty()
             && !query.filters.is_active();
         let scope = BooksScope {
@@ -679,7 +766,7 @@ impl LibraryView {
                 })
                 .clone();
             let result =
-                if query.collection == Collection::Favorites || query.filters.favorites_only {
+                if query.collection == BookCollection::Favorites || query.filters.favorites_only {
                     let favorites = index
                         .favorites
                         .get_or_init(|| {
@@ -731,7 +818,7 @@ impl LibraryView {
             }))
         });
         match self.destination {
-            Collection::Library => {
+            Collection::Library | Collection::Folders => {
                 self.books
                     .load(scope, work, |view: &mut Self| &mut view.books, cx)
             }
@@ -745,6 +832,9 @@ impl LibraryView {
     /// A previous query may remain visible during search, but never its
     /// empty state, and its count must identify it as a previous result.
     fn shown_books(&self) -> Option<Arc<Books>> {
+        if self.destination == Collection::Folders {
+            return None;
+        }
         let result = self.current_result();
         match result.readiness() {
             Readiness::Ready(current) => Some(current.value.clone()),
@@ -838,6 +928,13 @@ impl LibraryView {
             IconRole::Favorite,
             &self.focus.favorites,
             Collection::Favorites,
+        );
+        let folders = nav(
+            "nav-folders",
+            "Folders",
+            IconRole::Folders,
+            &self.focus.folders,
+            Collection::Folders,
         );
         // Until H.8 adds direct switching, this footer action opens the
         // actual Archive Manager. The accepted name and the books reveal
@@ -951,7 +1048,8 @@ impl LibraryView {
                     .px(rems(6. / 16.))
                     .pt(sidebar_inset)
                     .child(library)
-                    .child(favorites),
+                    .child(favorites)
+                    .child(folders),
             )
             .child(div().flex_1().min_h_0())
             .child(
@@ -1025,6 +1123,8 @@ impl Render for LibraryView {
         };
         let revealed = has_result(&self.books)
             || has_result(&self.favorites)
+            || matches!(self.folders.readiness(), Readiness::Ready(_))
+            || self.folders.retained().is_some()
             || self
                 .presented
                 .as_ref()
@@ -1203,15 +1303,39 @@ impl LibraryView {
                 Library::Ready(snapshot) => Some(snapshot),
                 _ => None,
             });
-        let previous_search = self.showing_previous_search();
-        let count = books.as_ref().and_then(|books| {
-            let count = books.result.books.len();
-            // A partial scan cannot establish that there are no matching books.
-            if count == 0 && ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
-                return None;
-            }
-            Some(counted(count))
-        });
+        let folder_mode = self.destination == Collection::Folders;
+        let folders = if folder_mode {
+            self.shown_folders()
+        } else {
+            None
+        };
+        let previous_search = if folder_mode {
+            self.previous_folder_query()
+        } else {
+            self.showing_previous_search()
+        };
+        let count = if folder_mode {
+            folders.as_ref().and_then(|folders| {
+                let count = folders.positions.len();
+                if count == 0 && ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
+                    return None;
+                }
+                Some(if count == 1 {
+                    "1 folder".into()
+                } else {
+                    format!("{count} folders")
+                })
+            })
+        } else {
+            books.as_ref().and_then(|books| {
+                let count = books.result.books.len();
+                // A partial scan cannot establish that there are no matching books.
+                if count == 0 && ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
+                    return None;
+                }
+                Some(counted(count))
+            })
+        };
         let freshness = match self.freshness {
             _ if ready.is_none() => None,
             Freshness::Current | Freshness::Refreshing | Freshness::Cached => None,
@@ -1254,7 +1378,12 @@ impl LibraryView {
                 Tone::Warning,
                 "Could not save the sidebar width. Resize it to try again.".into(),
             ))
-        } else if self.presentation.unsaved {
+        } else if folder_mode && self.presentation.folder_unsaved {
+            Some((
+                Tone::Warning,
+                "Could not save folder preferences. Choose the setting again to retry.".into(),
+            ))
+        } else if !folder_mode && self.presentation.unsaved {
             Some((
                 Tone::Warning,
                 "Could not save the Library view. Choose it again to retry.".into(),
@@ -1334,10 +1463,14 @@ impl LibraryView {
                     .id("library-search-region")
                     .debug_selector(|| "library-search".into())
                     .role(Role::Search)
-                    .aria_label("Library search")
+                    .aria_label(if folder_mode {
+                        "Folder search"
+                    } else {
+                        "Library search"
+                    })
                     .flex_1()
                     .min_w_0()
-                    .child(self.search.clone()),
+                    .child(self.active_search().clone()),
             )
             .child(div().flex_none().child(rescan));
         let title = div()
@@ -1350,7 +1483,11 @@ impl LibraryView {
                     .typography(TypeRole::Caption.style(), theme)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(c.muted)
-                    .child(gpui::Text::new_inaccessible("YOUR COLLECTION".into())),
+                    .child(gpui::Text::new_inaccessible(if folder_mode {
+                        "LIBRARY FOLDERS".into()
+                    } else {
+                        "YOUR COLLECTION".into()
+                    })),
             )
             .child(
                 div()
@@ -1419,16 +1556,29 @@ impl LibraryView {
                             .text_color(c.muted)
                             .when_some(count, |slot, count| {
                                 if previous_search {
-                                    slot.aria_label(format!("{count} shown from previous search"))
-                                        .child(format!("{count} · Previous search"))
+                                    let label = if folder_mode {
+                                        "previous results"
+                                    } else {
+                                        "previous search"
+                                    };
+                                    slot.aria_label(format!("{count} shown from {label}"))
+                                        .child(format!("{count} · {label}"))
                                 } else {
                                     slot.aria_label(format!("{count} shown")).child(count)
                                 }
                             }),
                     )
-                    .child(self.render_display(theme, window)),
+                    .child(if folder_mode {
+                        self.render_folder_controls(theme, window, cx)
+                    } else {
+                        self.render_display(theme, window)
+                    }),
             );
-        let body = self.render_books(books, width, window_width, theme, window, cx);
+        let body = if folder_mode && ready.is_some() {
+            self.render_folders(folders, width, window_width, theme, window, cx)
+        } else {
+            self.render_books(books, width, window_width, theme, window, cx)
+        };
         let header_height = Rc::clone(&self.header_height);
         let owner = cx.entity_id();
         let page = div()
@@ -1584,7 +1734,10 @@ impl LibraryView {
         };
         let library = presented.library.clone();
         let name = presented.archive.name.clone();
-        if books.is_none() && matches!(self.current_result().readiness(), Readiness::Failed(_)) {
+        if self.destination != Collection::Folders
+            && books.is_none()
+            && matches!(self.current_result().readiness(), Readiness::Failed(_))
+        {
             return region
                 .child(
                     ui::page_failure_state(

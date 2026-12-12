@@ -38,7 +38,7 @@ use domain::{
     archive_watch::ArchiveWatch,
     book_catalog::{BookCatalog, PublishError, Reconciliation},
     operation_targets::ArchiveTargets,
-    preferences::{BookView, PreferenceChange},
+    preferences::{BookView, CardSize, FolderSort, FolderView, PreferenceChange},
 };
 use gpui::{App, AppContext};
 use views::{
@@ -143,11 +143,30 @@ impl<T> Default for Choice<T> {
 }
 
 pub(super) fn saving(services: &Services) -> bool {
-    services.books_view.saving || services.sidebar_width.saving
+    services.books_view.saving
+        || services.sidebar_width.saving
+        || services.folders_view.saving
+        || services.folders_sort.saving
+        || services.folders_size.saving
 }
 
 pub(super) fn presentation(services: &Services) -> Presentation {
     Presentation {
+        folder_view: services
+            .folders_view
+            .chosen
+            .unwrap_or(services.preferences.folders_view),
+        folder_sort: services
+            .folders_sort
+            .chosen
+            .unwrap_or(services.preferences.folders_sort),
+        folder_card_size: services
+            .folders_size
+            .chosen
+            .unwrap_or(services.preferences.folders_card_size),
+        folder_unsaved: services.folders_view.unsaved
+            || services.folders_sort.unsaved
+            || services.folders_size.unsaved,
         view: services
             .books_view
             .chosen
@@ -168,6 +187,33 @@ pub(super) fn choose_view(view: BookView, cx: &mut App) {
         view,
         |s| (&mut s.books_view, &mut s.preferences.books_view),
         PreferenceChange::BooksView,
+        cx,
+    );
+}
+
+pub(super) fn choose_folder_view(view: FolderView, cx: &mut App) {
+    choose(
+        view,
+        |s| (&mut s.folders_view, &mut s.preferences.folders_view),
+        PreferenceChange::FoldersView,
+        cx,
+    );
+}
+
+pub(super) fn choose_folder_sort(sort: FolderSort, cx: &mut App) {
+    choose(
+        sort,
+        |s| (&mut s.folders_sort, &mut s.preferences.folders_sort),
+        PreferenceChange::FoldersSort,
+        cx,
+    );
+}
+
+pub(super) fn choose_folder_size(size: CardSize, cx: &mut App) {
+    choose(
+        size,
+        |s| (&mut s.folders_size, &mut s.preferences.folders_card_size),
+        PreferenceChange::FoldersCardSize,
         cx,
     );
 }

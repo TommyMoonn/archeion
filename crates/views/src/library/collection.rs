@@ -12,7 +12,7 @@ use std::{ops::Range, sync::Arc};
 
 use domain::{
     book_query::{ContinueBook, IndexedBook, Presence, local_date},
-    preferences::{BookView, CardSize},
+    preferences::{BookView, CardSize, FolderView},
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit,
@@ -135,6 +135,51 @@ impl Layout {
         }
     }
 
+    pub(super) fn folders(
+        mode: FolderView,
+        card_size: CardSize,
+        width: Pixels,
+        density: Density,
+        rem: Pixels,
+        header: Pixels,
+        bottom: Pixels,
+    ) -> Self {
+        let (minimum, height) = match card_size {
+            CardSize::Small => (220., 100.),
+            CardSize::Medium => (260., 116.),
+            CardSize::Large => (320., 136.),
+        };
+        let top = density.content_inset().to_pixels(rem) + header;
+        if mode == FolderView::List {
+            return Self {
+                mode: BookView::List,
+                columns: 1,
+                item: size(width, reference(58., rem) + ui::layout::BORDER),
+                gap: size(Pixels::ZERO, Pixels::ZERO),
+                top,
+                bottom,
+                header,
+                section: Pixels::ZERO,
+            };
+        }
+        let gap = reference(12., rem);
+        let min = reference(minimum, rem);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let columns = (((width + gap) / (min + gap)).floor().max(1.)) as usize;
+        #[allow(clippy::cast_precision_loss)]
+        let card = (width - gap * (columns as f32 - 1.)) / columns as f32;
+        Self {
+            mode: BookView::Grid,
+            columns,
+            item: size(card, reference(height, rem)),
+            gap: size(gap, gap),
+            top,
+            bottom,
+            header,
+            section: Pixels::ZERO,
+        }
+    }
+
     /// The distance from one row's top to the next.
     fn pitch(&self) -> Pixels {
         self.item.height + self.gap.height
@@ -233,6 +278,7 @@ impl Anchor {
         Position {
             offset: self.offset,
             first,
+            folder: None,
         }
     }
 }

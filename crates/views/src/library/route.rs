@@ -14,7 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use domain::{archive_registry::ArchiveId, book_catalog::BookId, book_query::Collection};
+use super::Collection;
+use domain::{archive_registry::ArchiveId, book_catalog::BookId};
 use gpui::Pixels;
 
 /// Where a collection was scrolled: the first book in view with the share
@@ -24,6 +25,7 @@ use gpui::Pixels;
 pub(super) struct Position {
     pub offset: Pixels,
     pub first: Option<(BookId, f32)>,
+    pub folder: Option<(PathBuf, f32)>,
 }
 
 /// The places of the destinations not shown.
@@ -31,6 +33,7 @@ pub(super) struct Position {
 struct Places {
     library: Position,
     favorites: Position,
+    folders: Position,
 }
 
 impl Places {
@@ -38,6 +41,7 @@ impl Places {
         std::mem::take(match destination {
             Collection::Library => &mut self.library,
             Collection::Favorites => &mut self.favorites,
+            Collection::Folders => &mut self.folders,
         })
     }
 
@@ -45,6 +49,7 @@ impl Places {
         *match destination {
             Collection::Library => &mut self.library,
             Collection::Favorites => &mut self.favorites,
+            Collection::Folders => &mut self.folders,
         } = place;
     }
 }
@@ -54,6 +59,7 @@ impl Places {
 struct Origin {
     destination: Collection,
     search: String,
+    folder_search: String,
     places: Places,
 }
 
@@ -64,6 +70,7 @@ struct Origin {
 pub(super) struct Visit {
     pub destination: Collection,
     pub search: String,
+    pub folder_search: String,
     pub position: Position,
 }
 
@@ -101,6 +108,7 @@ impl Route {
             let origin = Origin {
                 destination: visit.destination,
                 search: visit.search,
+                folder_search: visit.folder_search,
                 places,
             };
             self.departed.insert(root, (id, origin));
@@ -108,6 +116,7 @@ impl Route {
         let Origin {
             destination,
             search,
+            folder_search,
             mut places,
         } = next
             .and_then(|(id, root)| {
@@ -124,6 +133,7 @@ impl Route {
         Visit {
             destination,
             search,
+            folder_search,
             position,
         }
     }
@@ -154,6 +164,7 @@ mod tests {
         Visit {
             destination,
             search: search.into(),
+            folder_search: String::new(),
             position,
         }
     }
@@ -162,6 +173,7 @@ mod tests {
         Position {
             offset: px(offset),
             first: Some((id(first), 0.25)),
+            folder: None,
         }
     }
 
