@@ -1,6 +1,5 @@
 import { HtmlClassNameProvider } from "@docusaurus/theme-common";
 import { useEffect, useRef, useState } from "react";
-import { PointerGlow } from "./PointerDecoration";
 import { LandingHeader } from "./LandingHeader";
 import { HeroSection } from "./HeroSection";
 import { ProductPreview } from "./ProductPreview";
@@ -13,22 +12,34 @@ import { useLandingMotion } from "./useLandingMotion";
 
 export function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const pointer = useLandingMotion(true);
-  const [spotlight, setSpotlight] = useState<{ x: number; y: number } | null>(null);
-  const frame = useRef(0);
+  const main = useRef<HTMLElement>(null);
+  const motion = useLandingMotion();
   useEffect(() => {
-    const clear = () => {
-      cancelAnimationFrame(frame.current);
-      setSpotlight(null);
-    };
-    const reset = requestAnimationFrame(clear);
-    window.addEventListener("blur", clear);
+    if (!motion || !main.current || !("IntersectionObserver" in window)) return;
+    const animations = new Set<Animation>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        observer.unobserve(target);
+        const animation = target.animate(
+          [
+            { opacity: 0.5, transform: "translateY(16px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          { duration: 550, easing: "cubic-bezier(.22,1,.36,1)" },
+        );
+        animations.add(animation);
+        animation.onfinish = () => animations.delete(animation);
+      }
+    });
+    main.current.querySelectorAll(":scope > section").forEach((section) => {
+      if (section.getBoundingClientRect().top >= window.innerHeight) observer.observe(section);
+    });
     return () => {
-      cancelAnimationFrame(reset);
-      cancelAnimationFrame(frame.current);
-      window.removeEventListener("blur", clear);
+      observer.disconnect();
+      animations.forEach((animation) => animation.cancel());
     };
-  }, [pointer]);
+  }, [motion]);
   return (
     <HtmlClassNameProvider
       className={
@@ -39,20 +50,10 @@ export function LandingPage() {
         data-landing=""
         data-theme="dark"
         className="min-h-screen bg-surface font-sans leading-[1.55] text-content antialiased [&_a]:no-underline"
-        onPointerLeave={() => {
-          cancelAnimationFrame(frame.current);
-          setSpotlight(null);
-        }}
-        onPointerMove={(event) => {
-          if (!pointer || event.pointerType !== "mouse") return;
-          const { clientX: x, clientY: y } = event;
-          cancelAnimationFrame(frame.current);
-          frame.current = requestAnimationFrame(() => setSpotlight({ x, y }));
-        }}
       >
-        <PointerGlow point={pointer ? spotlight : null} radius={460} kind="page" />
         <LandingHeader open={menuOpen} setOpen={setMenuOpen} />
         <main
+          ref={main}
           id="main"
           tabIndex={-1}
           inert={menuOpen}

@@ -348,7 +348,9 @@ test("landing dark appearance preserves docs light preference and legacy fragmen
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("landing pointer effects stop immediately when reduced motion changes", async ({ page }) => {
+test("landing motion ignores the pointer and stops when reduced motion changes", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/archeion/");
@@ -365,9 +367,15 @@ test("landing pointer effects stop immediately when reduced motion changes", asy
     .toBeGreaterThan(0);
   const preview = page.getByRole("region", { name: "Archeion application preview" });
   await preview.hover({ position: { x: 50, y: 50 } });
-  await expect(preview.locator("div")).not.toHaveCSS("transform", "none");
+  await expect(preview.locator("div")).toHaveCSS("transform", "none");
   const spotlight = landing.locator(":scope > svg");
-  await expect(spotlight).toHaveCount(1);
+  await expect(spotlight).toHaveCount(0);
+  await page.locator("#top").hover();
+  await expect(page.locator("#top span svg").first()).toHaveCSS("transform", "none");
+  await page.locator("#library").evaluate((node) => node.scrollIntoView({ behavior: "instant" }));
+  await expect
+    .poll(() => page.locator("#library").evaluate((node) => node.getAnimations().length))
+    .toBe(1);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(spotlight).toHaveCount(0);
   await expect(preview.locator("div")).toHaveCSS("transform", "none");
@@ -382,7 +390,7 @@ test("landing pointer effects stop immediately when reduced motion changes", asy
     )
     .toBe(0);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  // Wait for preference listeners and their bounded reset frame without moving the pointer.
+  // Allow the motion preference change to take effect without moving the pointer.
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>

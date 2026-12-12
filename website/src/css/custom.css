@@ -187,15 +187,12 @@ html[data-site-fonts-loading] #__docusaurus {
   --tracking-landing-card: -0.015em;
   --tracking-landing-reading: -0.03em;
   --shadow-landing-preview: 0 14px 40px rgb(0 0 0 / 14%);
-  --shadow-landing-preview-hover: 0 24px 64px rgb(0 0 0 / 30%), 0 0 0 1px rgb(139 189 224 / 12%);
   --shadow-landing-button: inset 0 1px rgb(255 255 255 / 24%), 0 6px 18px rgb(0 0 0 / 18%);
-  --shadow-landing-button-hover: 0 12px 30px rgb(0 0 0 / 25%), 0 0 0 1px rgb(139 189 224 / 12%);
   --color-landing-divider: rgb(255 255 255 / 4%);
   --color-landing-footer-border: rgb(255 255 255 / 7%);
   --color-landing-preview-border: rgb(255 255 255 / 8%);
   --color-landing-decoration: #b7c5cf;
   --color-landing-button-foreground: #111315;
-  --color-landing-highlight: #ffffff;
   --spacing-release-metadata: 116px;
   --text-docs-release-date: 11px;
   --text-docs-release-date--line-height: 1.8;
@@ -318,8 +315,7 @@ html[data-site-fonts-loading] #__docusaurus {
 @custom-variant landing-tablet (@media (max-width: 900px));
 @custom-variant landing-mobile (@media (max-width: 640px));
 @custom-variant landing-tiny (@media (max-width: 360px));
-@custom-variant landing-pointer (@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine));
-@custom-variant landing-effects (@media (min-width: 1101px) and (hover: hover) and (pointer: fine));
+@custom-variant landing-effects (@media (min-width: 1101px));
 
 /* Reader story: match the approved reference without inheriting Library card surfaces. */
 .landing-reader-section {
@@ -496,5 +492,22 @@ html[data-site-fonts-loading] #__docusaurus {
 
   .landing-reader-feature p {
     font-size: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, var(--color-accent), transparent 68%);
+    opacity: 0.035;
+    animation: landing-glow 9s ease-in-out infinite alternate;
+  }
+  @keyframes landing-glow {
+    to {
+      opacity: 0.075;
+    }
   }
 }
