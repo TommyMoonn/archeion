@@ -124,6 +124,7 @@ impl Fixture {
             work: ScanWork::default(),
             cache_warnings: Vec::new(),
             archive: self.archive,
+            source_digest: None,
         }
     }
 }

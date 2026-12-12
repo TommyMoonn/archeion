@@ -710,3 +710,133 @@ fn concurrent_first_opens_of_an_archive_all_succeed() {
         }
     }
 }
+
+#[test]
+fn the_last_accepted_snapshot_restores_topology_membership_and_availability() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let cancel = AtomicBool::new(false);
+    write(&root.join("Shelf/One.epub"), &epub("urn:one", "One"));
+    write(&root.join("Missing.epub"), &epub("urn:missing", "Missing"));
+    fs::create_dir(root.join("Empty")).unwrap();
+    let catalog = BookCatalog::open(root).unwrap();
+    assert!(catalog.restore_snapshot().unwrap().is_none());
+    let first = reconcile(&catalog);
+    let ids = present(&first);
+    fs::remove_file(root.join("Missing.epub")).unwrap();
+    let accepted = reconcile(&catalog);
+    catalog.save_snapshot(&accepted, &cancel).unwrap();
+
+    // Startup without scanning reports the last accepted state, not a
+    // mixture of that state and the changed filesystem.
+    fs::remove_dir(root.join("Empty")).unwrap();
+    write(&root.join("New.epub"), &epub("urn:new", "New"));
+    let restored = BookCatalog::open(root)
+        .unwrap()
+        .restore_snapshot()
+        .unwrap()
+        .unwrap();
+    assert!(restored.is_restored());
+    assert_eq!(
+        present(&restored),
+        BTreeMap::from([("Shelf/One.epub".into(), ids["Shelf/One.epub"].clone())])
+    );
+    assert_eq!(
+        absent(&restored),
+        vec![(
+            ids["Missing.epub"].clone(),
+            "Missing.epub".into(),
+            Absence::Missing
+        )]
+    );
+    assert_eq!(
+        restored.scan.folders,
+        [PathBuf::from("Empty"), PathBuf::from("Shelf")]
+    );
+    let domain::archive_scan::Inspection::Metadata(metadata) = &restored.scan.books[0].inspection
+    else {
+        panic!("the saved source metadata must be usable");
+    };
+    assert_eq!(metadata.title.as_deref(), Some("One"));
+}
+
+#[test]
+fn an_invalid_or_wrong_scope_snapshot_never_restores_as_an_empty_library() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let cancel = AtomicBool::new(false);
+    let first_root = root.join("First");
+    let other_root = root.join("Other");
+    write(&first_root.join("One.epub"), &epub("urn:one", "One"));
+    fs::create_dir(&other_root).unwrap();
+    let catalog = BookCatalog::open(&first_root).unwrap();
+    let accepted = reconcile(&catalog);
+    catalog.save_snapshot(&accepted, &cancel).unwrap();
+    let name = ".archeion-native/cache/library.snapshot";
+    let saved = fs::read(first_root.join(name)).unwrap();
+    let other = BookCatalog::open(&other_root).unwrap();
+    let empty = reconcile(&other);
+    other.save_snapshot(&empty, &cancel).unwrap();
+    assert!(
+        other
+            .restore_snapshot()
+            .unwrap()
+            .unwrap()
+            .present
+            .is_empty()
+    );
+
+    // Copying even a valid manifest to another physical archive is invalid.
+    fs::write(other_root.join(name), &saved).unwrap();
+    assert!(other.restore_snapshot().is_err());
+
+    // An interrupted replacement must not replace the accepted manifest.
+    let stage = first_root.join(format!("{name}.pending"));
+    fs::write(&stage, b"interrupted").unwrap();
+    assert_eq!(
+        present(&catalog.restore_snapshot().unwrap().unwrap()),
+        present(&accepted)
+    );
+    fs::create_dir(first_root.join("Empty")).unwrap();
+    let changed = reconcile(&catalog);
+    catalog.save_snapshot(&changed, &cancel).unwrap();
+    assert!(!stage.exists());
+    assert_eq!(
+        catalog.restore_snapshot().unwrap().unwrap().scan.folders,
+        [PathBuf::from("Empty")]
+    );
+
+    // An older, cancelled scan with the same catalog generation must not
+    // overwrite the accepted folder topology.
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(catalog.save_snapshot(&accepted, &cancel).is_err());
+    cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        catalog.restore_snapshot().unwrap().unwrap().scan.folders,
+        [PathBuf::from("Empty")]
+    );
+
+    // Damage to either half must cause a fallback, not a definitive zero.
+    fs::write(first_root.join(name), b"damaged").unwrap();
+    assert!(catalog.restore_snapshot().is_err());
+    catalog.save_snapshot(&changed, &cancel).unwrap();
+    fs::write(
+        first_root.join(".archeion-native/cache/sources.json"),
+        b"damaged",
+    )
+    .unwrap();
+    assert!(catalog.restore_snapshot().is_err());
+    let repaired = reconcile(&catalog);
+    catalog.save_snapshot(&repaired, &cancel).unwrap();
+    assert_eq!(
+        present(&catalog.restore_snapshot().unwrap().unwrap()),
+        present(&accepted)
+    );
+
+    // A durable catalog change invalidates the previous manifest even when
+    // no filesystem mutation has happened yet.
+    catalog
+        .expect_move(Path::new("One.epub"), Path::new("Moved.epub"))
+        .unwrap();
+    assert!(catalog.restore_snapshot().is_err());
+}

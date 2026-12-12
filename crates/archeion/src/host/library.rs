@@ -264,6 +264,13 @@ pub(super) fn freshness(archives: &super::archives::Archives) -> Freshness {
     }
     match archives.refresh_failed {
         Some(problem) => Freshness::RefreshFailed(problem),
+        None if matches!(&archives.library, Library::Ready(snapshot) if snapshot.is_restored()) => {
+            if paused(archives) {
+                Freshness::CachedPaused
+            } else {
+                Freshness::Cached
+            }
+        }
         None if paused(archives) => Freshness::Paused,
         None => Freshness::Current,
     }
@@ -297,12 +304,17 @@ impl Scans {
 pub(super) fn reconcile(archive: &ActiveArchive, cx: &mut App) -> async_channel::Receiver<Outcome> {
     let (sender, receiver) = async_channel::bounded(1);
     let scope = Scope::of(archive);
+    let restore = cx
+        .global::<Host>()
+        .services
+        .as_ref()
+        .is_ok_and(|services| !services.preferences.scan_on_startup);
     let Some(scans) = scans(cx) else {
         return receiver;
     };
     match scans.0.iter_mut().find(|scan| scan.current(&scope)) {
         Some(scan) => scan.waiters.push(sender),
-        None => start(scope, vec![sender], cx),
+        None => start(scope, vec![sender], restore, cx),
     }
     receiver
 }
@@ -365,7 +377,9 @@ pub(super) fn sync(cx: &mut App) {
         Library::Failed(_) => false,
     };
     if begin {
-        start(scope, Vec::new(), cx);
+        let restore =
+            matches!(archives.library, Library::Pending) && !services.preferences.scan_on_startup;
+        start(scope, Vec::new(), restore, cx);
     }
 }
 
@@ -392,7 +406,7 @@ fn refresh(scope: Scope, follower: Option<async_channel::Sender<Outcome>>, cx: &
             scan.again = true;
             scan.followers.extend(follower);
         }
-        None => start(scope, follower.into_iter().collect(), cx),
+        None => start(scope, follower.into_iter().collect(), false, cx),
     }
 }
 
@@ -451,8 +465,11 @@ pub(super) fn retry(_: &mut gpui::Window, cx: &mut App) {
     {
         services.archives.library = Library::Pending;
         services.archives.watching = None;
+        let scope = services.archives.active.as_ref().map(Scope::of);
         publish_active(cx);
-        sync(cx);
+        if let Some(scope) = scope {
+            refresh(scope, None, cx);
+        }
     }
 }
 
@@ -467,7 +484,7 @@ fn scans(cx: &mut App) -> Option<&mut Scans> {
         .map(|services| &mut services.archives.scans)
 }
 
-fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut App) {
+fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, restore: bool, cx: &mut App) {
     let cancel = Arc::new(AtomicBool::new(false));
     let host = cx.global_mut::<Host>();
     let Ok(services) = &mut host.services else {
@@ -505,7 +522,7 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
             let wake = watch.then_some(move || {
                 let _ = wake.try_send(());
             });
-            prepare(&root, &cancel, wake)
+            prepare(&root, &cancel, wake, restore)
         }
     });
     cx.spawn(async move |cx| {
@@ -521,6 +538,7 @@ fn prepare(
     root: &Path,
     cancel: &AtomicBool,
     wake: Option<impl Fn() + Send + 'static>,
+    restore: bool,
 ) -> (Outcome, Option<io::Result<ArchiveWatch>>) {
     let targets = ArchiveTargets::open(root);
     let watch = wake.map(|wake| match &targets {
@@ -528,7 +546,7 @@ fn prepare(
         Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
     });
     let outcome = match targets {
-        Ok(_) => reconcile_catalog(root, cancel),
+        Ok(_) => prepare_catalog(root, cancel, restore),
         Err(error) => failed(LibraryProblem::Folder, &error),
     };
     (outcome, watch)
@@ -539,11 +557,39 @@ fn failed(problem: LibraryProblem, error: &dyn std::fmt::Display) -> Outcome {
     Err(Unready::Problem(problem))
 }
 
+fn prepare_catalog(root: &Path, cancel: &AtomicBool, restore: bool) -> Outcome {
+    if !restore {
+        return reconcile_catalog(root, cancel);
+    }
+    let catalog = match BookCatalog::open(root) {
+        Ok(catalog) => catalog,
+        Err(error) => return failed(LibraryProblem::Data, &error),
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Unready::Cancelled);
+    }
+    match catalog.restore_snapshot() {
+        Ok(Some(snapshot)) if !cancel.load(Ordering::Relaxed) => return Ok(Arc::new(snapshot)),
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("Could not restore the last Library snapshot; reconciling: {error}")
+        }
+    }
+    reconcile_open_catalog(&catalog, cancel)
+}
+
 fn reconcile_catalog(root: &Path, cancel: &AtomicBool) -> Outcome {
     let catalog = match BookCatalog::open(root) {
         Ok(catalog) => catalog,
         Err(error) => return failed(LibraryProblem::Data, &error),
     };
+    reconcile_open_catalog(&catalog, cancel)
+}
+
+fn reconcile_open_catalog(catalog: &BookCatalog, cancel: &AtomicBool) -> Outcome {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Unready::Cancelled);
+    }
     for _ in 0..STALE_ATTEMPTS {
         let since = match catalog.generation() {
             Ok(since) => since,
@@ -565,7 +611,15 @@ fn reconcile_catalog(root: &Path, cancel: &AtomicBool) -> Outcome {
             return Err(Unready::Cancelled);
         }
         match catalog.publish(since, scan, now_ms()) {
-            Ok(reconciliation) => return Ok(Arc::new(reconciliation)),
+            Ok(reconciliation) => {
+                if !cancel.load(Ordering::Relaxed)
+                    && let Err(error) = catalog.save_snapshot(&reconciliation, cancel)
+                {
+                    // Derived publication is not the durable catalog effect.
+                    eprintln!("Could not save the last Library snapshot: {error}");
+                }
+                return Ok(Arc::new(reconciliation));
+            }
             // Another change to the catalog finished first: scan again.
             Err(PublishError::Stale) => {}
             Err(error @ PublishError::Storage(_)) => {
@@ -706,7 +760,7 @@ fn deliver(cancel: &Arc<AtomicBool>, outcome: Outcome, watch: Option<StartedWatc
     // that is retired or not repeated settle as cancelled.
     let cancelled = matches!(outcome, Err(Unready::Cancelled));
     if scan.again && presented && !closing && !cancelled {
-        start(scan.scope, scan.followers, cx);
+        start(scan.scope, scan.followers, false, cx);
     } else {
         for follower in &scan.followers {
             let _ = follower.try_send(Err(Unready::Cancelled));

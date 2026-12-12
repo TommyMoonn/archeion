@@ -181,6 +181,19 @@ impl RecordDirectory {
         read_record(&self.directory, name, max_bytes)
     }
 
+    /// Inspect the current durable record under the same lock as its writers.
+    /// Used to publish derived data tied to a committed revision.
+    pub(crate) fn with_current<T: RecordData, R>(
+        &self,
+        name: &str,
+        max_bytes: usize,
+        inspect: impl FnOnce(Option<Record<T, T::Revisions>>) -> io::Result<R>,
+    ) -> io::Result<R> {
+        self.check_current()?;
+        let _lock = lock(&self.directory)?;
+        inspect(self.read(name, max_bytes)?)
+    }
+
     pub(crate) fn edit<T: RecordData>(
         &self,
         name: &str,

@@ -619,3 +619,74 @@ fn a_failed_view_choice_restores_the_saved_view_until_retry(cx: &mut TestAppCont
     assert_eq!((retried.view, retried.unsaved), (BookView::List, false));
     assert_eq!(store.read().unwrap().books_view, BookView::List);
 }
+
+#[gpui::test]
+fn startup_scan_off_restores_the_last_snapshot_until_manual_rescan(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    add_book(&active.root, "One.epub");
+    let accepted = reconcile_catalog(&active.root, &AtomicBool::new(false)).unwrap();
+    add_book(&active.root, "Two.epub");
+    cx.update(|cx| {
+        let services = cx.global_mut::<Host>().services.as_mut().unwrap();
+        services
+            .store
+            .update(PreferenceChange::ScanOnStartup(false))
+            .unwrap();
+        services.preferences = services.store.read().unwrap();
+    });
+    let main = main_window(cx, &active);
+    cx.update(sync);
+    cx.run_until_parked();
+    let (library, freshness) = archives(cx);
+    let restored = ready(library);
+    assert!(restored.is_restored());
+    assert_eq!(restored.present, accepted.present);
+    assert_eq!(freshness, Freshness::Cached);
+
+    main.update(cx, |_, window, cx| rescan(window, cx)).unwrap();
+    cx.run_until_parked();
+    let (library, freshness) = archives(cx);
+    let refreshed = ready(library);
+    assert!(!refreshed.is_restored());
+    assert_eq!(refreshed.present.len(), 2);
+    assert_eq!(freshness, Freshness::Current);
+    let saved = BookCatalog::open(&active.root)
+        .unwrap()
+        .restore_snapshot()
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.present, refreshed.present);
+}
+
+#[test]
+fn preparation_scans_when_enabled_or_when_the_snapshot_is_unusable() {
+    let root = tempfile::tempdir().unwrap();
+    let cancel = AtomicBool::new(false);
+    add_book(root.path(), "One.epub");
+    let initial = prepare_catalog(root.path(), &cancel, true).unwrap();
+    assert!(!initial.is_restored());
+    assert_eq!(initial.present.len(), 1);
+
+    add_book(root.path(), "Two.epub");
+    let scanned = prepare_catalog(root.path(), &cancel, false).unwrap();
+    assert!(!scanned.is_restored());
+    assert_eq!(scanned.present.len(), 2);
+
+    fs::write(
+        root.path().join(".archeion-native/cache/library.snapshot"),
+        b"damaged",
+    )
+    .unwrap();
+    add_book(root.path(), "Three.epub");
+    let recovered = prepare_catalog(root.path(), &cancel, true).unwrap();
+    assert!(!recovered.is_restored());
+    assert_eq!(recovered.present.len(), 3);
+    assert!(
+        BookCatalog::open(root.path())
+            .unwrap()
+            .restore_snapshot()
+            .unwrap()
+            .is_some()
+    );
+}

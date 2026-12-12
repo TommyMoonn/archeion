@@ -73,6 +73,10 @@ pub enum LibraryProblem {
 pub enum Freshness {
     #[default]
     Current,
+    /// The startup policy restored the last accepted snapshot without scanning.
+    Cached,
+    /// The same cached result, with live refresh interrupted.
+    CachedPaused,
     /// A scan is running while the accepted snapshot stays usable.
     Refreshing,
     /// Live refresh stopped; changes made outside Archeion appear only
@@ -1210,7 +1214,10 @@ impl LibraryView {
         });
         let freshness = match self.freshness {
             _ if ready.is_none() => None,
-            Freshness::Current | Freshness::Refreshing => None,
+            Freshness::Current | Freshness::Refreshing | Freshness::Cached => None,
+            Freshness::CachedPaused => Some(
+                "Showing the last saved library. Live refresh paused; rescan to check for changes.",
+            ),
             Freshness::Paused => {
                 Some("Live refresh paused. Rescan to show changes made outside Archeion.")
             }
@@ -1224,7 +1231,7 @@ impl LibraryView {
             }
         };
         // Whether the books shown are current outranks a view choice.
-        let status = if let Some(message) = freshness {
+        let status: Option<(Tone, SharedString)> = if let Some(message) = freshness {
             Some((Tone::Warning, message.into()))
         } else if books.is_some()
             && matches!(self.current_result().readiness(), Readiness::Failed(_))
@@ -1259,6 +1266,20 @@ impl LibraryView {
             ))
         } else {
             None
+        };
+        let status = if ready.is_some() && self.freshness == Freshness::Cached {
+            Some(match status {
+                Some((tone, message)) => (
+                    tone,
+                    format!("Showing the last saved library. {message}").into(),
+                ),
+                None => (
+                    Tone::Info,
+                    "Showing the last saved library. Rescan to check for changes.".into(),
+                ),
+            })
+        } else {
+            status
         };
         let refreshing = self.freshness == Freshness::Refreshing;
         let view = cx.entity().downgrade();
