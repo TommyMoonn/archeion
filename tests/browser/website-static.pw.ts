@@ -386,7 +386,7 @@ test("landing icons float independently while the mouse lights and tilts the pre
   await expect.poll(transforms).not.toEqual(initial);
   const preview = page.getByRole("region", { name: "Archeion application preview" });
   const spotlight = landing.locator(".landing-pointer-glow");
-  await preview.hover({ position: { x: 50, y: 50 } });
+  await preview.getByRole("img").hover({ position: { x: 50, y: 50 } });
   await expect(preview.locator("div")).not.toHaveCSS("transform", "none");
   await expect(spotlight).toHaveAttribute("style", /translate3d/);
   await expect(page.locator("#top span svg").first()).toHaveCSS("transform", "none");
