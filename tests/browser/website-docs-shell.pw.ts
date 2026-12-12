@@ -92,15 +92,15 @@ test("article shell uses the approved desktop rails and local typography", async
   expect(right && article && right.x - article.x - article.width).toBeGreaterThanOrEqual(28);
   await expect(main.locator("..")).toHaveCSS("column-gap", "28px");
   await expect(sidebar.locator("..")).toHaveCSS("column-gap", "28px");
-  await expect(main.locator("h1")).toHaveCount(1);
-  await expect(main.locator("h1")).toHaveCSS("font-family", /Literata/);
-  await expect(main.locator("h2").first()).toHaveCSS("font-size", "31px");
-  await expect(main.locator("article > div p").first()).toHaveCSS("line-height", "29.6px");
+  await expect(main.locator("h1")).toHaveCSS("font-size", "34px");
+  await expect(main.locator("h1")).toHaveCSS("font-family", /Source Serif 4/);
+  await expect(main.locator("h2").first()).toHaveCSS("font-size", "22px");
+  await expect(main.locator("article > div p").first()).toHaveCSS("line-height", "27.2px");
   await expect(main.getByRole("link", { name: "Edit this page" })).toHaveAttribute(
     "href",
     /website\/docs\/custom-themes.mdx$/,
   );
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Customization");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
   await expect(sidebar.getByRole("link", { name: "Custom themes", exact: true })).toHaveAttribute(
     "aria-current",
     "page",

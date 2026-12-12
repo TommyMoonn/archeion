@@ -60,7 +60,7 @@ const config: Config = {
               {
                 tagName: "script",
                 innerHTML:
-                  "(function(){function show(){document.documentElement.removeAttribute('data-site-fonts-loading');}Promise.all([document.fonts.load('400 16px \"Inter Variable\"'),document.fonts.load('400 16px Literata')]).then(show,show);})();",
+                  "(function(){function show(){document.documentElement.removeAttribute('data-site-fonts-loading');}Promise.all([document.fonts.load('400 16px \"Inter Variable\"'),document.fonts.load('400 16px Literata'),document.fonts.load('400 16px \"Source Serif 4\"')]).then(show,show);})();",
               },
             ],
           };

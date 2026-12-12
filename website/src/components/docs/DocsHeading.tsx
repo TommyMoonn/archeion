@@ -2,18 +2,13 @@ import type { ComponentProps } from "react";
 import { Link as LinkIcon } from "lucide-react";
 import useBrokenLinks from "@docusaurus/useBrokenLinks";
 
-export function DocsHeading({
-  level,
-  children,
-  ...props
-}: ComponentProps<"h2"> & { level: 2 | 3 }) {
-  const Heading = level === 2 ? "h2" : "h3";
+export function DocsHeading({ children, ...props }: ComponentProps<"h2">) {
   useBrokenLinks().collectAnchor(props.id);
   return (
-    <Heading
+    <h2
       {...props}
       tabIndex={-1}
-      className={`group scroll-mt-24 text-content-strong focus-visible:outline-2 focus-visible:outline-focus-ring ${level === 2 ? "mt-12 mb-4.25 font-editorial text-docs-heading font-normal tracking-display text-balance docs-narrow:text-docs-heading-mobile" : "mt-7.5 mb-3 text-docs-subheading font-bold tracking-tight"}`}
+      className="group mt-9 mb-3 scroll-mt-24 font-docs text-docs-heading font-normal tracking-display text-balance text-content-strong first:mt-0 focus-visible:outline-2 focus-visible:outline-focus-ring docs-narrow:text-docs-heading-mobile"
     >
       {children}
       {props.id && (
@@ -26,6 +21,6 @@ export function DocsHeading({
           <LinkIcon aria-hidden="true" className="size-3.5" />
         </a>
       )}
-    </Heading>
+    </h2>
   );
 }

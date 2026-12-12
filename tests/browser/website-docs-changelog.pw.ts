@@ -113,9 +113,9 @@ for (const appearance of ["dark", "light"] as const) {
         columns: width <= 600 ? 1 : 2,
         gap: width <= 600 ? "8px" : "22px",
         padding: width <= 600 ? "25px" : "32px",
-        heading: "15px",
+        heading: width <= 600 ? "20px" : "22px",
         date: "11px",
-        headingLine: "18.3px",
+        headingLine: width <= 600 ? "24.4px" : "26.84px",
         dateLine: "19.8px",
         firstBulletMargin: "0px",
       });

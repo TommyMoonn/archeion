@@ -31,6 +31,13 @@ html[data-site-fonts-loading] #__docusaurus {
   font-display: block;
 }
 
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../assets/fonts/source-serif-4.woff2") format("woff2");
+  font-weight: 400;
+  font-display: block;
+}
+
 /* Approved mock palette, matching the finalized brand refresh. Website-owned:
    no runtime dependency on the desktop theme resolver or installable themes. */
 :root,
@@ -190,11 +197,10 @@ html[data-site-fonts-loading] #__docusaurus {
   --color-landing-button-foreground: #111315;
   --color-landing-highlight: #ffffff;
   --spacing-release-metadata: 116px;
-  --text-docs-release: 15px;
-  --text-docs-release--line-height: 1.22;
   --text-docs-release-date: 11px;
   --text-docs-release-date--line-height: 1.8;
   --font-sans: "Inter Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-docs: "Source Serif 4", Georgia, serif;
   --font-editorial: "Literata", Georgia, serif;
   --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-mono: "Fira Code", "Cascadia Mono", "Segoe UI Mono", Consolas, monospace;
@@ -230,13 +236,9 @@ html[data-site-fonts-loading] #__docusaurus {
   --text-docs-outline: 0.875rem;
   --text-docs-outline--line-height: 1.55;
   --text-docs-body: 1rem;
-  --text-docs-body--line-height: 1.85;
-  --text-docs-lead: 1.0625rem;
-  --text-docs-lead--line-height: 1.75;
-  --text-docs-heading: 1.9375rem;
+  --text-docs-body--line-height: 1.7;
+  --text-docs-heading: 1.375rem;
   --text-docs-heading--line-height: 1.22;
-  --text-docs-subheading: 1.1875rem;
-  --text-docs-subheading--line-height: 1.4;
   --text-docs-label: 0.6875rem;
   --text-docs-card-title: 0.875rem;
   --text-docs-card-title--line-height: 1.4;
@@ -266,9 +268,11 @@ html[data-site-fonts-loading] #__docusaurus {
   --spacing-docs-gutter-mobile: 22px;
   --spacing-docs-gutter-narrow: 17px;
   --text-docs-navigation: 0.9375rem;
-  --text-docs-title-mobile: 2.5rem;
-  --text-docs-title-mobile--line-height: 1.08;
-  --text-docs-heading-mobile: 1.6875rem;
+  --text-docs-title: 2.125rem;
+  --text-docs-title--line-height: 1.2;
+  --text-docs-title-mobile: 1.75rem;
+  --text-docs-title-mobile--line-height: 1.2;
+  --text-docs-heading-mobile: 1.25rem;
   --text-docs-heading-mobile--line-height: 1.22;
   --tracking-docs-label: 0.11em;
   --tracking-docs-group: 0.045em;
