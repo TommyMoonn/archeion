@@ -3,6 +3,12 @@
 This private Docusaurus workspace owns the public website presentation. It does
 not load desktop theme packages or change the application's theme contracts.
 
+## Current website refinements
+
+Documentation uses always-open groups and a flat outline. The title shares a row with Copy page when space permits. Descriptions remain in metadata and search. Titles use 34px (28px on narrow screens) and sections use 22px (20px on narrow screens).
+
+Landing icons and lighting move independently of the pointer. Sections below the fold slide up once on entry. Reduced motion leaves these elements static. Earlier migration notes below describe the original mock and its implementation at each milestone.
+
 ## Local development
 
 Use Node 22 (see the root `.node-version`) and pnpm 10.33.0. From the repository
@@ -77,9 +83,9 @@ Status roles are `success`, `warning`, `danger`, and `info`; add their
 foreground/subtle variants centrally when a real component needs them. Do not
 borrow a status color for decoration or invent opacity values in components.
 
-Use `font-sans` for Inter UI/body text, `font-editorial` for the documentation's
-Literata headings, `font-display` for the landing mock's system serif stack, and
-`font-mono` for code. Inter Variable (100�900) and Literata 400 are embedded
+Use `font-sans` for Inter UI/body text, `font-editorial` for the
+Literata wordmark, `font-docs` for Source Serif 4 article headings, `font-display` for the landing mock's system serif stack, and
+`font-mono` for code. Inter Variable (100–900), Literata 400 and Source Serif 4 (Latin, 400, Fontsource 5.3.2) are embedded
 in the generated render-blocking stylesheet with a blocking font-display period
 for local decoding. This increases critical CSS size,
 but removes separate font requests and fallback-to-webfont reflow on slow loads.
@@ -89,7 +95,7 @@ reveals the fallback layout; with JavaScript disabled the page stays visible.
 The website-owned Inter Variable asset comes from the existing inter-ui package;
 public static font URLs remain unchanged. Code uses the declared system fallback
 when Fira Code is unavailable. Copy page reserves its server-rendered space before
-hydration so narrow breadcrumb rows do not move when it becomes available.
+hydration so article titles do not move when it becomes available.
 Use `text-caption`, `text-body`, `text-lead`, `text-article-title`, `text-hero`,
 and `text-section` with their bundled line heights. Display headings pair with
 `tracking-display` and normal weight. Use standard Tailwind sizes for ordinary
