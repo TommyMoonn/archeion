@@ -7,7 +7,9 @@ not load desktop theme packages or change the application's theme contracts.
 
 Documentation uses always-open groups and a flat outline. The title shares a row with Copy page when space permits. Descriptions remain in metadata and search. Titles use 34px (28px on narrow screens) and sections use 22px (20px on narrow screens).
 
-Landing icons and lighting move independently of the pointer. Sections below the fold slide up once on entry. Reduced motion leaves these elements static. Earlier migration notes below describe the original mock and its implementation at each milestone.
+Landing icons float independently. The spotlight, preview tilt and download feedback follow a fine mouse pointer. The hero and preview rise on entry, followed by sections as they scroll into view. Reduced motion leaves these elements static. Earlier migration notes below describe the original mock and its implementation at each milestone.
+
+The docs plugin writes the search index to a generated module imported only by documentation routes. Keep the article corpus out of the shared site bundle.
 
 ## Local development
 

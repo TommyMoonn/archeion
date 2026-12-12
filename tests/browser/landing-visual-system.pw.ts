@@ -28,7 +28,7 @@ test("coarse pointer never tilts media or produces pointer glows", async ({ brow
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
     await page.mouse.move(150, 250);
     await page.getByRole("region", { name: "Archeion application preview" }).tap();
-    await expect(page.locator("[data-landing] > svg")).toHaveCount(0);
+    await expect(page.locator(".landing-pointer-glow")).toBeHidden();
     await expect(
       page.getByRole("region", { name: "Archeion application preview" }).locator("div"),
     ).toHaveCSS("transform", "none");

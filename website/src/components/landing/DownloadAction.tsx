@@ -7,9 +7,10 @@ export function DownloadAction() {
     <Button
       asChild
       size="lg"
-      className="min-h-12 w-56 max-w-full gap-2.5 text-landing-button-foreground shadow-landing-button"
+      className="relative overflow-hidden min-h-12 w-56 max-w-full gap-2.5 text-landing-button-foreground shadow-landing-button"
     >
-      <a href={landingLinks.installer}>
+      <a data-download="" href={landingLinks.installer}>
+        <span aria-hidden="true" className="download-glow" />
         <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 fill-current">
           <path d="M2.25 5.05 10.45 3.9v7.25h-8.2V5.05Zm9.3-1.32 10.2-1.45v8.87h-10.2V3.73ZM2.25 12.45h8.2v7.25l-8.2-1.15v-6.1Zm9.3 0h10.2v8.87l-10.2-1.45v-7.42Z" />
         </svg>
@@ -21,7 +22,7 @@ export function DownloadAction() {
 
 export function DownloadActions({ closing = false }: { closing?: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div data-enter={closing ? undefined : ""} className="flex flex-col items-center gap-3">
       <DownloadAction />
       <a
         href={closing ? landingLinks.releases : landingLinks.installation}

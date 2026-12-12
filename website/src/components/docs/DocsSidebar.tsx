@@ -68,7 +68,7 @@ export function DocsSidebar() {
   return (
     <aside
       aria-label="Documentation navigation"
-      className="sticky top-docs-header h-[calc(100vh-4.25rem)] box-border overflow-y-auto border-0 border-e border-solid border-border bg-surface-sidebar pt-7 pe-4 pb-9 docs-navigation:hidden"
+      className="docs-sidebar sticky top-docs-header h-[calc(100vh-4.25rem)] box-border overflow-y-auto border-0 border-e border-solid border-border bg-surface-sidebar pt-7 pe-4 pb-9 docs-navigation:hidden"
     >
       <DocsSidebarContents />
     </aside>

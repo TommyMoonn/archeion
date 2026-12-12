@@ -13,7 +13,10 @@ export function DownloadSection() {
         tabIndex={-1}
         className="block scroll-mt-22 landing-mobile:scroll-mt-18"
       />
-      <div className="mx-auto w-landing-content landing-tablet:w-landing-tablet landing-mobile:w-landing-mobile landing-tiny:w-landing-narrow">
+      <div
+        data-reveal=""
+        className="mx-auto w-landing-content landing-tablet:w-landing-tablet landing-mobile:w-landing-mobile landing-tiny:w-landing-narrow"
+      >
         <h2
           id="download-title"
           className="mx-auto mb-0 max-w-landing-title font-display text-landing-hero leading-[1.08] landing-mobile:text-landing-cta-mobile text-balance font-normal tracking-display text-content-strong"

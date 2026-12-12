@@ -8,38 +8,50 @@ import { ReaderSection } from "./ReaderSection";
 import { ArchiveSection } from "./ArchiveSection";
 import { DownloadSection } from "./DownloadSection";
 import { LandingFooter } from "./LandingFooter";
-import { useLandingMotion } from "./useLandingMotion";
+import { PointerGlow } from "./PointerGlow";
 
 export function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
-  const motion = useLandingMotion();
   useEffect(() => {
-    if (!motion || !main.current || !("IntersectionObserver" in window)) return;
-    const animations = new Set<Animation>();
-    const observer = new IntersectionObserver((entries) => {
-      for (const { target, isIntersecting } of entries) {
-        if (!isIntersecting) continue;
-        observer.unobserve(target);
-        const animation = target.animate(
-          [
-            { opacity: 0.5, transform: "translateY(16px)" },
-            { opacity: 1, transform: "translateY(0)" },
-          ],
-          { duration: 550, easing: "cubic-bezier(.22,1,.36,1)" },
-        );
-        animations.add(animation);
-        animation.onfinish = () => animations.delete(animation);
-      }
-    });
-    main.current.querySelectorAll(":scope > section").forEach((section) => {
-      if (section.getBoundingClientRect().top >= window.innerHeight) observer.observe(section);
-    });
-    return () => {
-      observer.disconnect();
-      animations.forEach((animation) => animation.cancel());
+    const root = main.current;
+    if (!root || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) continue;
+          target.classList.remove("awaiting-entry");
+          observer.unobserve(target);
+        }
+      },
+      { rootMargin: "0px 0px -10% 0px" },
+    );
+    const sections = root.querySelectorAll("[data-reveal]");
+    const prepare = () => {
+      sections.forEach((section) => {
+        section.classList.add("awaiting-entry");
+        observer.observe(section);
+      });
     };
-  }, [motion]);
+    prepare();
+    const suspend = () => {
+      root.classList.add("landing-suspended");
+      // Resolve the disabled animation before the browser freezes the page.
+      root.getAnimations({ subtree: true });
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      root.classList.remove("landing-suspended");
+      prepare();
+    };
+    window.addEventListener("pagehide", suspend);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("pagehide", suspend);
+      window.removeEventListener("pageshow", restore);
+      observer.disconnect();
+    };
+  }, []);
   return (
     <HtmlClassNameProvider
       className={
@@ -51,6 +63,7 @@ export function LandingPage() {
         data-theme="dark"
         className="min-h-screen bg-surface font-sans leading-[1.55] text-content antialiased [&_a]:no-underline"
       >
+        <PointerGlow />
         <LandingHeader open={menuOpen} setOpen={setMenuOpen} />
         <main
           ref={main}

@@ -49,7 +49,12 @@ export function ReaderSection() {
     >
       <span id="reader" tabIndex={-1} className="block scroll-mt-22 landing-mobile:scroll-mt-18" />
       <div className="landing-reader-container">
-        <h2 ref={statement} id="reading-title" className="landing-reader-title font-display">
+        <h2
+          data-reveal=""
+          ref={statement}
+          id="reading-title"
+          className="landing-reader-title font-display"
+        >
           {words.map((word, index) => (
             <Fragment key={word}>
               <span
@@ -69,7 +74,7 @@ export function ReaderSection() {
             </Fragment>
           ))}
         </h2>
-        <div className="landing-reader-layout">
+        <div data-reveal="" className="landing-reader-layout">
           <figure className="landing-reader-preview">
             <img
               src="/archeion/assets/images/landing-reader.png"
