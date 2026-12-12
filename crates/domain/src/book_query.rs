@@ -25,10 +25,12 @@ use crate::{
 
 mod continuation;
 mod folders;
+mod series;
 mod text;
 
 pub use continuation::ContinueBook;
 pub use folders::{FolderEntry, FolderIndex};
+pub use series::{SeriesEntry, SeriesIndex};
 
 #[cfg(test)]
 mod tests;
@@ -111,6 +113,7 @@ pub struct IndexedBook {
     pub added_at_ms: u64,
     pub source: Option<SourceFile>,
     pub facts: BookFacts,
+    series_key: String,
     search: SearchFields,
     title_key: Box<[u8]>,
     /// Empty when the book has no author, which sorts last.
@@ -193,6 +196,7 @@ impl IndexedBook {
             author_key: author.as_deref().map(sort_key).unwrap_or_default(),
             path_key: sort_key(&book.path.to_string_lossy()),
             search,
+            series_key: text::series_key(book.metadata.series.as_deref().unwrap_or_default()),
             title,
             author,
             id: book.id,
@@ -308,11 +312,7 @@ fn value_key(value: &str) -> String {
 
 /// Series names match regardless of case and of repeated spaces.
 fn series_key(value: &str) -> String {
-    value
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    text::series_key(value)
 }
 
 /// What a collection query asks for.
@@ -414,7 +414,7 @@ impl BookIndex {
     /// them; with it, relevance does and the sort orders equally relevant
     /// books (LIB-009).
     pub fn query(&self, query: &BookQuery) -> QueryResult {
-        self.query_with_membership(query, None, |book| book.facts.favorite)
+        self.query_with_membership(query, |_| true, |book| book.facts.favorite)
     }
 
     /// Queries with favorite membership resolved separately from the catalog.
@@ -424,18 +424,31 @@ impl BookIndex {
         query: &BookQuery,
         favorites: &HashSet<BookId>,
     ) -> QueryResult {
-        self.query_with_membership(query, None, |book| favorites.contains(&book.id))
+        self.query_with_membership(query, |_| true, |book| favorites.contains(&book.id))
     }
 
     /// A folder's direct books, with the same search and ordering as Books.
     pub fn query_folder(&self, folder: &Path, query: &BookQuery) -> QueryResult {
-        self.query_with_membership(query, Some(folder), |book| book.facts.favorite)
+        self.query_with_membership(
+            query,
+            |book| book.path.parent() == Some(folder),
+            |book| book.facts.favorite,
+        )
+    }
+
+    /// Books belonging to the same normalized source series, without inferring volume order.
+    pub fn query_series(&self, key: &str, query: &BookQuery) -> QueryResult {
+        self.query_with_membership(
+            query,
+            |book| !key.is_empty() && book.series_key == key,
+            |book| book.facts.favorite,
+        )
     }
 
     fn query_with_membership(
         &self,
         query: &BookQuery,
-        folder: Option<&Path>,
+        member: impl Fn(&IndexedBook) -> bool,
         favorite: impl Fn(&IndexedBook) -> bool,
     ) -> QueryResult {
         let mut collection = self
@@ -443,8 +456,7 @@ impl BookIndex {
             .iter()
             .enumerate()
             .filter(|(_, book)| {
-                (query.collection == Collection::Library || favorite(book))
-                    && folder.is_none_or(|folder| book.path.parent() == Some(folder))
+                (query.collection == Collection::Library || favorite(book)) && member(book)
             })
             .peekable();
         if collection.peek().is_none() {

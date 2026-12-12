@@ -92,6 +92,10 @@ struct Widths(Vec<u16>);
 impl Global for Widths {}
 
 const GRID: Presentation = Presentation {
+    series_view: BookView::Grid,
+    series_sort: SeriesSort::Title,
+    series_card_size: CardSize::Medium,
+    series_unsaved: false,
     folder_view: FolderView::List,
     folder_sort: FolderSort::Name,
     folder_card_size: CardSize::Medium,
@@ -124,7 +128,8 @@ const ACTIONS: LibraryActions = LibraryActions {
     choose_view: |view, cx| cx.global_mut::<Chosen>().0.push(view),
     choose_folder_view: |_, _| {},
     choose_folder_sort: |_, _| {},
-    choose_folder_size: |_, _| {},
+    choose_series_view: |_, _| {},
+    choose_series_sort: |_, _| {},
 };
 
 const MAIN: ui::Caption = ui::Caption {
@@ -2040,6 +2045,7 @@ fn folders_show_real_topology_and_keep_their_search_separate_from_books(cx: &mut
     assert_count(&mut input, "3 folders shown");
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
     assert!(tree.contains("Fiction/Volume One"));
+    assert!(!tree.contains("Folder card size"));
     assert!(tree.contains("0 books"));
     assert!(tree.contains("1 book"));
     click(&mut input, "library-search");
@@ -2263,4 +2269,78 @@ fn nested_folders_follow_the_real_hierarchy_and_repair_a_removed_route(cx: &mut 
     assert_eq!(titles_shown(window, &mut input), ["Original"]);
     click(&mut input, "breadcrumb:Folders");
     assert_count(&mut input, "4 folders shown");
+}
+
+/// Real EPUB series metadata and saved reading records drive the overview.
+/// Presentation and searches remain independent of the Books collection.
+#[gpui::test]
+fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "one/a.epub", Some("series-star-a.epub"));
+    add(&archive.root, "two/b.epub", Some("series-star-b.epub"));
+    add(&archive.root, "moon.epub", Some("series-moon.epub"));
+    add(&archive.root, "solo.epub", Some("original.epub"));
+    let snapshot = reconcile(&archive.root);
+    // Use the accepted catalog identity, not a filename-derived synthetic ID.
+    let book_index = BookIndex::of_snapshot(&snapshot, |_| BookFacts::default());
+    let first = book_index
+        .books()
+        .iter()
+        .find(|book| book.path == Path::new("one/a.epub"))
+        .unwrap();
+    ReadingRecords::open(&archive.root)
+        .unwrap()
+        .set_manual_completion(first.id.as_str(), true)
+        .unwrap();
+    let (window, mut input) = library(cx, Some((archive, Library::Ready(snapshot))));
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    click(&mut input, "library-search");
+    input.simulate_input("Original");
+    assert_count(&mut input, "1 book shown");
+    click(&mut input, "nav-series");
+    assert_count(&mut input, "2 series shown");
+    let library_top = bounds(&mut input, "nav-library").top();
+    let series_top = bounds(&mut input, "nav-series").top();
+    let favorites_top = bounds(&mut input, "nav-favorites").top();
+    let folders_top = bounds(&mut input, "nav-folders").top();
+    assert!(library_top < series_top && series_top < favorites_top && favorites_top < folders_top);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Open Star Saga"));
+    assert!(!tree.contains("Series card size"));
+    assert!(tree.contains("2 volumes, 1 complete · 1 unread"));
+    click(&mut input, "library-search");
+    input.simulate_input("STAR");
+    assert_count(&mut input, "1 series shown");
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_presentation(
+                Presentation {
+                    series_view: BookView::List,
+                    series_sort: SeriesSort::MostVolumes,
+                    series_card_size: CardSize::Large,
+                    ..GRID
+                },
+                cx,
+            )
+        })
+        .unwrap();
+    assert_count(&mut input, "1 series shown");
+    click(&mut input, "series:star saga");
+    assert_count(&mut input, "2 books shown");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("All series"));
+    click(&mut input, "series-back");
+    assert_count(&mut input, "1 series shown");
+    click(&mut input, "nav-library");
+    assert_count(&mut input, "1 book shown");
+    click(&mut input, "nav-series");
+    assert_count(&mut input, "1 series shown");
+    click(&mut input, "library-search");
+    crate::tests::press(&mut input, "escape");
+    assert_count(&mut input, "2 series shown");
+    input.simulate_input("no such series");
+    assert_count(&mut input, "0 series shown");
+    assert!(input.debug_bounds("series-empty").is_some());
 }

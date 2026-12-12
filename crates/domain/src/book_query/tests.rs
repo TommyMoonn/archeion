@@ -727,3 +727,55 @@ fn folders_keep_empty_directories_and_search_and_sort_the_accepted_topology() {
     assert!(children("", "EDITIONS", FolderSort::Name).is_empty());
     assert!(children("Empty", "", FolderSort::Name).is_empty());
 }
+
+/// Series identity comes from metadata, not paths or a guessed volume number.
+#[test]
+fn series_overview_groups_metadata_and_sorts_reading_facts() {
+    use crate::preferences::SeriesSort;
+    let mut a = book(1, "one/a.epub", Some("A volume"), None);
+    a.metadata.series = Some("Star Saga".into());
+    a.metadata.volume = Some("Special".into());
+    a.facts.status = ReadingStatus::Completed;
+    a.facts.last_opened_at_ms = Some(20);
+    let mut b = book(2, "two/b.epub", Some("B volume"), None);
+    b.metadata.series = Some("ＳＴＡＲ　ＳＡＧＡ".into());
+    b.metadata.volume = Some("Special".into());
+    b.facts.status = ReadingStatus::InProgress(BookProgress::try_from(2500).unwrap());
+    let mut c = book(3, "one/c.epub", Some("C volume"), None);
+    c.metadata.series = Some("Moon Tales".into());
+    c.facts.last_opened_at_ms = Some(30);
+    let mut d = book(4, "one/d.epub", Some("D volume"), None);
+    d.metadata.series = Some("Star-Saga".into());
+    let index = BookIndex::new([a, b, c, d, book(5, "one/solo.epub", Some("Solo"), None)]);
+    let series = SeriesIndex::new(&index, |book| Ok(book.facts)).unwrap();
+    let order = |sort| {
+        series
+            .query("", sort)
+            .into_iter()
+            .map(|at| series.entries()[at].key.as_str())
+            .collect::<Vec<_>>()
+    };
+    let title = order(SeriesSort::Title);
+    assert_eq!(title.len(), 3);
+    assert_eq!(title[0], "moon tales");
+    assert_eq!(
+        &order(SeriesSort::RecentlyOpened)[..2],
+        &["moon tales", "star saga"]
+    );
+    assert_eq!(order(SeriesSort::MostVolumes)[0], "star saga");
+    let positions = series.query("  ＳＴＡＲ  ＳＡＧＡ ", SeriesSort::Title);
+    assert_eq!(positions.len(), 1);
+    let group = &series.entries()[positions[0]];
+    assert_eq!((group.volumes, group.completed, group.started), (2, 1, 1));
+    assert_eq!(group.status_label(), "1 in progress · 1 complete");
+    assert_eq!(group.latest_opened, Some(20));
+    let members = index.query_series(&group.key, &query(""));
+    assert_eq!(members.books.len(), 2);
+    assert!(
+        members
+            .books
+            .iter()
+            .all(|&at| index.books()[at].metadata.volume.as_deref() == Some("Special"))
+    );
+    assert!(series.query("not a series", SeriesSort::Title).is_empty());
+}

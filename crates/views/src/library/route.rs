@@ -26,6 +26,7 @@ pub(super) struct Position {
     pub offset: Pixels,
     pub first: Option<(BookId, f32)>,
     pub folder: Option<(PathBuf, f32)>,
+    pub series: Option<(String, f32)>,
 }
 
 /// The places of the destinations not shown.
@@ -34,6 +35,8 @@ struct Places {
     library: Position,
     favorites: Position,
     folders: Position,
+    series: Position,
+    series_detail: Position,
 }
 
 impl Places {
@@ -42,6 +45,8 @@ impl Places {
             Collection::Library => &mut self.library,
             Collection::Favorites => &mut self.favorites,
             Collection::Folders => &mut self.folders,
+            Collection::Series => &mut self.series,
+            Collection::SeriesDetail => &mut self.series_detail,
         })
     }
 
@@ -50,6 +55,8 @@ impl Places {
             Collection::Library => &mut self.library,
             Collection::Favorites => &mut self.favorites,
             Collection::Folders => &mut self.folders,
+            Collection::Series => &mut self.series,
+            Collection::SeriesDetail => &mut self.series_detail,
         } = place;
     }
 }
@@ -60,6 +67,9 @@ struct Origin {
     destination: Collection,
     search: String,
     folder_search: String,
+    series_search: String,
+    series_detail_search: String,
+    series_selected: Option<(String, String)>,
     folders: super::tree::Navigation,
     places: Places,
 }
@@ -72,6 +82,9 @@ pub(super) struct Visit {
     pub destination: Collection,
     pub search: String,
     pub folder_search: String,
+    pub series_search: String,
+    pub series_detail_search: String,
+    pub series_selected: Option<(String, String)>,
     pub folders: super::tree::Navigation,
     pub position: Position,
 }
@@ -111,6 +124,9 @@ impl Route {
                 destination: visit.destination,
                 search: visit.search,
                 folder_search: visit.folder_search,
+                series_search: visit.series_search,
+                series_detail_search: visit.series_detail_search,
+                series_selected: visit.series_selected,
                 folders: visit.folders,
                 places,
             };
@@ -120,6 +136,9 @@ impl Route {
             destination,
             search,
             folder_search,
+            series_search,
+            series_detail_search,
+            series_selected,
             folders,
             mut places,
         } = next
@@ -138,6 +157,9 @@ impl Route {
             destination,
             search,
             folder_search,
+            series_search,
+            series_detail_search,
+            series_selected,
             folders,
             position,
         }
@@ -170,6 +192,9 @@ mod tests {
             destination,
             search: search.into(),
             folder_search: String::new(),
+            series_search: String::new(),
+            series_detail_search: String::new(),
+            series_selected: None,
             folders: Default::default(),
             position,
         }
@@ -180,6 +205,7 @@ mod tests {
             offset: px(offset),
             first: Some((id(first), 0.25)),
             folder: None,
+            series: None,
         }
     }
 

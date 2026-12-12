@@ -6,7 +6,7 @@ use std::{
 use archeion::{appearance::Appearance, system_appearance::SystemAppearance};
 use domain::{
     archive_registry::ArchiveRegistry,
-    preferences::{Installation, PreferenceChange, PreferencesStore},
+    preferences::{CardSize, Installation, PreferenceChange, PreferencesStore},
 };
 use gpui::{Task, TestAppContext};
 use views::{HostWindow, WindowContent, WindowKind};
@@ -36,7 +36,8 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             books_view: Choice::default(),
             folders_view: Choice::default(),
             folders_sort: Choice::default(),
-            folders_size: Choice::default(),
+            series_view: Choice::default(),
+            series_sort: Choice::default(),
             sidebar_width: Choice::default(),
         }),
         windows: HashMap::new(),
@@ -178,7 +179,8 @@ fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowH
                     choose_view,
                     choose_folder_view,
                     choose_folder_sort,
-                    choose_folder_size,
+                    choose_series_view,
+                    choose_series_sort,
                     resize_sidebar,
                 },
             },
@@ -544,6 +546,13 @@ fn shown_view(cx: &TestAppContext) -> Presentation {
 #[gpui::test]
 fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
+    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    store
+        .update(PreferenceChange::SeriesCardSize(CardSize::Small))
+        .unwrap();
+    store
+        .update(PreferenceChange::FoldersCardSize(CardSize::Large))
+        .unwrap();
     archive(cx, root.path());
     let saved = |cx: &TestAppContext| {
         cx.read_global(|host: &Host, _| {
@@ -564,12 +573,21 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
             initial.folder_sort,
             initial.folder_card_size
         ),
-        (FolderView::List, FolderSort::Name, CardSize::Medium)
+        (FolderView::List, FolderSort::Name, CardSize::Large)
+    );
+    assert_eq!(
+        (
+            initial.series_view,
+            initial.series_sort,
+            initial.series_card_size
+        ),
+        (BookView::Grid, SeriesSort::Title, CardSize::Small)
     );
     cx.update(|cx| {
+        choose_series_view(BookView::List, cx);
+        choose_series_sort(SeriesSort::RecentlyOpened, cx);
         choose_folder_view(FolderView::Cards, cx);
         choose_folder_sort(FolderSort::MostBooks, cx);
-        choose_folder_size(CardSize::Large, cx);
         resize_sidebar(280, cx);
         choose_view(BookView::List, cx);
         resize_sidebar(312, cx);
@@ -583,6 +601,11 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
     let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
     let prefs = reopened.read().unwrap();
     assert_eq!(prefs.sidebar_width, Some(312));
+    assert_eq!(
+        (prefs.series_view, prefs.series_sort, prefs.series_card_size),
+        (BookView::List, SeriesSort::RecentlyOpened, CardSize::Small)
+    );
+    assert!(!shown_view(cx).series_unsaved);
     assert_eq!(
         (
             prefs.folders_view,

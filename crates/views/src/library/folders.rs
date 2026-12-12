@@ -74,6 +74,7 @@ impl Anchor {
             offset: self.offset,
             first: None,
             folder,
+            series: None,
         }
     }
 }
@@ -87,7 +88,11 @@ pub(super) struct Item {
 
 impl LibraryView {
     pub(super) fn active_search(&self) -> &gpui::Entity<ui::TextInput> {
-        if self.folder_overview() {
+        if self.destination == super::Collection::Series {
+            &self.series_search
+        } else if self.destination == super::Collection::SeriesDetail {
+            &self.series_detail_search
+        } else if self.folder_overview() {
             &self.folder_search
         } else {
             &self.search
@@ -156,7 +161,6 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sort = self.actions.choose_folder_sort;
-        let size = self.actions.choose_folder_size;
         let view = self.actions.choose_folder_view;
         let m = &self.modality;
         let select = ui::select(
@@ -196,40 +200,6 @@ impl LibraryView {
             .gap_2()
             .min_w_0()
             .child(select);
-        let controls = controls.child(
-            ui::select(
-                Control {
-                    id: "folder-card-size",
-                    label: "Folder card size".into(),
-                    description: None,
-                    focus: &self.focus.folder_size,
-                    availability: if self.presentation.folder_view == FolderView::Cards {
-                        Availability::Available
-                    } else {
-                        Availability::Unavailable("Available in Cards view.")
-                    },
-                },
-                [
-                    (CardSize::Small, "Small"),
-                    (CardSize::Medium, "Medium"),
-                    (CardSize::Large, "Large"),
-                ]
-                .into_iter()
-                .map(|(value, label)| Choice {
-                    value,
-                    label: label.into(),
-                    unavailable: None,
-                })
-                .collect(),
-                &self.presentation.folder_card_size,
-                theme,
-                m,
-                window,
-                cx,
-                move |value, _, cx| size(value, cx),
-            )
-            .debug_selector(|| "folder-card-size".into()),
-        );
         controls
             .child(
                 ui::icon_segmented(

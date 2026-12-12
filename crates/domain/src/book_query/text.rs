@@ -7,8 +7,8 @@ use std::ptr;
 
 use windows_sys::Win32::Globalization::{
     C3_ALPHA, C3_DIACRITIC, C3_NONSPACING, CT_CTYPE3, GetStringTypeW, LCMAP_SORTKEY, LCMapStringEx,
-    LINGUISTIC_IGNORECASE, LINGUISTIC_IGNOREDIACRITIC, NormalizationKD, NormalizeString,
-    SORT_DIGITSASNUMBERS,
+    LINGUISTIC_IGNORECASE, LINGUISTIC_IGNOREDIACRITIC, NormalizationKC, NormalizationKD,
+    NormalizeString, SORT_DIGITSASNUMBERS,
 };
 
 /// Text as search compares it: lowercase, without accents or other marks,
@@ -74,7 +74,7 @@ fn without_marks(value: &str) -> String {
         return value.replace(['^', '`'], "");
     }
     let wide: Vec<u16> = value.encode_utf16().collect();
-    let decomposed = decompose(&wide).unwrap_or(wide);
+    let decomposed = normalize_wide(&wide, NormalizationKD).unwrap_or(wide);
     let Ok(length) = i32::try_from(decomposed.len()) else {
         return value.to_owned();
     };
@@ -99,14 +99,31 @@ fn without_marks(value: &str) -> String {
     String::from_utf16_lossy(&kept)
 }
 
-/// The compatibility decomposition (NFKD) of `wide`, or `None` if Windows
-/// cannot normalize it. Text from a Rust string is always valid UTF-16.
-fn decompose(wide: &[u16]) -> Option<Vec<u16>> {
+/// Series identity preserves punctuation and accents, unlike book search.
+pub(super) fn series_key(value: &str) -> String {
+    if value.is_empty() {
+        return String::new();
+    }
+    let normalized = if value.is_ascii() {
+        value.to_owned()
+    } else {
+        let wide: Vec<u16> = value.encode_utf16().collect();
+        normalize_wide(&wide, NormalizationKC)
+            .map_or_else(|| value.to_owned(), |wide| String::from_utf16_lossy(&wide))
+    };
+    normalized
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Normalizes valid UTF-16 through the requested Windows normalization form.
+fn normalize_wide(wide: &[u16], form: i32) -> Option<Vec<u16>> {
     let length = i32::try_from(wide.len()).ok()?;
     // SAFETY: the source holds `length` units; a null destination of length
     // zero asks only for the required size.
-    let mut estimate =
-        unsafe { NormalizeString(NormalizationKD, wide.as_ptr(), length, ptr::null_mut(), 0) };
+    let mut estimate = unsafe { NormalizeString(form, wide.as_ptr(), length, ptr::null_mut(), 0) };
     // The estimate can be short; a few attempts settle any realistic text.
     for _ in 0..4 {
         let capacity = usize::try_from(estimate).ok().filter(|size| *size > 0)?;
@@ -114,7 +131,7 @@ fn decompose(wide: &[u16]) -> Option<Vec<u16>> {
         // SAFETY: the destination holds `estimate` units and outlives the call.
         let written = unsafe {
             NormalizeString(
-                NormalizationKD,
+                form,
                 wide.as_ptr(),
                 length,
                 decomposed.as_mut_ptr(),

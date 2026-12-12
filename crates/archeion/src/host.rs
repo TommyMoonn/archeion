@@ -47,7 +47,8 @@ struct Services {
     books_view: library::Choice<domain::preferences::BookView>,
     folders_view: library::Choice<domain::preferences::FolderView>,
     folders_sort: library::Choice<domain::preferences::FolderSort>,
-    folders_size: library::Choice<domain::preferences::CardSize>,
+    series_view: library::Choice<domain::preferences::BookView>,
+    series_sort: library::Choice<domain::preferences::SeriesSort>,
     sidebar_width: library::Choice<Option<u16>>,
 }
 
@@ -140,7 +141,8 @@ pub(crate) fn run(
                 books_view: library::Choice::default(),
                 folders_view: library::Choice::default(),
                 folders_sort: library::Choice::default(),
-                folders_size: library::Choice::default(),
+                series_view: library::Choice::default(),
+                series_sort: library::Choice::default(),
                 sidebar_width: library::Choice::default(),
             })
         });
@@ -759,7 +761,8 @@ fn window_content(kind: WindowKind, host: &Host) -> WindowContent {
                 choose_view: library::choose_view,
                 choose_folder_view: library::choose_folder_view,
                 choose_folder_sort: library::choose_folder_sort,
-                choose_folder_size: library::choose_folder_size,
+                choose_series_view: library::choose_series_view,
+                choose_series_sort: library::choose_series_sort,
                 resize_sidebar: library::resize_sidebar,
             },
         },

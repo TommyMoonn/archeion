@@ -180,6 +180,45 @@ impl Layout {
         }
     }
 
+    pub(super) fn series(
+        mode: BookView,
+        card_size: CardSize,
+        width: Pixels,
+        density: Density,
+        rem: Pixels,
+        header: Pixels,
+        bottom: Pixels,
+    ) -> Self {
+        let (minimum, cover, inset) = match (mode, card_size) {
+            (BookView::List, _) | (_, CardSize::Medium) => (320., 72., 13.),
+            (_, CardSize::Small) => (260., 58., 10.),
+            (_, CardSize::Large) => (400., 88., 16.),
+        };
+        let gap = reference(12., rem);
+        let min = reference(minimum, rem);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let columns = if mode == BookView::List {
+            1
+        } else {
+            (((width + gap) / (min + gap)).floor().max(1.)) as usize
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let card = (width - gap * (columns as f32 - 1.)) / columns as f32;
+        Self {
+            mode,
+            columns,
+            item: size(
+                card,
+                reference(cover * 1.5 + inset * 2., rem) + ui::layout::BORDER * 2.,
+            ),
+            gap: size(gap, gap),
+            top: density.content_inset().to_pixels(rem) + header,
+            bottom,
+            header,
+            section: Pixels::ZERO,
+        }
+    }
+
     /// The distance from one row's top to the next.
     fn pitch(&self) -> Pixels {
         self.item.height + self.gap.height
@@ -279,6 +318,7 @@ impl Anchor {
             offset: self.offset,
             first,
             folder: None,
+            series: None,
         }
     }
 }
@@ -349,7 +389,7 @@ impl LibraryView {
             keep
         });
         if stranded {
-            window.focus(&self.search.read(cx).focus_handle().clone(), cx);
+            window.focus(&self.active_search().read(cx).focus_handle().clone(), cx);
         }
         if entries.is_empty() {
             return None;
@@ -1180,7 +1220,7 @@ impl LibraryView {
 /// A cover in its reserved bounds: the artwork, a static placeholder until
 /// it arrives, or the fallback when there is none. Overlays never change
 /// the bounds (STATE-028, DLIB-007).
-fn cover(
+pub(super) fn cover(
     shown: Shown,
     bounds: Size<Pixels>,
     radius: gpui::Rems,

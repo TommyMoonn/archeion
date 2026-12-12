@@ -38,7 +38,7 @@ use domain::{
     archive_watch::ArchiveWatch,
     book_catalog::{BookCatalog, PublishError, Reconciliation},
     operation_targets::ArchiveTargets,
-    preferences::{BookView, CardSize, FolderSort, FolderView, PreferenceChange},
+    preferences::{BookView, FolderSort, FolderView, PreferenceChange, SeriesSort},
 };
 use gpui::{App, AppContext};
 use views::{
@@ -147,11 +147,22 @@ pub(super) fn saving(services: &Services) -> bool {
         || services.sidebar_width.saving
         || services.folders_view.saving
         || services.folders_sort.saving
-        || services.folders_size.saving
+        || services.series_view.saving
+        || services.series_sort.saving
 }
 
 pub(super) fn presentation(services: &Services) -> Presentation {
     Presentation {
+        series_view: services
+            .series_view
+            .chosen
+            .unwrap_or(services.preferences.series_view),
+        series_sort: services
+            .series_sort
+            .chosen
+            .unwrap_or(services.preferences.series_sort),
+        series_card_size: services.preferences.series_card_size,
+        series_unsaved: services.series_view.unsaved || services.series_sort.unsaved,
         folder_view: services
             .folders_view
             .chosen
@@ -160,13 +171,8 @@ pub(super) fn presentation(services: &Services) -> Presentation {
             .folders_sort
             .chosen
             .unwrap_or(services.preferences.folders_sort),
-        folder_card_size: services
-            .folders_size
-            .chosen
-            .unwrap_or(services.preferences.folders_card_size),
-        folder_unsaved: services.folders_view.unsaved
-            || services.folders_sort.unsaved
-            || services.folders_size.unsaved,
+        folder_card_size: services.preferences.folders_card_size,
+        folder_unsaved: services.folders_view.unsaved || services.folders_sort.unsaved,
         view: services
             .books_view
             .chosen
@@ -209,11 +215,19 @@ pub(super) fn choose_folder_sort(sort: FolderSort, cx: &mut App) {
     );
 }
 
-pub(super) fn choose_folder_size(size: CardSize, cx: &mut App) {
+pub(super) fn choose_series_view(view: BookView, cx: &mut App) {
     choose(
-        size,
-        |s| (&mut s.folders_size, &mut s.preferences.folders_card_size),
-        PreferenceChange::FoldersCardSize,
+        view,
+        |s| (&mut s.series_view, &mut s.preferences.series_view),
+        PreferenceChange::SeriesView,
+        cx,
+    );
+}
+pub(super) fn choose_series_sort(sort: SeriesSort, cx: &mut App) {
+    choose(
+        sort,
+        |s| (&mut s.series_sort, &mut s.preferences.series_sort),
+        PreferenceChange::SeriesSort,
         cx,
     );
 }
