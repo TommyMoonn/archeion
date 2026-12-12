@@ -566,7 +566,7 @@ fn geometry(theme: &Theme) -> impl IntoElement {
             f32::from(*layout::SIDEBAR_WIDTHS.start()),
             f32::from(*layout::SIDEBAR_WIDTHS.end()),
             f32::from(layout::SIDEBAR_NARROW_WIDTH),
-            f32::from(layout::SIDEBAR_COLLAPSED_WIDTH),
+            reference(layout::SIDEBAR_COLLAPSED_WIDTH),
             f32::from(layout::DETAILS_WIDTH),
             f32::from(*layout::DETAILS_WIDTHS.start()),
             f32::from(*layout::DETAILS_WIDTHS.end()),

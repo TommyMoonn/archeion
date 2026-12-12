@@ -215,8 +215,14 @@ impl HostWindow {
                 }
                 _ => Dispatch::Unhandled,
             },
+            ShortcutCommand::ToggleSidebar => match &self.body {
+                Body::Library(library) => {
+                    library.update(cx, |view, cx| view.toggle_sidebar(window, cx));
+                    Dispatch::Ran
+                }
+                _ => Dispatch::Unhandled,
+            },
             ShortcutCommand::OpenQuickActions
-            | ShortcutCommand::ToggleSidebar
             | ShortcutCommand::ToggleBookNavigation
             | ShortcutCommand::ToggleAnnotations
             | ShortcutCommand::ToggleBookmark
@@ -232,7 +238,7 @@ impl Render for HostWindow {
         // The Library's title-bar plane tracks its sidebar (LAY-002).
         let leading = match &self.body {
             Body::Library(library) => Some(ui::TitleBarLeading::Sidebar(
-                library.read(cx).title_leading(&theme, window),
+                library.update(cx, |view, cx| view.title_leading(&theme, window, cx)),
             )),
             _ => None,
         };

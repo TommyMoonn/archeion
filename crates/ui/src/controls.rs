@@ -605,16 +605,19 @@ pub fn action_row(
 /// section (CMP-010). The current item keeps a full-item raised fill and is
 /// exposed as the current page; its label and icon never move. Navigation
 /// changes only what is shown, never a preference.
+#[allow(clippy::too_many_arguments)]
 pub fn nav_item(
     control: Control,
     icon: IconRole,
     current: bool,
+    show_label: bool,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let c = &theme.colors;
+    let id = control.id;
     let label = control.label.clone();
     let unavailable = control.availability.reason().is_some();
     let look = if current {
@@ -637,7 +640,7 @@ pub fn nav_item(
         control,
         Role::Button,
         true,
-        Hint::Reason,
+        if show_label { Hint::Reason } else { Hint::Name },
         theme,
         modality,
         window,
@@ -654,6 +657,7 @@ pub fn nav_item(
         .typography(TypeRole::Body.style(), theme)
         .child(
             div()
+                .debug_selector(move || format!("{id}-icon"))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -661,7 +665,9 @@ pub fn nav_item(
                 .size(ControlSize::Standard.icon_slot())
                 .child(glyph(icon, icon_look, unavailable, theme)),
         )
-        .child(div().min_w_0().child(label))
+        .when(show_label, |row| {
+            row.child(div().min_w_0().truncate().child(label))
+        })
 }
 
 /// A preference: its label, an optional description and its control

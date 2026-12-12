@@ -83,6 +83,7 @@ pub enum Freshness {
 /// The host operations behind the Library's actions.
 #[derive(Clone, Copy)]
 pub struct LibraryActions {
+    pub resize_sidebar: fn(u16, &mut App),
     /// Opens or activates another window, such as Archive Manager.
     pub open: fn(WindowKind, &mut Window, &mut App) -> bool,
     /// Prepares a failed Library again.
@@ -98,6 +99,8 @@ pub struct LibraryActions {
 /// preferences, which Library, Favorites and folder books share (LIB-006).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Presentation {
+    pub sidebar_width: Option<u16>,
+    pub width_unsaved: bool,
     pub view: BookView,
     pub card_size: CardSize,
     pub show_continue_reading: bool,
@@ -105,10 +108,12 @@ pub struct Presentation {
     pub unsaved: bool,
 }
 
+mod sidebar;
+
 /// The width of the sidebar and of the title-bar plane above it, for the
 /// window's content width. A narrow window keeps more room for the books
 /// (LAY-002, LAY-014).
-pub fn sidebar_width(content: Pixels) -> Pixels {
+fn sidebar_width(content: Pixels) -> Pixels {
     if content <= NARROW_WINDOW {
         ui::layout::SIDEBAR_NARROW_WIDTH
     } else {
@@ -215,6 +220,7 @@ pub(crate) struct Books {
 }
 
 pub struct LibraryView {
+    sidebar: sidebar::Sidebar,
     presented: Option<Presented>,
     freshness: Freshness,
     presentation: Presentation,
@@ -257,6 +263,8 @@ struct Item {
 }
 
 struct Focus {
+    toggle: FocusHandle,
+    resize: FocusHandle,
     /// The workspace's loading owner.
     owner: FocusHandle,
     library: FocusHandle,
@@ -286,6 +294,8 @@ impl LibraryView {
     ) -> Self {
         let stop = || cx.focus_handle().tab_stop(true);
         let focus = Focus {
+            toggle: stop(),
+            resize: stop(),
             library: stop(),
             favorites: stop(),
             switcher: stop(),
@@ -319,7 +329,14 @@ impl LibraryView {
                 TextInputEvent::Cancelled | TextInputEvent::Submitted => {}
             }
         });
+        cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.cancel_resize(cx);
+            }
+        })
+        .detach();
         let mut view = Self {
+            sidebar: sidebar::Sidebar::default(),
             presented: None,
             freshness,
             presentation,
@@ -693,38 +710,6 @@ impl LibraryView {
             })
     }
 
-    /// The Library's title-bar plane: the product name above the sidebar,
-    /// its width tracking the sidebar's, and one divider at the sidebar's
-    /// edge. It holds no action, so it moves the window like the rest of the
-    /// caption (LAY-001, LAY-002).
-    pub fn title_leading(&self, theme: &Theme, window: &Window) -> AnyElement {
-        let c = &theme.colors;
-        let width = sidebar_width(self.modality.content_size(window).width);
-        div()
-            .id("library-title")
-            .debug_selector(|| "library-title".into())
-            .flex()
-            .flex_none()
-            .items_center()
-            .w(width)
-            .h_full()
-            .pl(rems(21. / 16.))
-            .pt(px(4.))
-            .bg(c.sidebar)
-            .border_r(ui::layout::BORDER)
-            .border_color(c.quiet_divider)
-            .window_control_area(WindowControlArea::Drag)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .typography(TypeRole::ApplicationTitle.style(), theme)
-                    .text_color(c.text)
-                    .child("Archeion"),
-            )
-            .into_any_element()
-    }
-
     fn render_sidebar(
         &self,
         width: Pixels,
@@ -741,6 +726,8 @@ impl LibraryView {
                 open(kind, window, cx);
             }
         };
+        let rail = self.sidebar.collapsed || width < window.rem_size() * (140. / 16.);
+        let compact = self.sidebar.collapsed || width < window.rem_size() * 10.;
         let nav = |id: &'static str, label: &'static str, icon, focus, destination| {
             let view = cx.entity().downgrade();
             ui::nav_item(
@@ -753,6 +740,7 @@ impl LibraryView {
                 },
                 icon,
                 self.destination == destination,
+                !rail,
                 theme,
                 m,
                 window,
@@ -785,24 +773,36 @@ impl LibraryView {
             .filter(|_| revealed)
             .map(|presented| SharedString::from(presented.archive.name.clone()));
         let label = name.clone().unwrap_or_else(|| "Archives".into());
-        let archive_action = ui::compact_icon_label_button(
-            Control {
-                id: "open-archive-manager",
-                label: match name {
-                    Some(name) => format!("{name}, open Archive Manager").into(),
-                    None => "Archives, open Archive Manager".into(),
-                },
-                description: None,
-                focus: &self.focus.switcher,
-                availability: Availability::Available,
+        let archive_control = Control {
+            id: "open-archive-manager",
+            label: match name {
+                Some(name) => format!("{name}, open Archive Manager").into(),
+                None => "Archives, open Archive Manager".into(),
             },
-            (label, &self.archive_label),
-            IconRole::Choose,
-            theme,
-            m,
-            window,
-            opens(WindowKind::ArchiveManager),
-        )
+            description: None,
+            focus: &self.focus.switcher,
+            availability: Availability::Available,
+        };
+        let archive_action = if compact {
+            ui::icon_button(
+                archive_control,
+                IconRole::Choose,
+                theme,
+                m,
+                window,
+                opens(WindowKind::ArchiveManager),
+            )
+        } else {
+            ui::compact_icon_label_button(
+                archive_control,
+                (label, &self.archive_label),
+                IconRole::Choose,
+                theme,
+                m,
+                window,
+                opens(WindowKind::ArchiveManager),
+            )
+        }
         .debug_selector(|| "open-archive-manager".into());
         let utility = |id, label: &'static str, role, focus, kind| {
             ui::icon_button(
@@ -824,7 +824,7 @@ impl LibraryView {
         // At enlarged text sizes the archive identity needs more room than
         // the two utility controls leave in one row. Reflow without reducing
         // their hit areas or losing the full archive name.
-        let stacked_footer = width < window.rem_size() * 12.;
+        let stacked_footer = compact || width < window.rem_size() * 12.;
         let sidebar_inset = if theme.density == ui::Density::Compact {
             rems(10. / 16.)
         } else {
@@ -832,6 +832,7 @@ impl LibraryView {
         };
         let utilities = div()
             .flex()
+            .when(compact, |row| row.flex_col().items_center())
             .flex_none()
             .justify_end()
             .gap(rems(3. / 16.))
@@ -850,6 +851,7 @@ impl LibraryView {
                 WindowKind::Settings,
             ));
         div()
+            .relative()
             .id("library-sidebar")
             .debug_selector(|| "library-sidebar".into())
             .role(Role::Navigation)
@@ -886,7 +888,7 @@ impl LibraryView {
                     .flex()
                     .flex_none()
                     .when(stacked_footer, |footer| footer.flex_col())
-                    .when(!stacked_footer, |footer| footer.items_center())
+                    .when(!stacked_footer || compact, |footer| footer.items_center())
                     .gap(rems(3. / 16.))
                     .mx(rems(6. / 16.))
                     .pt(rems(10. / 16.))
@@ -895,16 +897,21 @@ impl LibraryView {
                     } else {
                         sidebar_inset
                     })
-                    .pr_2()
+                    .when(!compact, |footer| footer.pr_2())
                     .border_t(ui::layout::BORDER)
                     .border_color(c.quiet_divider)
-                    .child(if stacked_footer {
+                    .child(if compact {
+                        archive_action
+                    } else if stacked_footer {
                         archive_action.w_full()
                     } else {
                         archive_action.flex_1()
                     })
                     .child(utilities),
             )
+            .when(self.sidebar.resizable, |sidebar| {
+                sidebar.child(self.resize_handle(theme, window, cx))
+            })
             .into_any_element()
     }
 }
@@ -932,7 +939,7 @@ impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let content = self.modality.content_size(window);
-        let sidebar = sidebar_width(content.width);
+        let sidebar = self.sidebar.width;
         let workspace = content.width - sidebar;
         let books = self.shown_books();
         let has_result = |result: &CollectionResult| {
@@ -1076,6 +1083,11 @@ impl LibraryView {
             Some((
                 Tone::Warning,
                 "Continue reading could not be refreshed. Rescan to try again.".into(),
+            ))
+        } else if self.presentation.width_unsaved {
+            Some((
+                Tone::Warning,
+                "Could not save the sidebar width. Resize it to try again.".into(),
             ))
         } else if self.presentation.unsaved {
             Some((

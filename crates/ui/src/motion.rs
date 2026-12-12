@@ -14,7 +14,7 @@ use crate::Theme;
 /// Fast control and surface transitions, such as a popup's entry.
 pub(crate) const FAST: Duration = Duration::from_millis(120);
 /// Control geometry, such as a switch's thumb.
-pub(crate) const STANDARD: Duration = Duration::from_millis(150);
+pub const STANDARD: Duration = Duration::from_millis(150);
 /// Dialog entry, the shared backdrop and tooltips.
 pub(crate) const EMPHASIZED: Duration = Duration::from_millis(180);
 /// One page of a task replacing another.
@@ -92,7 +92,7 @@ pub(crate) fn ease(progress: f32) -> f32 {
 /// The shown value of the element `id`'s transition toward `to`, kept in
 /// element state, and a request for the next frame while it moves. Nothing
 /// is kept running once it settles or its element stops drawing.
-pub(crate) fn tween(
+pub fn tween(
     id: impl Into<ElementId>,
     to: f32,
     duration: Duration,

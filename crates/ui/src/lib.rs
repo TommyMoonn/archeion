@@ -45,13 +45,13 @@ pub use icons::{Assets, IconFamily, IconRole, icon};
 pub use layout::{ControlSize, Density};
 pub use loading::loading;
 pub use menu::{Menu, MenuItem, context_menu, menu_button};
-pub use motion::page_entry;
+pub use motion::{STANDARD, page_entry, tween};
 pub use overlay::region;
 pub use picker::{Choice, SearchCopy, search_picker, select};
 pub use readiness::{Current, Readiness, Scoped};
 pub use scroll::{Scroll, scroll_area};
 pub use segmented::{Segment, icon_segmented, segmented};
-pub use slider::{SliderRange, slider};
+pub use slider::{SliderRange, slider, splitter};
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, text_entry_focused};
 pub use theme::{Palette, Theme, ToneColors};
 pub use typography::{

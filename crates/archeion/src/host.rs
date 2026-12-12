@@ -44,7 +44,8 @@ struct Services {
     store: Arc<PreferencesStore>,
     preferences: Preferences,
     archives: archives::Archives,
-    books_view: library::ViewChoice,
+    books_view: library::Choice<domain::preferences::BookView>,
+    sidebar_width: library::Choice<Option<u16>>,
 }
 
 struct Host {
@@ -133,7 +134,8 @@ pub(crate) fn run(
                 store: Arc::new(store),
                 preferences,
                 archives,
-                books_view: library::ViewChoice::default(),
+                books_view: library::Choice::default(),
+                sidebar_width: library::Choice::default(),
             })
         });
         cx.on_window_closed(window_closed).detach();
@@ -276,6 +278,7 @@ fn quit_if_settled(cx: &mut App) {
     let host = cx.global::<Host>();
     if host.exiting
         && !host.placement_busy
+        && !host.services.as_ref().is_ok_and(library::saving)
         && host.archive_work == 0
         && host.window_count() == 0
         && cx.windows().is_empty()
@@ -748,6 +751,7 @@ fn window_content(kind: WindowKind, host: &Host) -> WindowContent {
                 retry: library::retry,
                 rescan: library::rescan,
                 choose_view: library::choose_view,
+                resize_sidebar: library::resize_sidebar,
             },
         },
         WindowKind::Settings => WindowContent::Settings(SettingsContent {

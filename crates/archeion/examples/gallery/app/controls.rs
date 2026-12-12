@@ -762,6 +762,7 @@ impl Gallery {
                         control(id, label, &focus, availability),
                         icon,
                         current == index,
+                        true,
                         theme,
                         &m,
                         window,

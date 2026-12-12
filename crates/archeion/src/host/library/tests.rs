@@ -33,7 +33,8 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             preferences: store.read().unwrap(),
             store,
             archives,
-            books_view: ViewChoice::default(),
+            books_view: Choice::default(),
+            sidebar_width: Choice::default(),
         }),
         windows: HashMap::new(),
         opening: HashSet::new(),
@@ -172,6 +173,7 @@ fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowH
                     retry,
                     rescan,
                     choose_view,
+                    resize_sidebar,
                 },
             },
             |_, _, _| false,
@@ -513,9 +515,7 @@ fn shown_view(cx: &TestAppContext) -> Presentation {
 /// the one saved. A save that fails brings back the saved view and says so
 /// until the next choice (LIB-006, SET-002, ST-014).
 #[gpui::test]
-fn the_books_view_shows_at_once_saves_the_latest_choice_and_reports_a_failure(
-    cx: &mut TestAppContext,
-) {
+fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     archive(cx, root.path());
     let saved = |cx: &TestAppContext| {
@@ -531,7 +531,9 @@ fn the_books_view_shows_at_once_saves_the_latest_choice_and_reports_a_failure(
     };
     assert_eq!(shown_view(cx).view, BookView::Grid);
     cx.update(|cx| {
+        resize_sidebar(280, cx);
         choose_view(BookView::List, cx);
+        resize_sidebar(312, cx);
         choose_view(BookView::Grid, cx);
     });
     // List is being written when Grid is chosen; Grid is written after it.
@@ -539,7 +541,40 @@ fn the_books_view_shows_at_once_saves_the_latest_choice_and_reports_a_failure(
     cx.run_until_parked();
     assert_eq!(saved(cx), BookView::Grid);
     assert!(!shown_view(cx).unsaved);
+    let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    assert_eq!(reopened.read().unwrap().sidebar_width, Some(312));
 
+    let file = root
+        .path()
+        .join(Installation::Development.identity())
+        .join("data/records/preferences.json");
+    let mut permissions = fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions.clone()).unwrap();
+    cx.update(|cx| resize_sidebar(248, cx));
+    assert_eq!(shown_view(cx).sidebar_width, Some(248));
+    cx.run_until_parked();
+    let failed = shown_view(cx);
+    assert_eq!(
+        (failed.sidebar_width, failed.width_unsaved),
+        (Some(312), true)
+    );
+    assert_eq!(reopened.read().unwrap().sidebar_width, Some(312));
+    assert!(!failed.unsaved);
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&file, permissions).unwrap();
+    cx.update(|cx| resize_sidebar(248, cx));
+    cx.run_until_parked();
+    assert!(!shown_view(cx).width_unsaved);
+    assert_eq!(reopened.read().unwrap().sidebar_width, Some(248));
+}
+
+#[gpui::test]
+fn a_failed_view_choice_restores_the_saved_view_until_retry(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    archive(cx, root.path());
+    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
     let file = root
         .path()
         .join(Installation::Development.identity())
@@ -552,7 +587,7 @@ fn the_books_view_shows_at_once_saves_the_latest_choice_and_reports_a_failure(
     cx.run_until_parked();
     let failed = shown_view(cx);
     assert_eq!((failed.view, failed.unsaved), (BookView::Grid, true));
-    assert_eq!(saved(cx), BookView::Grid);
+    assert_eq!(store.read().unwrap().books_view, BookView::Grid);
 
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
@@ -561,5 +596,5 @@ fn the_books_view_shows_at_once_saves_the_latest_choice_and_reports_a_failure(
     cx.run_until_parked();
     let retried = shown_view(cx);
     assert_eq!((retried.view, retried.unsaved), (BookView::List, false));
-    assert_eq!(saved(cx), BookView::List);
+    assert_eq!(store.read().unwrap().books_view, BookView::List);
 }

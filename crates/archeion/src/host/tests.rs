@@ -43,10 +43,10 @@ use windows::{
             Variant::VARIANT,
         },
         UI::Accessibility::{
-            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-            IUIAutomationTogglePattern, TreeScope_Descendants, UIA_CONTROLTYPE_ID,
-            UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId,
-            UIA_TogglePatternId,
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+            IUIAutomationInvokePattern, IUIAutomationTogglePattern, TreeScope_Descendants,
+            UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
+            UIA_InvokePatternId, UIA_NamePropertyId, UIA_TogglePatternId,
         },
     },
     core::BSTR,
@@ -990,8 +990,16 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
     let main = select_archive(owner, manager, root.path());
     assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
     assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
+    find(main, "Collapse sidebar", None, |button| unsafe {
+        let pattern: IUIAutomationExpandCollapsePattern = button
+            .GetCurrentPatternAs(UIA_ExpandCollapsePatternId)
+            .ok()?;
+        pattern.Collapse().unwrap();
+        Some(())
+    });
+    find(main, "Expand sidebar", None, |_| Some(()));
     invoke_ready_button(main, "Settings");
-    let settings_window = wait_for("Settings through the workspace action", || {
+    let settings_window = wait_for("Settings through the collapsed sidebar", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
     // A second request focuses the open Settings instead of adding one.

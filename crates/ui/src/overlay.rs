@@ -135,7 +135,7 @@ impl FocusModality {
     /// Wraps an assistive-technology action listener of the control that
     /// `focus` focuses so it does nothing while a blocking surface excludes
     /// the control.
-    pub(crate) fn guard(
+    pub fn guard(
         &self,
         focus: &FocusHandle,
         listener: impl Fn(Option<&ActionData>, &mut Window, &mut App) + 'static,

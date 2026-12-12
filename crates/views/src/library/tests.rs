@@ -87,7 +87,13 @@ struct Chosen(Vec<BookView>);
 
 impl Global for Chosen {}
 
+#[derive(Default)]
+struct Widths(Vec<u16>);
+impl Global for Widths {}
+
 const GRID: Presentation = Presentation {
+    sidebar_width: None,
+    width_unsaved: false,
     view: BookView::Grid,
     card_size: CardSize::Medium,
     show_continue_reading: true,
@@ -100,6 +106,7 @@ const LIST: Presentation = Presentation {
 };
 
 const ACTIONS: LibraryActions = LibraryActions {
+    resize_sidebar: |width, cx| cx.global_mut::<Widths>().0.push(width),
     open: |kind, _, cx| {
         cx.global_mut::<Opened>().0.push(kind);
         true
@@ -146,6 +153,7 @@ fn presented_library(
     crate::tests::prepare(cx);
     cx.set_global(Opened::default());
     cx.set_global(Chosen::default());
+    cx.set_global(Widths::default());
     let window = cx.add_window(|window, cx| {
         HostWindow::new(
             WindowContent::Library {
@@ -169,6 +177,112 @@ fn bounds(input: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixel
     input
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+#[gpui::test]
+fn sidebar_drag_previews_reverses_and_only_commits_the_release(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let (_, mut input) = library(cx, None);
+    input.simulate_resize(size(px(1280.), px(720.)));
+    let m = Modifiers::none();
+    let left = MouseButton::Left;
+    let start = bounds(&mut input, "resize-sidebar").center();
+    let at = |dx| start + point(px(dx), px(0.));
+    input.simulate_mouse_down(start, left, m);
+    for (dx, expected) in [(180., 360.), (-90., 200.), (40., 288.)] {
+        input.simulate_mouse_move(at(dx), left, m);
+        assert_eq!(
+            bounds(&mut input, "library-sidebar").size.width,
+            px(expected)
+        );
+        assert_eq!(bounds(&mut input, "library-title").size.width, px(expected));
+    }
+    crate::tests::press(&mut input, "escape");
+    input.simulate_mouse_up(at(40.), left, m);
+    assert_eq!(bounds(&mut input, "library-sidebar").size.width, px(248.));
+    cx.read_global(|w: &Widths, _| assert!(w.0.is_empty()));
+    input.simulate_mouse_down(start, left, m);
+    input.simulate_mouse_move(at(70.), left, m);
+    input.simulate_mouse_up(at(52.), left, m);
+    assert_eq!(bounds(&mut input, "library-sidebar").size.width, px(300.));
+    cx.read_global(|w: &Widths, _| assert_eq!(w.0, [300]));
+}
+
+#[gpui::test]
+fn sidebar_keyboard_adjustment_collapse_focus_and_narrow_restore(cx: &mut TestAppContext) {
+    let (_, mut input) = presented_library(
+        cx,
+        None,
+        Presentation {
+            sidebar_width: Some(312),
+            ..GRID
+        },
+    );
+    cx.set_global(Shortcuts(ShortcutOverrides::default()));
+    input.simulate_resize(size(px(1280.), px(720.)));
+    input.simulate_accessibility_activation();
+    let caption = bounds(&mut input, "caption-minimize");
+    let handle = bounds(&mut input, "resize-sidebar");
+    input.simulate_click(handle.center(), gpui::Modifiers::none());
+    for (key, width) in [
+        ("left", 304.),
+        ("shift-right", 328.),
+        ("home", 200.),
+        ("end", 360.),
+    ] {
+        crate::tests::press(&mut input, key);
+        assert_eq!(bounds(&mut input, "library-title").size.width, px(width));
+    }
+    crate::tests::press(&mut input, "ctrl-b");
+    assert_eq!(bounds(&mut input, "library-sidebar").size.width, px(56.));
+    assert_eq!(bounds(&mut input, "caption-minimize"), caption);
+    assert!(input.debug_bounds("resize-sidebar").is_none());
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    for label in [
+        "Expand sidebar",
+        "Library",
+        "Favorites",
+        "Settings",
+        "About Archeion",
+    ] {
+        assert!(tree.contains(label), "{label}");
+    }
+    // The retired splitter transferred focus to the surviving toggle.
+    crate::tests::press(&mut input, "enter");
+    assert_eq!(bounds(&mut input, "library-title").size.width, px(360.));
+    input.simulate_resize(size(px(760.), px(720.)));
+    assert_eq!(bounds(&mut input, "library-title").size.width, px(220.));
+    input.simulate_resize(size(px(1280.), px(720.)));
+    assert_eq!(bounds(&mut input, "library-title").size.width, px(360.));
+    cx.read_global(|w: &Widths, _| assert_eq!(w.0, [304, 328, 200, 360]));
+}
+
+#[gpui::test]
+fn enlarged_sidebar_icons_stay_inside_their_rows_and_align_with_the_rail(cx: &mut TestAppContext) {
+    let (_, mut input) = library(cx, None);
+    input.update(|window, _| window.set_rem_size(px(24.)));
+    input.simulate_resize(size(px(1280.), px(800.)));
+    let expanded = bounds(&mut input, "nav-library-icon");
+    let toggle = bounds(&mut input, "toggle-sidebar");
+    input.simulate_click(toggle.center(), gpui::Modifiers::none());
+    let rail = bounds(&mut input, "library-sidebar");
+    let row = bounds(&mut input, "nav-library");
+    let icon = bounds(&mut input, "nav-library-icon");
+    assert_eq!(icon.center().x, expanded.center().x);
+    assert!(icon.left() >= row.left() && icon.right() <= row.right());
+    for selector in [
+        "toggle-sidebar",
+        "open-archive-manager",
+        "open-about",
+        "open-settings",
+    ] {
+        let target = bounds(&mut input, selector);
+        assert!(target.left() >= rail.left() && target.right() <= rail.right());
+        assert!(
+            (target.center().x - icon.center().x).abs() <= px(1.),
+            "{selector}"
+        );
+    }
 }
 
 /// The title bar's Library plane is exactly as wide as the sidebar under it,
@@ -353,6 +467,11 @@ fn tab_reaches_the_sidebar_actions_in_reading_order(cx: &mut TestAppContext) {
     let ready = Library::Ready(reconcile(&archive.root));
     let (_, mut input) = library(cx, Some((archive, ready)));
     input.run_until_parked();
+    crate::tests::press(&mut input, "tab enter");
+    assert_eq!(
+        bounds(&mut input, "library-sidebar").size.width,
+        ui::layout::SIDEBAR_COLLAPSED_WIDTH.to_pixels(px(16.))
+    );
     crate::tests::press(&mut input, "tab enter");
     assert!(input.debug_bounds("library-no-favorites").is_none());
     crate::tests::press(&mut input, "tab enter");
@@ -1136,6 +1255,14 @@ fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
     // Allow one physical pixel at the clip edge, not a partially hidden row.
     let device_pixel = input.update(|window, _| px(1. / window.scale_factor()));
     for presentation in [
+        Presentation {
+            sidebar_width: Some(360),
+            ..GRID
+        },
+        Presentation {
+            sidebar_width: Some(200),
+            ..GRID
+        },
         LIST,
         Presentation {
             card_size: CardSize::Small,

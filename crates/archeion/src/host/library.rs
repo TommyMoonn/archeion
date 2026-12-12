@@ -124,19 +124,28 @@ pub(super) struct Watching {
     behind: bool,
 }
 
-/// The Books view the Library shows while it is being saved (SET-002).
-#[derive(Default)]
-pub(super) struct ViewChoice {
-    /// The latest choice, until it is saved or fails.
-    chosen: Option<BookView>,
-    /// A save is running; the latest choice is saved after it.
+/// One in-flight write per preference. Repeated input replaces the waiting
+/// choice, never the value currently being written.
+pub(super) struct Choice<T> {
+    chosen: Option<T>,
     saving: bool,
-    /// The latest choice could not be saved.
     unsaved: bool,
 }
 
-/// How the Library presents its books: the latest choice of view, else the
-/// saved one, at the saved card size.
+impl<T> Default for Choice<T> {
+    fn default() -> Self {
+        Self {
+            chosen: None,
+            saving: false,
+            unsaved: false,
+        }
+    }
+}
+
+pub(super) fn saving(services: &Services) -> bool {
+    services.books_view.saving || services.sidebar_width.saving
+}
+
 pub(super) fn presentation(services: &Services) -> Presentation {
     Presentation {
         view: services
@@ -146,57 +155,87 @@ pub(super) fn presentation(services: &Services) -> Presentation {
         card_size: services.preferences.books_card_size,
         show_continue_reading: services.preferences.show_continue_reading,
         unsaved: services.books_view.unsaved,
+        sidebar_width: services
+            .sidebar_width
+            .chosen
+            .unwrap_or(services.preferences.sidebar_width),
+        width_unsaved: services.sidebar_width.unsaved,
     }
 }
 
-/// Shows `view` at once and saves it. Saves run one at a time, so the
-/// latest choice is the one saved last.
 pub(super) fn choose_view(view: BookView, cx: &mut App) {
-    let Ok(services) = &mut cx.global_mut::<Host>().services else {
-        return;
-    };
-    services.books_view.chosen = Some(view);
-    services.books_view.unsaved = false;
-    publish_presentation(cx);
-    save_view(cx);
+    choose(
+        view,
+        |s| (&mut s.books_view, &mut s.preferences.books_view),
+        PreferenceChange::BooksView,
+        cx,
+    );
 }
 
-fn save_view(cx: &mut App) {
+pub(super) fn resize_sidebar(width: u16, cx: &mut App) {
+    choose(
+        Some(width),
+        |s| (&mut s.sidebar_width, &mut s.preferences.sidebar_width),
+        PreferenceChange::SidebarWidth,
+        cx,
+    );
+}
+
+type Field<T> = fn(&mut Services) -> (&mut Choice<T>, &mut T);
+
+fn choose<T: Copy + Eq + 'static>(
+    value: T,
+    field: Field<T>,
+    change: fn(T) -> PreferenceChange,
+    cx: &mut App,
+) {
     let Ok(services) = &mut cx.global_mut::<Host>().services else {
         return;
     };
-    if services.books_view.saving {
-        return;
-    }
-    let saved = services.preferences.books_view;
-    let Some(view) = services.books_view.chosen.filter(|&view| view != saved) else {
-        services.books_view.chosen = None;
+    let (choice, _) = field(services);
+    choice.chosen = Some(value);
+    choice.unsaved = false;
+    save(field, change, cx);
+    publish_presentation(cx);
+}
+
+fn save<T: Copy + Eq + 'static>(field: Field<T>, change: fn(T) -> PreferenceChange, cx: &mut App) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
         return;
     };
-    services.books_view.saving = true;
+    let (choice, saved) = field(services);
+    if choice.saving {
+        return;
+    }
+    let Some(value) = choice.chosen.filter(|v| v != saved) else {
+        choice.chosen = None;
+        return;
+    };
+    choice.saving = true;
     let store = Arc::clone(&services.store);
-    let save = cx.background_spawn(async move { store.update(PreferenceChange::BooksView(view)) });
+    let mutation = change(value);
+    let write = cx.background_spawn(async move { store.update(mutation) });
     cx.spawn(async move |cx| {
-        let result = save.await;
+        let result = write.await;
         cx.update(|cx| {
             let Ok(services) = &mut cx.global_mut::<Host>().services else {
                 return;
             };
-            let choice = &mut services.books_view;
+            let (choice, saved) = field(services);
             choice.saving = false;
             match result {
-                Ok(_) => services.preferences.books_view = view,
-                // The saved view returns, unless a later choice is waiting.
+                Ok(_) => *saved = value,
                 Err(error) => {
-                    eprintln!("Could not save the Library view: {error}");
-                    if choice.chosen == Some(view) {
+                    eprintln!("Could not save Library preference: {error}");
+                    if choice.chosen == Some(value) {
                         choice.chosen = None;
                         choice.unsaved = true;
                     }
                 }
             }
-            save_view(cx);
+            save(field, change, cx);
             publish_presentation(cx);
+            quit_if_settled(cx);
         });
     })
     .detach();
