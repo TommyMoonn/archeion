@@ -30,7 +30,7 @@ mod text;
 
 pub use continuation::ContinueBook;
 pub use folders::{FolderEntry, FolderIndex};
-pub use series::{SeriesEntry, SeriesIndex};
+pub use series::{SeriesEntry, SeriesIndex, SeriesTarget, SeriesVolume};
 
 #[cfg(test)]
 mod tests;
@@ -432,15 +432,6 @@ impl BookIndex {
         self.query_with_membership(
             query,
             |book| book.path.parent() == Some(folder),
-            |book| book.facts.favorite,
-        )
-    }
-
-    /// Books belonging to the same normalized source series, without inferring volume order.
-    pub fn query_series(&self, key: &str, query: &BookQuery) -> QueryResult {
-        self.query_with_membership(
-            query,
-            |book| !key.is_empty() && book.series_key == key,
             |book| book.facts.favorite,
         )
     }

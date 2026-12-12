@@ -1,4 +1,4 @@
-//! Series overview. Sequence inference and continuation belong to H.13.
+//! Series overview and detail composition; the domain owns volume decisions.
 use super::{
     Collection, Library, LibraryView,
     collection::{Layout, cover},
@@ -6,7 +6,7 @@ use super::{
 };
 use domain::{
     book_catalog::Reconciliation,
-    book_query::{BookFacts, BookIndex, SeriesIndex},
+    book_query::{BookFacts, BookIndex, SeriesEntry, SeriesIndex, SeriesTarget},
     preferences::{BookView, CardSize, SeriesSort},
 };
 use gpui::{
@@ -170,8 +170,6 @@ impl LibraryView {
             .name
             .clone();
         self.series_selected = Some((key, name));
-        self.series_detail_search
-            .update(cx, |search, cx| search.set_text("", window, cx));
         self.series_books = Scoped::default();
         self.navigate(Collection::SeriesDetail, cx);
         self.enter(route::Position::default());
@@ -213,6 +211,96 @@ impl LibraryView {
         .typography(TypeRole::Meta.style(), theme)
         .into_any_element()
     }
+    pub(super) fn render_series_continue(
+        &self,
+        entry: Option<&SeriesEntry>,
+        theme: &Theme,
+        window: &Window,
+    ) -> AnyElement {
+        let current = matches!(self.series_books.readiness(), Readiness::Ready(_));
+        let (reason, description) = match entry.map(|entry| &entry.continuation) {
+            _ if matches!(self.series_books.readiness(), Readiness::Failed(_)) => {
+                ("Could not load current series information.", None)
+            }
+            _ if !current => ("Series information is being updated.", None),
+            Some(SeriesTarget::Eligible(id)) => {
+                let title = self.shown_books().and_then(|books| {
+                    let entry = books.series_entry()?;
+                    let volume = entry.target_volume(id)?;
+                    Some(books.index.books()[volume.at].title.clone())
+                });
+                (
+                    "Reading is not available in the native Library yet.",
+                    title.map(|title| format!("Next to read: {title}")),
+                )
+            }
+            Some(SeriesTarget::Ambiguous) => (
+                "Volume order is uncertain. Inspect the volumes below.",
+                None,
+            ),
+            Some(SeriesTarget::Unavailable) => ("The continuation volume is unavailable.", None),
+            Some(SeriesTarget::NoTarget) => ("There are no unread or in-progress volumes.", None),
+            None => ("This series is unavailable.", None),
+        };
+        ui::icon_label_button(
+            Control {
+                id: "series-continue",
+                label: "Continue Series".into(),
+                description: None,
+                focus: &self.focus.series_continue,
+                availability: Availability::Blocked(reason),
+            },
+            ButtonVariant::Primary,
+            IconRole::Play,
+            theme,
+            &self.modality,
+            window,
+            |_, _| {},
+        )
+        .when_some(description, |button, description| {
+            button.aria_description(format!("{description}. {reason}"))
+        })
+        .debug_selector(|| "series-continue".into())
+        .flex_none()
+        .into_any_element()
+    }
+
+    pub(super) fn render_series_hints(entry: &SeriesEntry, theme: &Theme) -> Vec<AnyElement> {
+        [
+            ("Possible gaps", &entry.gap_hints),
+            ("Repeated volumes", &entry.repeated_hints),
+        ]
+        .into_iter()
+        .filter(|(_, hints)| !hints.is_empty())
+        .map(|(label, hints)| {
+            // Keep advisory text compact even for pathological metadata; the
+            // complete volume list remains available for inspection.
+            let mut copy = hints
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if hints.len() > 3 {
+                copy.push_str(&format!(" · {} more", hints.len() - 3));
+            }
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .typography(TypeRole::Meta.style(), theme)
+                .text_color(theme.colors.muted)
+                .child(
+                    ui::icon(IconRole::Warning, theme)
+                        .size(rems(14. / 16.))
+                        .text_color(theme.colors.accent),
+                )
+                .child(div().flex_1().min_w_0().child(format!("{label}: {copy}")))
+                .into_any_element()
+        })
+        .collect()
+    }
+
     pub(super) fn render_series_controls(
         &self,
         theme: &Theme,

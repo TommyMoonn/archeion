@@ -25,7 +25,7 @@ use domain::{
     book_catalog::{BookId, Reconciliation},
     book_query::{
         BookFacts, BookFilters, BookIndex, BookQuery, Collection as BookCollection, ContinueBook,
-        IndexedBook, Outcome, Presence, QueryResult,
+        IndexedBook, Outcome, Presence, QueryResult, SeriesEntry, SeriesIndex,
     },
     preferences::{BookSort, BookView, CardSize, FolderSort, FolderView, SeriesSort},
     reading_records::ReadingRecords,
@@ -260,6 +260,15 @@ pub(crate) struct Books {
     continuation: Result<Arc<[ContinueBook]>, Arc<io::Error>>,
     children: Option<Arc<folders::Folders>>,
     has_child_folders: bool,
+    series: Option<(Arc<SeriesIndex>, usize)>,
+}
+
+impl Books {
+    fn series_entry(&self) -> Option<&SeriesEntry> {
+        self.series
+            .as_ref()
+            .map(|(index, position)| &index.entries()[*position])
+    }
 }
 
 pub struct LibraryView {
@@ -289,8 +298,6 @@ pub struct LibraryView {
     series: series::ResultState,
     series_search: Entity<TextInput>,
     _series_search: Subscription,
-    series_detail_search: Entity<TextInput>,
-    _series_detail_search: Subscription,
     series_return_focus: Option<String>,
     series_selected: Option<(String, String)>,
     series_items: HashMap<String, series::Item>,
@@ -342,6 +349,7 @@ struct Focus {
     folders: FocusHandle,
     series_sort: FocusHandle,
     series_back: FocusHandle,
+    series_continue: FocusHandle,
     folder_sort: FocusHandle,
     folder_back: FocusHandle,
     switcher: FocusHandle,
@@ -381,6 +389,7 @@ impl LibraryView {
             folders: stop(),
             series_sort: stop(),
             series_back: stop(),
+            series_continue: stop(),
             folder_sort: stop(),
             folder_back: stop(),
             switcher: stop(),
@@ -463,27 +472,6 @@ impl LibraryView {
                 TextInputEvent::Cancelled | TextInputEvent::Submitted => {}
             },
         );
-        let series_detail_search = cx.new(|cx| {
-            TextInput::search(
-                "series-detail-search",
-                "Search this series",
-                "Clear series volume search",
-                modality,
-                cx,
-            )
-            .placeholder("Search this series")
-        });
-        let series_detail_subscription = cx.subscribe_in(
-            &series_detail_search,
-            window,
-            |view, search, event, window, cx| match event {
-                TextInputEvent::Changed => view.request_books(cx),
-                TextInputEvent::Cancelled if !search.read(cx).text().is_empty() => {
-                    search.update(cx, |search, cx| search.clear(window, cx));
-                }
-                TextInputEvent::Cancelled | TextInputEvent::Submitted => {}
-            },
-        );
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
                 view.cancel_resize(cx);
@@ -513,8 +501,6 @@ impl LibraryView {
             series: Scoped::default(),
             series_search,
             _series_search: series_subscription,
-            series_detail_search,
-            _series_detail_search: series_detail_subscription,
             series_return_focus: None,
             series_selected: None,
             series_items: HashMap::new(),
@@ -593,11 +579,6 @@ impl LibraryView {
                             search,
                             folder_search: self.folder_search.read(cx).text().to_owned(),
                             series_search: self.series_search.read(cx).text().to_owned(),
-                            series_detail_search: self
-                                .series_detail_search
-                                .read(cx)
-                                .text()
-                                .to_owned(),
                             series_selected: self.series_selected.clone(),
                             folders,
                             position,
@@ -627,9 +608,6 @@ impl LibraryView {
                 });
                 self.series_search.update(cx, |search, cx| {
                     search.set_text(&arrival.series_search, window, cx)
-                });
-                self.series_detail_search.update(cx, |search, cx| {
-                    search.set_text(&arrival.series_detail_search, window, cx)
                 });
                 self.enter(arrival.position);
                 self.books = Scoped::default();
@@ -753,7 +731,11 @@ impl LibraryView {
 
     /// Moves keyboard focus to the search field (Focus search, CMD-005).
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self.active_search().read(cx).focus_handle().clone();
+        let focus = if self.destination == Collection::SeriesDetail {
+            self.focus.series_back.clone()
+        } else {
+            self.active_search().read(cx).focus_handle().clone()
+        };
         window.focus(&focus, cx);
     }
 
@@ -768,7 +750,11 @@ impl LibraryView {
                 | Collection::SeriesDetail => BookCollection::Library,
                 Collection::Favorites => BookCollection::Favorites,
             },
-            text: self.active_search().read(cx).text().to_owned(),
+            text: if self.destination == Collection::SeriesDetail {
+                String::new()
+            } else {
+                self.active_search().read(cx).text().to_owned()
+            },
             filters: BookFilters::default(),
             sort: BookSort::Title,
         }
@@ -965,6 +951,23 @@ impl LibraryView {
                     Arc::new(BookIndex::of_snapshot(&snapshot, |_| BookFacts::default()))
                 })
                 .clone();
+            let detail = if let Some(key) = &series {
+                let series_index = index
+                    .series
+                    .get_or_init(|| {
+                        SeriesIndex::read(&books, &root, &index.retired)
+                            .map(Arc::new)
+                            .map_err(Arc::new)
+                    })
+                    .as_ref()
+                    .map_err(Arc::clone)?
+                    .clone();
+                series_index
+                    .position(key)
+                    .map(|position| (series_index, position))
+            } else {
+                None
+            };
             let result =
                 if query.collection == BookCollection::Favorites || query.filters.favorites_only {
                     let favorites = index
@@ -980,8 +983,14 @@ impl LibraryView {
                         .as_ref()
                         .map_err(Arc::clone)?;
                     books.query_with_favorites(&query, favorites)
-                } else if let Some(key) = &series {
-                    books.query_series(key, &query)
+                } else if series.is_some() {
+                    detail.as_ref().map_or_else(
+                        || QueryResult {
+                            books: Vec::new(),
+                            outcome: Outcome::Empty,
+                        },
+                        |(index, position)| index.entries()[*position].query(&books, &query.text),
+                    )
                 } else if let Some(folder) = &folder {
                     books.query_folder(folder, &query)
                 } else {
@@ -1033,6 +1042,7 @@ impl LibraryView {
                 continuation,
                 children,
                 has_child_folders,
+                series: detail,
             }))
         });
         match self.destination {
@@ -1602,6 +1612,12 @@ impl LibraryView {
             });
         let folder_mode = self.folder_overview();
         let series_mode = self.destination == Collection::Series;
+        let series_detail = self.destination == Collection::SeriesDetail;
+        let detail = if series_detail {
+            books.as_ref().and_then(|books| books.series_entry())
+        } else {
+            None
+        };
         let series = if series_mode {
             self.shown_series()
         } else {
@@ -1701,7 +1717,12 @@ impl LibraryView {
         {
             Some((
                 Tone::Warning,
-                "Favorites could not be refreshed. Rescan to try again.".into(),
+                if series_detail {
+                    "Series could not be refreshed. Return to Series to rescan."
+                } else {
+                    "Favorites could not be refreshed. Rescan to try again."
+                }
+                .into(),
             ))
         } else if series_mode
             && series.is_some()
@@ -1856,13 +1877,39 @@ impl LibraryView {
                     .id("library-heading")
                     .role(Role::Heading)
                     .aria_level(1)
-                    .aria_label(self.heading())
+                    .aria_label(detail.map_or_else(
+                        || self.heading(),
+                        |entry| SharedString::from(entry.name.clone()),
+                    ))
                     .truncate()
                     .mt(rems(2. / 16.))
                     .typography(DisplayRole::Compact.style(window_width), theme)
                     .text_color(c.text_strong)
-                    .child(self.heading()),
-            );
+                    .child(detail.map_or_else(
+                        || self.heading(),
+                        |entry| SharedString::from(entry.name.clone()),
+                    )),
+            )
+            .when(series_detail, |title| {
+                title.child(
+                    div()
+                        .id("series-detail-summary")
+                        .typography(TypeRole::Meta.style(), theme)
+                        .text_color(c.muted)
+                        .min_h(rems(20. / 16.))
+                        .when_some(detail, |summary, entry| {
+                            let volumes = if entry.volumes == 1 {
+                                "1 volume".into()
+                            } else {
+                                format!("{} volumes", entry.volumes)
+                            };
+                            summary.child(gpui::text!(
+                                id = "series-detail-summary-text",
+                                format!("{volumes} · {}", entry.status_label())
+                            ))
+                        }),
+                )
+            });
         let header = div()
             .id("library-header")
             .debug_selector(|| "library-header".into())
@@ -1880,7 +1927,11 @@ impl LibraryView {
                     .when(stacked, |row| row.flex_col().gap_3())
                     .when(!stacked, |row| row.items_end().gap(HEADER_GAP))
                     .child(title)
-                    .child(actions),
+                    .child(if series_detail {
+                        self.render_series_continue(detail, theme, window)
+                    } else {
+                        actions.into_any_element()
+                    }),
             )
             .child(ui::loading(
                 ui::status_line(
@@ -1894,51 +1945,65 @@ impl LibraryView {
                 theme,
                 m,
             ))
-            .child(
-                // The count's slot keeps its place before the result is
-                // ready and while a query is pending; it changes only with
-                // the books it counts (STATE-008, STATE-027).
-                div()
-                    .id("library-controls")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .min_h(CONTROL_ROW)
-                    .border_b(ui::layout::BORDER)
-                    .border_color(c.divider)
+            .when(!series_detail, |header| {
+                header.child(
+                    // The count's slot keeps its place before the result is
+                    // ready and while a query is pending; it changes only with
+                    // the books it counts (STATE-008, STATE-027).
+                    div()
+                        .id("library-controls")
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .min_h(CONTROL_ROW)
+                        .border_b(ui::layout::BORDER)
+                        .border_color(c.divider)
+                        .child(
+                            div()
+                                .id("library-count")
+                                .debug_selector(|| "library-count".into())
+                                .role(Role::Status)
+                                .a11y_synthetic_children(|tree| {
+                                    tree.parent_node().set_live(Live::Polite)
+                                })
+                                .typography(TypeRole::Meta.style(), theme)
+                                .text_color(c.muted)
+                                .when_some(count, |slot, count| {
+                                    if previous_search {
+                                        let label = if folder_mode {
+                                            "previous results"
+                                        } else {
+                                            "previous search"
+                                        };
+                                        slot.aria_label(format!("{count} shown from {label}"))
+                                            .child(format!("{count} · {label}"))
+                                    } else {
+                                        slot.aria_label(format!("{count} shown")).child(count)
+                                    }
+                                }),
+                        )
+                        .child(if series_mode {
+                            self.render_series_controls(theme, window, cx)
+                        } else if folder_mode {
+                            self.render_folder_controls(theme, window, cx)
+                        } else {
+                            self.render_display(theme, window)
+                        }),
+                )
+            })
+            .when(series_detail, |header| {
+                header
                     .child(
                         div()
-                            .id("library-count")
-                            .debug_selector(|| "library-count".into())
-                            .role(Role::Status)
-                            .a11y_synthetic_children(|tree| {
-                                tree.parent_node().set_live(Live::Polite)
-                            })
-                            .typography(TypeRole::Meta.style(), theme)
-                            .text_color(c.muted)
-                            .when_some(count, |slot, count| {
-                                if previous_search {
-                                    let label = if folder_mode {
-                                        "previous results"
-                                    } else {
-                                        "previous search"
-                                    };
-                                    slot.aria_label(format!("{count} shown from {label}"))
-                                        .child(format!("{count} · {label}"))
-                                } else {
-                                    slot.aria_label(format!("{count} shown")).child(count)
-                                }
-                            }),
+                            .border_b(ui::layout::BORDER)
+                            .border_color(c.divider)
+                            .pb_2(),
                     )
-                    .child(if series_mode {
-                        self.render_series_controls(theme, window, cx)
-                    } else if folder_mode {
-                        self.render_folder_controls(theme, window, cx)
-                    } else {
-                        self.render_display(theme, window)
-                    }),
-            );
+                    .when_some(detail, |header, detail| {
+                        header.children(Self::render_series_hints(detail, theme))
+                    })
+            });
         let children = books
             .as_ref()
             .and_then(|books| books.children.clone())
@@ -1969,7 +2034,7 @@ impl LibraryView {
                 .values()
                 .any(|item| item.focus.is_focused(window))
             {
-                window.focus(&self.active_search().read(cx).focus_handle().clone(), cx);
+                self.focus_search(window, cx);
             }
             self.items.clear();
             self.continuation_items.clear();
@@ -2105,7 +2170,7 @@ impl LibraryView {
                 .values()
                 .any(|item| item.focus.is_focused(window))
             {
-                window.focus(&self.active_search().read(cx).focus_handle().clone(), cx);
+                self.focus_search(window, cx);
             }
             self.continuation_items.clear();
             self.anchor = None;
@@ -2115,6 +2180,12 @@ impl LibraryView {
             && current.value.result.outcome != Outcome::Found
         {
             self.restore = None;
+        }
+        if self.destination == Collection::SeriesDetail
+            && let Readiness::Ready(current) = self.current_result().readiness()
+        {
+            let result = current.value.clone();
+            self.selected.retain(|id| result.positions.contains_key(id));
         }
         let m = &self.modality;
         let region = div()
@@ -2157,15 +2228,25 @@ impl LibraryView {
         };
         let library = presented.library.clone();
         let name = presented.archive.name.clone();
-        if self.destination == Collection::Favorites
-            && books.is_none()
+        if matches!(
+            self.destination,
+            Collection::Favorites | Collection::SeriesDetail
+        ) && books.is_none()
             && matches!(self.current_result().readiness(), Readiness::Failed(_))
         {
             return region
                 .child(
                     ui::page_failure_state(
-                        "favorites-failure",
-                        "Could not load favorites",
+                        if self.destination == Collection::SeriesDetail {
+                            "series-detail-failure"
+                        } else {
+                            "favorites-failure"
+                        },
+                        if self.destination == Collection::SeriesDetail {
+                            "Could not load series volumes"
+                        } else {
+                            "Could not load favorites"
+                        },
                         Some("Rescan the archive to try again.".into()),
                         Vec::new(),
                         theme,
@@ -2229,7 +2310,7 @@ impl LibraryView {
                 ).debug_selector(|| "library-no-favorites".into())),
                 Outcome::Empty => region.child(ui::page_empty_state(
                     "library-empty",
-                    if self.destination == Collection::SeriesDetail { "No volumes in this series" } else if self.destination == Collection::Folders {
+                    if self.destination == Collection::SeriesDetail { "Series not found" } else if self.destination == Collection::Folders {
                         "This folder is empty"
                     } else {
                         "No books in this archive"

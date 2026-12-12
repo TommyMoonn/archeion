@@ -1,19 +1,114 @@
 //! Series overview projection of accepted source metadata and authored reading records.
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use super::{
-    BookFacts, BookIndex, IndexedBook, Presence,
+    BookFacts, BookIndex, IndexedBook, Outcome, Presence, QueryResult, Search,
     text::{series_key, sort_key},
 };
 use crate::{
+    book_catalog::BookId,
     preferences::{BookSort, SeriesSort},
     reading_records::{ReadingRecords, ReadingStatus},
 };
+
+/// A decimal volume number, compared exactly rather than rounding distinct labels together.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct Number {
+    digits: usize,
+    whole: String,
+    fraction: String,
+}
+
+impl Number {
+    fn parse(label: &str) -> Option<Self> {
+        let number = ["volume", "vol", "book"]
+            .into_iter()
+            .find_map(|prefix| label.strip_prefix(prefix))
+            .map_or(label, |tail| {
+                tail.strip_prefix('.').unwrap_or(tail).trim_start()
+            });
+        let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+        if whole.is_empty()
+            || !whole.bytes().all(|byte| byte.is_ascii_digit())
+            || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+            || (number.contains('.') && fraction.is_empty())
+        {
+            return None;
+        }
+        let whole = whole.trim_start_matches('0');
+        let whole = if whole.is_empty() { "0" } else { whole };
+        Some(Self {
+            digits: whole.len(),
+            whole: whole.into(),
+            fraction: fraction.trim_end_matches('0').into(),
+        })
+    }
+
+    fn integer(&self) -> Option<u64> {
+        if self.fraction.is_empty() {
+            self.whole.parse().ok()
+        } else {
+            None
+        }
+    }
+
+    fn label(&self) -> String {
+        if self.fraction.is_empty() {
+            self.whole.clone()
+        } else {
+            format!("{}.{}", self.whole, self.fraction)
+        }
+    }
+}
+
+/// The outcome is tied to a real catalog identity; callers must revalidate it
+/// against their current snapshot before starting a Reader session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SeriesTarget {
+    Eligible(BookId),
+    Ambiguous,
+    Unavailable,
+    NoTarget,
+}
+
+#[derive(Debug)]
+pub struct SeriesVolume {
+    pub at: usize,
+    pub id: BookId,
+    pub status: ReadingStatus,
+    presence: Presence,
+    last_opened: Option<u64>,
+    label: String,
+    number: Option<Number>,
+}
+
+impl SeriesVolume {
+    fn new(at: usize, book: &IndexedBook, facts: BookFacts) -> Self {
+        let label = series_key(book.metadata.volume.as_deref().unwrap_or_default());
+        Self {
+            at,
+            id: book.id.clone(),
+            status: facts.status,
+            presence: book.presence,
+            last_opened: facts.last_opened_at_ms,
+            number: Number::parse(&label),
+            label,
+        }
+    }
+
+    fn target(&self) -> SeriesTarget {
+        if self.presence == Presence::Available {
+            SeriesTarget::Eligible(self.id.clone())
+        } else {
+            SeriesTarget::Unavailable
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct SeriesEntry {
@@ -26,9 +121,172 @@ pub struct SeriesEntry {
     /// A real catalog position, not a synthetic volume identity.
     pub representative: usize,
     title_key: Box<[u8]>,
+    members: Vec<SeriesVolume>,
+    by_position: HashMap<usize, usize>,
+    by_id: HashMap<BookId, usize>,
+    pub repeated_hints: Vec<String>,
+    pub gap_hints: Vec<String>,
+    pub continuation: SeriesTarget,
 }
 
 impl SeriesEntry {
+    /// Natural series order is authoritative even when filtering by search text.
+    pub fn query(&self, books: &BookIndex, text: &str) -> QueryResult {
+        let search = Search::new(text);
+        let books: Vec<_> = self
+            .members
+            .iter()
+            .filter(|volume| {
+                search
+                    .as_ref()
+                    .is_none_or(|search| search.score(&books.books()[volume.at]).is_some())
+            })
+            .map(|volume| volume.at)
+            .collect();
+        let outcome = if books.is_empty() {
+            Outcome::NoSearchMatches
+        } else {
+            Outcome::Found
+        };
+        QueryResult { books, outcome }
+    }
+
+    pub fn volume(&self, at: usize) -> Option<&SeriesVolume> {
+        self.by_position
+            .get(&at)
+            .map(|&position| &self.members[position])
+    }
+
+    pub fn target_volume(&self, id: &BookId) -> Option<&SeriesVolume> {
+        self.by_id.get(id).map(|&position| &self.members[position])
+    }
+
+    /// Resolve the next known volume only after completion. Repeated current
+    /// or next numbers are ambiguous; do not skip a missing source.
+    /// The supplied status is the Reader's current authored status, which may
+    /// be newer than the snapshot's reading record.
+    pub fn next_volume(&self, current: &BookId, status: ReadingStatus) -> SeriesTarget {
+        if status != ReadingStatus::Completed {
+            return SeriesTarget::NoTarget;
+        }
+        let Some(&position) = self.by_id.get(current) else {
+            return SeriesTarget::NoTarget;
+        };
+        let current = &self.members[position];
+        if current.presence != Presence::Available {
+            return SeriesTarget::Unavailable;
+        }
+        let Some(number) = current.number.as_ref() else {
+            return SeriesTarget::Ambiguous;
+        };
+        if !self.unique_number(position) {
+            return SeriesTarget::Ambiguous;
+        }
+        let Some(next) = self.members.get(position + 1) else {
+            return SeriesTarget::NoTarget;
+        };
+        let Some(next_number) = next.number.as_ref() else {
+            return SeriesTarget::Ambiguous;
+        };
+        if next_number <= number || !self.unique_number(position + 1) {
+            return SeriesTarget::Ambiguous;
+        }
+        next.target()
+    }
+
+    fn unique_number(&self, position: usize) -> bool {
+        let number = &self.members[position].number;
+        number.is_some()
+            && position
+                .checked_sub(1)
+                .is_none_or(|before| &self.members[before].number != number)
+            && self
+                .members
+                .get(position + 1)
+                .is_none_or(|after| &after.number != number)
+    }
+
+    fn finish(&mut self, books: &BookIndex) {
+        self.members.sort_unstable_by(|a, b| {
+            match (&a.number, &b.number) {
+                (Some(a), Some(b)) => a.cmp(b),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| {
+                books.books()[a.at]
+                    .title_key
+                    .cmp(&books.books()[b.at].title_key)
+            })
+            .then_with(|| {
+                books.books()[a.at]
+                    .path_key
+                    .cmp(&books.books()[b.at].path_key)
+            })
+            .then_with(|| books.books()[a.at].title.cmp(&books.books()[b.at].title))
+            .then_with(|| books.books()[a.at].path.cmp(&books.books()[b.at].path))
+            .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+        });
+        let mut numbers = BTreeMap::<&Number, usize>::new();
+        let mut labels = BTreeMap::<&str, usize>::new();
+        let mut current: Option<&SeriesVolume> = None;
+        let mut first_unread = None;
+        for (position, volume) in self.members.iter().enumerate() {
+            self.by_position.insert(volume.at, position);
+            self.by_id.insert(volume.id.clone(), position);
+            if let Some(number) = &volume.number {
+                *numbers.entry(number).or_default() += 1;
+            } else if !volume.label.is_empty() {
+                *labels.entry(&volume.label).or_default() += 1;
+            }
+            match volume.status {
+                ReadingStatus::InProgress(_)
+                    if current.is_none_or(|old| volume.last_opened > old.last_opened) =>
+                {
+                    current = Some(volume)
+                }
+                ReadingStatus::Unread if first_unread.is_none() => first_unread = Some(position),
+                _ => {}
+            }
+        }
+        self.continuation = if let Some(current) = current {
+            current.target()
+        } else if let Some(position) = first_unread {
+            if self.unique_number(position) {
+                self.members[position].target()
+            } else {
+                SeriesTarget::Ambiguous
+            }
+        } else {
+            SeriesTarget::NoTarget
+        };
+        self.repeated_hints = numbers
+            .iter()
+            .filter(|(_, count)| **count > 1)
+            .map(|(number, count)| format!("Volume {} appears {count} times", number.label()))
+            .chain(
+                labels
+                    .iter()
+                    .filter(|(_, count)| **count > 1)
+                    .map(|(label, count)| format!("\"{label}\" appears {count} times")),
+            )
+            .collect();
+        let mut previous = None;
+        for number in numbers.keys().filter_map(|number| number.integer()) {
+            if let Some(old) = previous {
+                let gap = number - old;
+                // Match the legacy's small advisory gaps, not inferred missing files.
+                if (2..=11).contains(&gap) {
+                    self.gap_hints.extend(
+                        (old + 1..number).map(|missing| format!("Volume {missing} may be missing")),
+                    );
+                }
+            }
+            previous = Some(number);
+        }
+    }
+
     pub fn status_label(&self) -> String {
         if self.completed == self.volumes {
             return "Series complete".into();
@@ -50,6 +308,7 @@ impl SeriesEntry {
 #[derive(Debug, Default)]
 pub struct SeriesIndex {
     entries: Vec<SeriesEntry>,
+    by_key: HashMap<String, usize>,
 }
 
 impl SeriesIndex {
@@ -77,10 +336,17 @@ impl SeriesIndex {
                         latest_opened: None,
                         representative: at,
                         title_key: sort_key(name),
+                        members: Vec::new(),
+                        by_position: HashMap::new(),
+                        by_id: HashMap::new(),
+                        repeated_hints: Vec::new(),
+                        gap_hints: Vec::new(),
+                        continuation: SeriesTarget::NoTarget,
                     },
                     at,
                 )
             });
+            entry.members.push(SeriesVolume::new(at, book, facts));
             entry.volumes += 1;
             match facts.status {
                 ReadingStatus::Completed => entry.completed += 1,
@@ -89,7 +355,7 @@ impl SeriesIndex {
             }
             entry.latest_opened = entry.latest_opened.max(facts.last_opened_at_ms);
             // Prefer a present source for the cover. Within that class use stable
-            // catalog identity ordering; H.13 owns actual volume sequencing.
+            // catalog identity ordering, independent of volume sequencing.
             let old = &books.books()[entry.representative];
             if (book.presence != Presence::Available)
                 .cmp(&(old.presence != Presence::Available))
@@ -110,7 +376,19 @@ impl SeriesIndex {
                 .cmp(&b.title_key)
                 .then_with(|| a.key.cmp(&b.key))
         });
-        Ok(Self { entries })
+        for entry in &mut entries {
+            entry.finish(books);
+        }
+        let by_key = entries
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| (entry.key.clone(), at))
+            .collect();
+        Ok(Self { entries, by_key })
+    }
+
+    pub fn position(&self, key: &str) -> Option<usize> {
+        self.by_key.get(key).copied()
     }
 
     pub fn entries(&self) -> &[SeriesEntry] {

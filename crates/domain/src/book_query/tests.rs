@@ -769,7 +769,7 @@ fn series_overview_groups_metadata_and_sorts_reading_facts() {
     assert_eq!((group.volumes, group.completed, group.started), (2, 1, 1));
     assert_eq!(group.status_label(), "1 in progress · 1 complete");
     assert_eq!(group.latest_opened, Some(20));
-    let members = index.query_series(&group.key, &query(""));
+    let members = group.query(&index, "");
     assert_eq!(members.books.len(), 2);
     assert!(
         members
@@ -778,4 +778,146 @@ fn series_overview_groups_metadata_and_sorts_reading_facts() {
             .all(|&at| index.books()[at].metadata.volume.as_deref() == Some("Special"))
     );
     assert!(series.query("not a series", SeriesSort::Title).is_empty());
+}
+
+/// Natural display order does not invent sequence numbers for text or missing labels.
+#[test]
+fn series_volume_order_and_advisory_hints() {
+    let rows = [
+        (1, Some("10"), "A tenth"),
+        (2, Some("Vol. 02"), "Z second"),
+        (3, Some("1.5"), "Fraction"),
+        (4, Some("1"), "First"),
+        (5, Some("Book 2.0"), "A second"),
+        (6, Some("Special"), "Special 10"),
+        (7, Some(" special "), "Special 2"),
+        (8, None, "Unknown"),
+        (9, Some("４"), "Fourth"),
+    ];
+    let index = BookIndex::new(rows.into_iter().map(|(n, label, title)| {
+        let mut book = book(n, &format!("{n}.epub"), Some(title), None);
+        book.metadata.series = Some("Saga".into());
+        book.metadata.volume = label.map(str::to_owned);
+        book
+    }));
+    let series = SeriesIndex::new(&index, |book| Ok(book.facts)).unwrap();
+    let entry = &series.entries()[0];
+    let order = entry
+        .query(&index, "")
+        .books
+        .into_iter()
+        .map(|at| index.books()[at].id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(order, [4, 3, 5, 2, 9, 1, 7, 6, 8].map(id));
+    assert!(
+        entry
+            .repeated_hints
+            .iter()
+            .any(|hint| hint == "Volume 2 appears 2 times")
+    );
+    assert!(
+        entry
+            .repeated_hints
+            .iter()
+            .any(|hint| hint == "\"special\" appears 2 times")
+    );
+    assert!(
+        entry
+            .gap_hints
+            .iter()
+            .any(|hint| hint == "Volume 3 may be missing")
+    );
+    assert_eq!(entry.continuation, SeriesTarget::Eligible(id(4)));
+    assert_eq!(
+        entry.next_volume(&id(4), ReadingStatus::Completed),
+        SeriesTarget::Eligible(id(3))
+    );
+    assert_eq!(
+        entry.next_volume(&id(3), ReadingStatus::Completed),
+        SeriesTarget::Ambiguous
+    );
+    assert_eq!(
+        entry.next_volume(&id(2), ReadingStatus::Completed),
+        SeriesTarget::Ambiguous
+    );
+    assert_eq!(
+        entry.next_volume(&id(6), ReadingStatus::Completed),
+        SeriesTarget::Ambiguous
+    );
+    assert_eq!(
+        entry.next_volume(&id(4), ReadingStatus::Unread),
+        SeriesTarget::NoTarget
+    );
+    assert_eq!(index.books()[1].metadata.volume.as_deref(), Some("Vol. 02"));
+}
+
+/// Continuation uses actual reading state and does not skip unavailable or ambiguous targets.
+#[test]
+fn series_volume_continuation_respects_reading_state_and_availability() {
+    let started = ReadingStatus::InProgress(BookProgress::try_from(2500).unwrap());
+    let make = |n, label: Option<&str>, status, presence, opened| {
+        let mut book = book(n, &format!("{n}.epub"), Some("Volume"), None);
+        book.metadata.series = Some("Saga".into());
+        book.metadata.volume = label.map(str::to_owned);
+        book.facts.status = status;
+        book.facts.last_opened_at_ms = opened;
+        book.presence = presence;
+        book
+    };
+    let index = BookIndex::new([
+        make(
+            1,
+            Some("1"),
+            ReadingStatus::Unread,
+            Presence::Available,
+            Some(100),
+        ),
+        make(2, Some("2"), started, Presence::Available, Some(20)),
+        make(3, Some("3"), started, Presence::Missing, Some(30)),
+        make(
+            4,
+            Some("4"),
+            ReadingStatus::Unread,
+            Presence::Available,
+            None,
+        ),
+    ]);
+    let series = SeriesIndex::new(&index, |book| Ok(book.facts)).unwrap();
+    let entry = &series.entries()[0];
+    assert_eq!(entry.continuation, SeriesTarget::Unavailable);
+    assert_eq!(
+        entry.next_volume(&id(2), ReadingStatus::Completed),
+        SeriesTarget::Unavailable
+    );
+    let series = SeriesIndex::new(&index, |book| {
+        let mut facts = book.facts;
+        if book.id == id(3) {
+            facts.status = ReadingStatus::Unread;
+        }
+        Ok(facts)
+    })
+    .unwrap();
+    assert_eq!(
+        series.entries()[0].continuation,
+        SeriesTarget::Eligible(id(2))
+    );
+    let index = BookIndex::new([
+        make(
+            1,
+            Some("1"),
+            ReadingStatus::Completed,
+            Presence::Available,
+            None,
+        ),
+        make(
+            2,
+            Some("Vol. 01"),
+            ReadingStatus::Unread,
+            Presence::Available,
+            None,
+        ),
+        make(3, None, ReadingStatus::Unread, Presence::Available, None),
+    ]);
+    let series = SeriesIndex::new(&index, |book| Ok(book.facts)).unwrap();
+    assert_eq!(series.entries()[0].continuation, SeriesTarget::Ambiguous);
 }

@@ -90,8 +90,6 @@ impl LibraryView {
     pub(super) fn active_search(&self) -> &gpui::Entity<ui::TextInput> {
         if self.destination == super::Collection::Series {
             &self.series_search
-        } else if self.destination == super::Collection::SeriesDetail {
-            &self.series_detail_search
         } else if self.folder_overview() {
             &self.folder_search
         } else {

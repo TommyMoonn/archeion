@@ -11,8 +11,9 @@
 use std::{ops::Range, sync::Arc};
 
 use domain::{
-    book_query::{ContinueBook, IndexedBook, Presence, local_date},
+    book_query::{ContinueBook, IndexedBook, Presence, SeriesTarget, SeriesVolume, local_date},
     preferences::{BookView, CardSize, FolderView},
+    reading_records::ReadingStatus,
 };
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit,
@@ -389,7 +390,7 @@ impl LibraryView {
             keep
         });
         if stranded {
-            window.focus(&self.active_search().read(cx).focus_handle().clone(), cx);
+            self.focus_search(window, cx);
         }
         if entries.is_empty() {
             return None;
@@ -587,6 +588,13 @@ impl LibraryView {
             theme.density,
             rem,
         );
+        let series_detail = self.destination == super::Collection::SeriesDetail;
+        if series_detail {
+            layout.mode = BookView::List;
+            layout.columns = 1;
+            layout.item = size(content_width, reference(106., rem));
+            layout.gap = size(Pixels::ZERO, reference(8., rem));
+        }
         let continuation = if self.show_continuation() {
             books.continuation.as_deref().unwrap_or_default()
         } else {
@@ -782,7 +790,11 @@ impl LibraryView {
         let list = div()
             .id("library-list")
             .role(Role::List)
-            .aria_label("Books")
+            .aria_label(if series_detail {
+                "Series volumes"
+            } else {
+                "Books"
+            })
             .absolute()
             .inset_0()
             .child(block)
@@ -790,7 +802,7 @@ impl LibraryView {
             // to the first virtual block shifted every row when overscan
             // crossed from row zero to row one.
             .when(
-                layout.mode == BookView::List && drawn.start == 0,
+                layout.mode == BookView::List && drawn.start == 0 && !series_detail,
                 |content| {
                     content.child(
                         div()
@@ -828,9 +840,24 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let book = &books.index.books()[books.result.books[position]];
-        let item = match layout.mode {
-            BookView::Grid => self.card(position, book, layout, theme, window, cx),
-            BookView::List => self.row(position, book, layout, window_width, theme, window, cx),
+        let item = if let Some((entry, volume)) = books.series_entry().and_then(|entry| {
+            entry
+                .volume(books.result.books[position])
+                .map(|volume| (entry, volume))
+        }) {
+            let marker = match &entry.continuation {
+                SeriesTarget::Eligible(id) if id == &volume.id => Some(match volume.status {
+                    ReadingStatus::InProgress(_) => "Current volume",
+                    _ => "First unread",
+                }),
+                _ => None,
+            };
+            self.volume_row(position, book, volume, marker, layout, theme, window, cx)
+        } else {
+            match layout.mode {
+                BookView::Grid => self.card(position, book, layout, theme, window, cx),
+                BookView::List => self.row(position, book, layout, window_width, theme, window, cx),
+            }
         };
         div()
             .id(SharedString::from(format!("book:{}", book.id.as_str())))
@@ -1012,6 +1039,142 @@ impl LibraryView {
                 .child(title)
                 .child(meta),
         )
+        .into_any_element()
+    }
+
+    /// Series detail uses the reference's compact volume row, but shares
+    /// catalog identity, focus, covers and virtualization with Books.
+    #[allow(clippy::too_many_arguments)]
+    fn volume_row(
+        &mut self,
+        position: usize,
+        book: &IndexedBook,
+        volume: &SeriesVolume,
+        marker: Option<&'static str>,
+        layout: &Layout,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = &theme.colors;
+        let rem = window.rem_size();
+        let shown = self.covers.show(book);
+        let selected = self.selected.contains(&book.id);
+        let item = self.item(book, cx);
+        let title_style = TypeStyle {
+            weight: FontWeight::SEMIBOLD,
+            ..TypeRole::Body.style()
+        };
+        let label = book
+            .metadata
+            .volume
+            .as_deref()
+            .filter(|label| !label.trim().is_empty())
+            .unwrap_or("Volume unknown");
+        let status = match volume.status {
+            ReadingStatus::Unread => "Unread".to_owned(),
+            ReadingStatus::InProgress(progress) => {
+                format!("{:.1}% read", f32::from(progress.basis_points()) / 100.)
+            }
+            ReadingStatus::Completed => "Completed".to_owned(),
+        };
+        let description = [
+            Some(label.to_owned()),
+            book.author.clone(),
+            Some(status.clone()),
+            marker.map(str::to_owned),
+            flag(book.presence).map(str::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(". ");
+        let mut clipped = Vec::new();
+        if item.title.clips(&book.title, title_style, theme, window) {
+            clipped.push(book.title.clone().into());
+        }
+        let cover_width = reference(
+            if layout.item.width < reference(420., rem) {
+                46.
+            } else {
+                54.
+            },
+            rem,
+        );
+        ui::collection_item(
+            Control {
+                id: "book",
+                label: book.title.clone().into(),
+                description: None,
+                focus: &item.focus,
+                availability: Availability::Available,
+            },
+            Some(description.into()),
+            selected,
+            clipped,
+            ui::layout::radius::CONTROL.to_pixels(rem),
+            theme,
+            &self.modality,
+            window,
+        )
+        .debug_selector(move || format!("book-{position}"))
+        .flex()
+        .items_center()
+        .gap(reference(15., rem))
+        .w(layout.item.width)
+        .h(layout.item.height)
+        .px(reference(14., rem))
+        .rounded(ui::layout::radius::MENU)
+        .border(ui::layout::BORDER)
+        .border_color(c.line)
+        .bg(c.panel)
+        .hover(|row| row.bg(c.hover))
+        .when(selected, |row| row.bg(c.accent_soft))
+        .child(cover(
+            shown,
+            size(cover_width, cover_width * 1.5),
+            ui::layout::radius::SMALL,
+            reference(18., rem),
+            None,
+            false,
+            theme,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(reference(3., rem))
+                .child(
+                    div()
+                        .truncate()
+                        .typography(TypeRole::Caption.style(), theme)
+                        .text_color(c.muted)
+                        .child(marker.map_or_else(
+                            || label.to_owned(),
+                            |marker| format!("{label} · {marker}"),
+                        )),
+                )
+                .child(
+                    item.title.track(
+                        div()
+                            .truncate()
+                            .typography(title_style, theme)
+                            .text_color(c.text_strong)
+                            .child(book.title.clone()),
+                    ),
+                )
+                .child(self.meta_line(book, &item.detail, theme))
+                .child(
+                    div()
+                        .truncate()
+                        .typography(TypeRole::Meta.style(), theme)
+                        .text_color(c.muted)
+                        .child(status),
+                ),
+        )
+        .when(selected, |row| row.child(ui::selection_mark(true, theme)))
         .into_any_element()
     }
 

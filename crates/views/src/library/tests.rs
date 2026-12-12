@@ -2328,9 +2328,16 @@ fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppCont
         .unwrap();
     assert_count(&mut input, "1 series shown");
     click(&mut input, "series:star saga");
-    assert_count(&mut input, "2 books shown");
+    input.run_until_parked();
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
     assert!(tree.contains("All series"));
+    assert!(tree.contains("2 volumes · 1 complete · 1 unread"));
+    assert!(tree.contains("Continue Series"));
+    assert!(tree.contains("Completed"));
+    assert!(tree.contains("Unread"));
+    assert!(input.debug_bounds("book-0").is_some());
+    assert!(input.debug_bounds("book-1").is_some());
+    assert!(input.debug_bounds("library-search").is_none());
     click(&mut input, "series-back");
     assert_count(&mut input, "1 series shown");
     click(&mut input, "nav-library");
