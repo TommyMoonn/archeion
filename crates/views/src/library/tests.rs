@@ -2068,3 +2068,82 @@ fn folders_show_real_topology_and_keep_their_search_separate_from_books(cx: &mut
     crate::tests::press(&mut input, "escape");
     assert_count(&mut input, "3 folders shown");
 }
+
+/// Folder activation uses the direct book collection. A hidden descendant
+/// can be reached with keyboard disclosure and a removed route falls back
+/// to the closest existing parent, not a stale or unrelated collection.
+#[gpui::test]
+fn nested_folders_follow_the_real_hierarchy_and_repair_a_removed_route(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "Fiction/direct.epub", Some("original.epub"));
+    add(
+        &archive.root,
+        "Fiction/Volume One/story.epub",
+        Some("other-publication.epub"),
+    );
+    add(&archive.root, "Fictional/other.epub", Some("original.epub"));
+    fs::create_dir_all(archive.root.join("Fiction/Volume One/Empty")).unwrap();
+    let (window, mut input) = library(
+        cx,
+        Some((archive.clone(), Library::Ready(reconcile(&archive.root)))),
+    );
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    input.run_until_parked();
+    assert!(input.debug_bounds("tree:Fiction/Volume One").is_none());
+
+    // The integrated chevron expands and collapses without activating the
+    // folder or changing the current collection.
+    click(&mut input, "tree-disclosure:Fiction");
+    assert!(input.debug_bounds("tree:Fiction/Volume One").is_some());
+    assert_count(&mut input, "3 books shown");
+    click(&mut input, "tree-disclosure:Fiction");
+    assert!(input.debug_bounds("tree:Fiction/Volume One").is_none());
+    assert_count(&mut input, "3 books shown");
+
+    click(&mut input, "nav-folders");
+    assert_count(&mut input, "4 folders shown");
+    click(&mut input, "folder:Fiction/Volume One");
+    assert_count(&mut input, "1 book shown");
+    assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    assert!(input.debug_bounds("tree:Fiction/Volume One").is_some());
+
+    click(&mut input, "tree:Fiction/Volume One");
+    crate::tests::press(&mut input, "right");
+    assert!(
+        input
+            .debug_bounds("tree:Fiction/Volume One/Empty")
+            .is_some()
+    );
+    crate::tests::press(&mut input, "right enter");
+    assert_count(&mut input, "0 books shown");
+    assert!(input.debug_bounds("library-empty").is_some());
+
+    fs::remove_dir(archive.root.join("Fiction/Volume One/Empty")).unwrap();
+    let next = reconcile(&archive.root);
+    window
+        .update(&mut input, |host, window, cx| {
+            host.set_archive(
+                Some((archive.clone(), Library::Ready(next))),
+                Freshness::Current,
+                window,
+                cx,
+            );
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_count(&mut input, "1 book shown");
+    assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
+    assert!(
+        input
+            .debug_bounds("tree:Fiction/Volume One/Empty")
+            .is_none()
+    );
+
+    click(&mut input, "folder-back");
+    assert_count(&mut input, "1 book shown");
+    assert_eq!(titles_shown(window, &mut input), ["Original"]);
+    click(&mut input, "folder-back");
+    assert_count(&mut input, "3 folders shown");
+}

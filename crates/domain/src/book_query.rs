@@ -414,7 +414,7 @@ impl BookIndex {
     /// them; with it, relevance does and the sort orders equally relevant
     /// books (LIB-009).
     pub fn query(&self, query: &BookQuery) -> QueryResult {
-        self.query_with_membership(query, |book| book.facts.favorite)
+        self.query_with_membership(query, None, |book| book.facts.favorite)
     }
 
     /// Queries with favorite membership resolved separately from the catalog.
@@ -424,19 +424,28 @@ impl BookIndex {
         query: &BookQuery,
         favorites: &HashSet<BookId>,
     ) -> QueryResult {
-        self.query_with_membership(query, |book| favorites.contains(&book.id))
+        self.query_with_membership(query, None, |book| favorites.contains(&book.id))
+    }
+
+    /// A folder's direct books, with the same search and ordering as Books.
+    pub fn query_folder(&self, folder: &Path, query: &BookQuery) -> QueryResult {
+        self.query_with_membership(query, Some(folder), |book| book.facts.favorite)
     }
 
     fn query_with_membership(
         &self,
         query: &BookQuery,
+        folder: Option<&Path>,
         favorite: impl Fn(&IndexedBook) -> bool,
     ) -> QueryResult {
         let mut collection = self
             .books
             .iter()
             .enumerate()
-            .filter(|(_, book)| query.collection == Collection::Library || favorite(book))
+            .filter(|(_, book)| {
+                (query.collection == Collection::Library || favorite(book))
+                    && folder.is_none_or(|folder| book.path.parent() == Some(folder))
+            })
             .peekable();
         if collection.peek().is_none() {
             return QueryResult {

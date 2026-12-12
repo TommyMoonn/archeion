@@ -1,5 +1,4 @@
-//! Read-only Folders overview; nested navigation and filesystem actions are
-//! intentionally owned by subsequent phases.
+//! Read-only Folders overview. Filesystem actions belong to Branch I.
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use domain::{
@@ -17,10 +16,7 @@ use ui::{
     TypeRole, TypeStyle, Typography,
 };
 
-use super::{
-    Collection, Library, LibraryView, collection::Layout, collection_geometry, counted,
-    page_padding,
-};
+use super::{Library, LibraryView, collection::Layout, collection_geometry, counted, page_padding};
 
 #[derive(Clone)]
 pub(super) struct Scope {
@@ -69,14 +65,14 @@ impl Anchor {
 
 #[derive(Clone)]
 pub(super) struct Item {
-    focus: gpui::FocusHandle,
+    pub(super) focus: gpui::FocusHandle,
     name: ui::Extent,
     path: ui::Extent,
 }
 
 impl LibraryView {
     pub(super) fn active_search(&self) -> &gpui::Entity<ui::TextInput> {
-        if self.destination == Collection::Folders {
+        if self.folder_overview() {
             &self.folder_search
         } else {
             &self.search
@@ -84,9 +80,6 @@ impl LibraryView {
     }
 
     pub(super) fn request_folders(&mut self, cx: &mut Context<Self>) {
-        if self.destination != Collection::Folders {
-            return;
-        }
         let Some((snapshot, index)) =
             self.presented
                 .as_ref()
@@ -449,22 +442,44 @@ impl LibraryView {
                     name: ui::Extent::default(),
                     path: ui::Extent::default(),
                 });
+            let path = folder.path.clone();
+            let view = cx.weak_entity();
+            let activate = move |window: &mut Window, cx: &mut gpui::App| {
+                let _ = view.update(cx, |view, cx| {
+                    view.open_folder(Some(path.clone()), window, cx)
+                });
+            };
+            let accessible = activate.clone();
             div()
                 .id(SharedString::from(format!(
                     "folder:{}",
                     folder.display_path
                 )))
                 .flex_none()
-                .child(folder_item(
-                    folder,
-                    item,
-                    &layout,
-                    size,
-                    cards,
-                    theme,
-                    &self.modality,
-                    window,
-                ))
+                .child(
+                    folder_item(
+                        folder,
+                        item,
+                        &layout,
+                        size,
+                        cards,
+                        theme,
+                        &self.modality,
+                        window,
+                    )
+                    .role(Role::Button)
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        activate(window, cx);
+                    })
+                    .on_a11y_action(
+                        gpui::AccessibleAction::Click,
+                        self.modality.guard(&item.focus, move |_, window, cx| {
+                            accessible(window, cx);
+                        }),
+                    ),
+                )
                 .into_any_element()
         };
         let mut rows = Vec::with_capacity(drawn.len());
@@ -526,7 +541,7 @@ fn folder_item(
     theme: &Theme,
     modality: &ui::FocusModality,
     window: &Window,
-) -> AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     let c = &theme.colors;
     let count = if folder.complete {
         counted(folder.book_count)
@@ -643,7 +658,6 @@ fn folder_item(
                     .child(copy),
             )
             .child(count_label)
-            .into_any_element()
     } else {
         entry
             .items_center()
@@ -654,6 +668,5 @@ fn folder_item(
             .child(icon)
             .child(copy)
             .child(count_label)
-            .into_any_element()
     }
 }

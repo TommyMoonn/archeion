@@ -60,6 +60,7 @@ struct Origin {
     destination: Collection,
     search: String,
     folder_search: String,
+    folders: super::tree::Navigation,
     places: Places,
 }
 
@@ -71,6 +72,7 @@ pub(super) struct Visit {
     pub destination: Collection,
     pub search: String,
     pub folder_search: String,
+    pub folders: super::tree::Navigation,
     pub position: Position,
 }
 
@@ -109,6 +111,7 @@ impl Route {
                 destination: visit.destination,
                 search: visit.search,
                 folder_search: visit.folder_search,
+                folders: visit.folders,
                 places,
             };
             self.departed.insert(root, (id, origin));
@@ -117,6 +120,7 @@ impl Route {
             destination,
             search,
             folder_search,
+            folders,
             mut places,
         } = next
             .and_then(|(id, root)| {
@@ -134,6 +138,7 @@ impl Route {
             destination,
             search,
             folder_search,
+            folders,
             position,
         }
     }
@@ -165,6 +170,7 @@ mod tests {
             destination,
             search: search.into(),
             folder_search: String::new(),
+            folders: Default::default(),
             position,
         }
     }

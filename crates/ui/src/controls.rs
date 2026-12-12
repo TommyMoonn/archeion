@@ -616,10 +616,64 @@ pub fn nav_item(
     window: &Window,
     open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    nav_item_inner(
+        control, icon, current, show_label, None, true, theme, modality, window, open,
+    )
+}
+
+/// Labelled navigation with a hint only when its measured text is clipped.
+#[allow(clippy::too_many_arguments)]
+pub fn nav_item_with_extent(
+    control: Control,
+    icon: IconRole,
+    current: bool,
+    extent: &crate::Extent,
+    tab_stop: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    nav_item_inner(
+        control,
+        icon,
+        current,
+        true,
+        Some(extent),
+        tab_stop,
+        theme,
+        modality,
+        window,
+        open,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn nav_item_inner(
+    control: Control,
+    icon: IconRole,
+    current: bool,
+    show_label: bool,
+    extent: Option<&crate::Extent>,
+    tab_stop: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let c = &theme.colors;
     let id = control.id;
     let label = control.label.clone();
     let unavailable = control.availability.reason().is_some();
+    let hint = if !show_label {
+        Hint::Name
+    } else if extent
+        .is_some_and(|extent| extent.clips(&label, TypeRole::Body.style(), theme, window))
+    {
+        Hint::Clipped(vec![label.clone()])
+    } else {
+        Hint::Reason
+    };
     let look = if current {
         Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
     } else {
@@ -639,8 +693,8 @@ pub fn nav_item(
     let base = base(
         control,
         Role::Button,
-        true,
-        if show_label { Hint::Reason } else { Hint::Name },
+        tab_stop,
+        hint,
         theme,
         modality,
         window,
@@ -666,7 +720,12 @@ pub fn nav_item(
                 .child(glyph(icon, icon_look, unavailable, theme)),
         )
         .when(show_label, |row| {
-            row.child(div().min_w_0().truncate().child(label))
+            let text = div().min_w_0().truncate().child(label);
+            if let Some(extent) = extent {
+                row.child(extent.track(text.flex_1()))
+            } else {
+                row.child(text)
+            }
         })
 }
 

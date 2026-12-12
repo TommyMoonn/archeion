@@ -1,5 +1,9 @@
 //! Folder overview derived solely from the accepted archive snapshot.
-use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
+use std::{
+    cmp::Reverse,
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use crate::{book_catalog::Reconciliation, preferences::FolderSort};
 
@@ -23,6 +27,7 @@ pub struct FolderIndex {
     by_name: Vec<usize>,
     by_path: Vec<usize>,
     by_count: Vec<usize>,
+    children: HashMap<PathBuf, [Vec<usize>; 3]>,
 }
 
 impl FolderIndex {
@@ -85,16 +90,37 @@ impl FolderIndex {
                 .cmp(&Reverse(entries[right].book_count))
                 .then_with(|| stable(left, right))
         });
+        let mut children: HashMap<PathBuf, [Vec<usize>; 3]> = HashMap::new();
+        for (sort, order) in [&by_name, &by_path, &by_count].into_iter().enumerate() {
+            for &at in order {
+                if let Some(parent) = entries[at].path.parent() {
+                    children.entry(parent.to_path_buf()).or_default()[sort].push(at);
+                }
+            }
+        }
         Self {
             entries,
             by_name,
             by_path,
             by_count,
+            children,
         }
     }
 
     pub fn entries(&self) -> &[FolderEntry] {
         &self.entries
+    }
+
+    /// Direct children in the same persisted order as the overview.
+    pub fn children(&self, parent: &Path, sort: FolderSort) -> &[usize] {
+        let order = match sort {
+            FolderSort::Name => 0,
+            FolderSort::Path => 1,
+            FolderSort::MostBooks => 2,
+        };
+        self.children
+            .get(parent)
+            .map_or(&[], |children| children[order].as_slice())
     }
 
     pub fn query(&self, text: &str, sort: FolderSort) -> Vec<usize> {
