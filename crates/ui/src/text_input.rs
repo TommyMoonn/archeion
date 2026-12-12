@@ -1,13 +1,13 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    AccessibleAction, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId,
-    Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, Role, ShapedLine,
-    SharedString, StatefulInteractiveElement, Style, Styled, Subscription, TextRun, UTF16Selection,
-    UnderlineStyle, Window, accesskit::ActionData, accesskit::Live, actions, div, fill, point,
-    prelude::FluentBuilder, px, relative, size,
+    AccessibleAction, App, Bounds, BoxShadow, ClipboardItem, Context, CursorStyle, Element,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyBinding,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
+    Role, ShapedLine, SharedString, StatefulInteractiveElement, Style, Styled, Subscription,
+    TextRun, UTF16Selection, UnderlineStyle, Window, accesskit::ActionData, accesskit::Live,
+    actions, div, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -848,13 +848,11 @@ impl TextInput {
         let c = &theme.colors;
         let line = if self.error.is_some() {
             c.error
-        } else if focused && (self.modality.keyboard() || c.contrast) {
+        } else if focused {
             c.focus
         } else if c.contrast {
             c.box_line
         } else {
-            // Match other outlined controls. Pointer focus is shown by the
-            // caret, while keyboard focus retains its distinct indicator.
             theme.control_line()
         };
         match self.availability {
@@ -1311,6 +1309,18 @@ impl Render for TextInput {
             .border(BORDER)
             .border_color(if self.header { transparent() } else { line })
             .when(!self.header, |field| field.bg(fill))
+            .when(
+                focused && editable && !self.header && !c.contrast,
+                |field| {
+                    field.shadow(vec![BoxShadow {
+                        color: line.opacity(0.28),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(2.),
+                        spread_radius: px(2.),
+                        inset: false,
+                    }])
+                },
+            )
             .typography(body, &theme)
             .when(search, |field| {
                 field.child(icon(IconRole::Search, &theme).text_color(if unavailable {
