@@ -705,15 +705,26 @@ impl LibraryView {
                     .flex_col()
                     .items_center()
                     .text_center()
-                    .gap(rems(8. / 16.))
                     .pt(rems(54. / 16.))
+                    .children((!self.selected.mode || self.selected.len() == 0).then(|| {
+                        ui::icon(IconRole::Book, theme)
+                            .size(rems(32. / 16.))
+                            .text_color(theme.colors.muted)
+                            .mb(rems(12. / 16.))
+                    }))
                     .child(
                         div()
-                            .typography(TypeRole::DialogTitle.style(), theme)
+                            .id("details-empty-heading")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .typography(TypeRole::SmallTitle.style(), theme)
+                            .text_color(theme.colors.text_strong)
                             .child(gpui::text!(heading)),
                     )
                     .child(
                         div()
+                            .mt(rems(8. / 16.))
+                            .typography(TypeRole::SupportingBody.style(), theme)
                             .text_color(theme.colors.muted)
                             .child(gpui::text!(description)),
                     )

@@ -227,10 +227,12 @@ impl LibraryView {
         handle
             .debug_selector(|| "resize-sidebar".into())
             .absolute()
-            .right_0()
+            .left(width - ui::layout::BORDER)
             .top_0()
             .h_full()
             .w(px(6.))
+            .border_r(px(0.))
+            .border_l(px(2.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |v, event: &gpui::MouseDownEvent, _, cx| {

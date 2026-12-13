@@ -350,6 +350,41 @@ fn sidebar_drag_previews_reverses_and_only_commits_the_release(cx: &mut TestAppC
     cx.read_global(|w: &Widths, _| assert_eq!(w.0, [300]));
 }
 
+/// Dragging the folder tree's edge scrollbar must scroll the tree rather
+/// than resize its sidebar, even when the thumb is flush with the divider.
+#[gpui::test]
+fn folder_tree_scrollbar_drag_does_not_resize_sidebar(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point};
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    for i in 0..48 {
+        fs::create_dir_all(archive.root.join(format!("Folder {i:02}"))).unwrap();
+    }
+    let ready = Library::Ready(reconcile(&archive.root));
+    let (_, mut input) = library(cx, Some((archive, ready)));
+    input.simulate_resize(size(px(1280.), px(720.)));
+    input.run_until_parked();
+
+    let sidebar = bounds(&mut input, "library-sidebar");
+    let first = bounds(&mut input, "tree:Folder 00");
+    let start = point(sidebar.right() - px(3.), first.center().y);
+    let end = start + point(px(0.), px(100.));
+    let m = Modifiers::none();
+    let left = MouseButton::Left;
+    input.simulate_mouse_down(start, left, m);
+    input.simulate_mouse_move(end, left, m);
+    input.simulate_mouse_up(end, left, m);
+    input.run_until_parked();
+    assert!(
+        input
+            .debug_bounds("tree:Folder 00")
+            .is_none_or(|after| after.top() < first.top()),
+        "Dragging the scrollbar did not move the folder tree"
+    );
+    assert_eq!(bounds(&mut input, "library-sidebar"), sidebar);
+    cx.read_global(|w: &Widths, _| assert!(w.0.is_empty()));
+}
+
 #[gpui::test]
 fn releasing_the_expanding_sidebar_without_dragging_resumes_from_the_handle(
     cx: &mut TestAppContext,

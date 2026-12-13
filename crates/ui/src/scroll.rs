@@ -35,7 +35,8 @@ use crate::{FocusModality, Theme, layout::reference, text_input::text_entry_focu
 
 pub(crate) use crate::layout::SCROLL_GUTTER as GUTTER;
 
-/// The clear space around the drawn thumb inside the scrollbar.
+/// Inset at both ends of the thumb, also used to keep overlay thumbs
+/// clear of the edges of their content.
 const THUMB_INSET: gpui::Rems = reference(3.);
 /// The shortest thumb, so a long document keeps a usable target.
 const MIN_THUMB: gpui::Rems = reference(40.);
@@ -381,7 +382,7 @@ fn scrollable(
                 },
                 move |_, shown, window, _| {
                     if let Some((hitbox, bar)) = shown {
-                        paint(&painted, hitbox, bar, [rest, active], window);
+                        paint(&painted, hitbox, bar, [rest, active], placement, window);
                     }
                 },
             )
@@ -526,6 +527,7 @@ fn paint(
     bar_hitbox: Hitbox,
     bar: Bounds<Pixels>,
     [rest, active]: [gpui::Hsla; 2],
+    placement: Placement,
     window: &mut Window,
 ) {
     let owner = window.current_view();
@@ -537,12 +539,14 @@ fn paint(
     let geometry = thumb(track, max, scroll.handle.offset().y, min);
     let dragging = scroll.bar.grab.get().is_some();
     if let Some((top, length)) = geometry {
+        let width = bar.size.width - inset * 2.;
+        let right = match placement {
+            Placement::Gutter => bar.right(),
+            Placement::Overlay => bar.right() - inset,
+        };
         let drawn = Bounds::new(
-            point(bar.left() + inset, bar.top() + top + inset),
-            size(
-                bar.size.width - inset * 2.,
-                (length - inset * 2.).max(px(1.)),
-            ),
+            point(right - width, bar.top() + top + inset),
+            size(width, (length - inset * 2.).max(px(1.))),
         );
         let color = if dragging || scroll.bar.hovered.get() {
             active

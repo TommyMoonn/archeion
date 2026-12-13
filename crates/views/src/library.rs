@@ -1507,9 +1507,6 @@ impl LibraryView {
                     })
                     .child(utilities),
             )
-            .when(self.sidebar.resizable, |sidebar| {
-                sidebar.child(self.resize_handle(theme, window, cx))
-            })
             .into_any_element()
     }
 }
@@ -1589,6 +1586,7 @@ impl Render for LibraryView {
         }
         div()
             .id("library")
+            .relative()
             .flex()
             .size_full()
             .bg(theme.colors.canvas)
@@ -1640,6 +1638,11 @@ impl Render for LibraryView {
             }))
             .child(sidebar)
             .child(workspace)
+            // The resize target belongs to the divider's workspace side,
+            // not to the folder tree's scrollbar gutter.
+            .when(self.sidebar.resizable, |root| {
+                root.child(self.resize_handle(&theme, window, cx))
+            })
             .children(details)
             .when(self.confirming_rescan, |root| {
                 root.child(self.rescan_dialog(&theme, window, cx))
