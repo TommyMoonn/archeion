@@ -96,8 +96,8 @@ pub struct Palette {
     pub danger_strong: Hsla,
     pub danger_pressed: Hsla,
     pub on_danger: Hsla,
-    /// The fill of a text field.
-    pub field: Hsla,
+    /// Shared surface for controls, book covers and collection toolbars.
+    pub surface: Hsla,
     /// Validation messages and the boundary of a field holding invalid text.
     pub error: Hsla,
     /// A recessed well: a switch track that is off and the inside of a
@@ -142,4 +142,15 @@ pub struct ToneColors {
     pub text: Hsla,
     pub fill: Hsla,
     pub line: Hsla,
+}
+
+impl Palette {
+    /// Keep the system window opaque when Windows supplies the contrast colors.
+    pub fn tinted_surface(&self, opacity: f32) -> Hsla {
+        if self.contrast {
+            self.surface
+        } else {
+            self.surface.opacity(opacity)
+        }
+    }
 }

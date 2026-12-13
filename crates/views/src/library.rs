@@ -43,6 +43,7 @@ use ui::{
 
 use crate::{WindowKind, archive_manager::ActiveArchive};
 
+mod actions;
 mod collection;
 mod covers;
 mod details;
@@ -183,11 +184,13 @@ fn counted(count: usize) -> String {
     }
 }
 
-/// What the Library presents: the active archive with its readiness, or
-/// none.
+type FavoriteCache = OnceLock<Result<HashSet<BookId>, Arc<io::Error>>>;
+
+/// The active archive, its readiness and per-snapshot caches.
 struct Presented {
     archive: ActiveArchive,
     library: Library,
+    favorites: Arc<FavoriteCache>,
     /// The ready snapshot's index, built once by the first query that needs
     /// it.
     index: Arc<SnapshotIndex>,
@@ -200,7 +203,6 @@ struct SnapshotIndex {
     books: OnceLock<Arc<BookIndex>>,
     series: OnceLock<Result<Arc<domain::book_query::SeriesIndex>, Arc<io::Error>>>,
     folders: OnceLock<Arc<domain::book_query::FolderIndex>>,
-    favorites: OnceLock<Result<HashSet<BookId>, Arc<io::Error>>>,
     continuation: OnceLock<Result<Arc<[ContinueBook]>, Arc<io::Error>>>,
     retired: AtomicBool,
 }
@@ -328,9 +330,9 @@ pub struct LibraryView {
     continuation_items: HashMap<BookId, Item>,
     item_frame: u64,
     /// The selected books by identity, including those out of view. A
-    /// destination or archive change clears them (LIB-018). Selection
-    /// controls arrive with selection mode.
+    /// destination or archive change clears them (LIB-018).
     selected: selection::Selection,
+    favorite_write: bool,
     /// Where the collection keeps its place across a layout change.
     anchor: Option<collection::Anchor>,
 }
@@ -340,6 +342,7 @@ pub struct LibraryView {
 #[derive(Clone)]
 struct Item {
     focus: FocusHandle,
+    menu: FocusHandle,
     title: Extent,
     detail: Extent,
     file: Extent,
@@ -375,6 +378,9 @@ struct Focus {
     /// Clear the search that matched no books.
     clear_search: FocusHandle,
     select_books: FocusHandle,
+    selection_add: FocusHandle,
+    selection_more: FocusHandle,
+    workspace_menu: FocusHandle,
     selection_all: FocusHandle,
     selection_clear: FocusHandle,
     selection_done: FocusHandle,
@@ -417,6 +423,9 @@ impl LibraryView {
             manage: stop(),
             clear_search: stop(),
             select_books: stop(),
+            selection_add: stop(),
+            selection_more: stop(),
+            workspace_menu: stop(),
             selection_all: stop(),
             selection_clear: stop(),
             selection_done: stop(),
@@ -540,6 +549,7 @@ impl LibraryView {
             continuation_items: HashMap::new(),
             item_frame: 0,
             selected: selection::Selection::default(),
+            favorite_write: false,
             anchor: None,
         };
         view.present(archive);
@@ -657,6 +667,11 @@ impl LibraryView {
                         (Library::Ready(current), Library::Ready(next)) if Arc::ptr_eq(current, next))
             },
         );
+        let favorites = current
+            .as_ref()
+            .filter(|_| same_snapshot)
+            .map(|old| old.favorites.clone())
+            .unwrap_or_default();
         let index = if same_snapshot {
             current.map(|current| current.index).unwrap_or_default()
         } else {
@@ -668,6 +683,7 @@ impl LibraryView {
         self.presented = archive.map(|(archive, library)| Presented {
             archive,
             library,
+            favorites,
             index,
         });
     }
@@ -702,6 +718,7 @@ impl LibraryView {
         let frame = self.item_frame;
         let item = self.items.entry(book.id.clone()).or_insert_with(|| Item {
             focus: cx.focus_handle().tab_stop(true),
+            menu: cx.focus_handle().tab_stop(true),
             title: Extent::default(),
             detail: Extent::default(),
             file: Extent::default(),
@@ -917,7 +934,7 @@ impl LibraryView {
         if self.folder_overview() {
             return;
         }
-        let Some((snapshot, index, root)) =
+        let Some((snapshot, index, root, favorites)) =
             self.presented
                 .as_ref()
                 .and_then(|presented| match &presented.library {
@@ -925,6 +942,7 @@ impl LibraryView {
                         snapshot.clone(),
                         presented.index.clone(),
                         presented.archive.root.clone(),
+                        presented.favorites.clone(),
                     )),
                     Library::Pending | Library::Failed(_) => None,
                 })
@@ -996,8 +1014,7 @@ impl LibraryView {
             };
             let result =
                 if query.collection == BookCollection::Favorites || query.filters.favorites_only {
-                    let favorites = index
-                        .favorites
+                    let favorites = favorites
                         .get_or_init(|| {
                             read_favorites(&root, &books, &index.retired).map_err(|error| {
                                 if !index.retired.load(Ordering::Relaxed) {
@@ -1468,7 +1485,11 @@ impl Render for LibraryView {
                 }
                 let modifiers = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
-                if view.selected.mode && key == "escape" && !modifiers.modified() {
+                if view.selected.mode
+                    && !view.selected.busy()
+                    && key == "escape"
+                    && !modifiers.modified()
+                {
                     cx.stop_propagation();
                     view.finish_selection(window, cx);
                     return;
@@ -1766,7 +1787,16 @@ impl LibraryView {
             }
         };
         // Whether the books shown are current outranks a view choice.
-        let status: Option<(Tone, SharedString)> = if let Some(message) = freshness {
+        let status: Option<(Tone, SharedString)> = if let Some(message) = &self.selected.feedback {
+            Some((
+                if self.selected.failed.is_empty() {
+                    Tone::Info
+                } else {
+                    Tone::Warning
+                },
+                message.clone(),
+            ))
+        } else if let Some(message) = freshness {
             Some((Tone::Warning, message.into()))
         } else if books.is_some()
             && matches!(self.current_result().readiness(), Readiness::Failed(_))
@@ -1873,8 +1903,7 @@ impl LibraryView {
             window,
             move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |view, cx| {
-                    view.confirming_rescan = true;
-                    cx.notify();
+                    view.request_rescan(cx);
                 });
             },
         )
@@ -1928,7 +1957,7 @@ impl LibraryView {
                     .rounded(ui::layout::radius::CONTROL)
                     .border(ui::layout::BORDER)
                     .border_color(c.divider)
-                    .bg(c.field)
+                    .bg(c.surface)
                     .child(self.render_select_books(true, theme, window, cx))
                     .child(rescan)
                     .into_any_element()

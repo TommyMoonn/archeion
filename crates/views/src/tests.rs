@@ -48,7 +48,7 @@ pub(crate) fn prepare(cx: &mut TestAppContext) {
                 danger_strong: ink,
                 danger_pressed: ink,
                 on_danger: paper,
-                field: paper,
+                surface: paper,
                 error: ink,
                 track: paper,
                 raised: paper,

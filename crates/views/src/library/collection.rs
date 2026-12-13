@@ -48,7 +48,7 @@ const ROW_INSET_BLOCK: f32 = 9.;
 const ROW_INSET_INLINE: f32 = 10.;
 const ROW_GAP: f32 = 16.;
 /// The trailing area of a row that holds its selection mark.
-const ROW_ACTIONS: f32 = 30.;
+const ROW_ACTIONS: f32 = 32.;
 const ROW_TITLE_MIN: f32 = 180.;
 const ROW_FILE_MIN: f32 = 150.;
 /// The added-date column, wide and when the row drops its file column.
@@ -413,6 +413,7 @@ impl LibraryView {
                     .entry(book.id.clone())
                     .or_insert_with(|| Item {
                         focus: cx.focus_handle().tab_stop(true),
+                        menu: cx.focus_handle().tab_stop(true),
                         title: ui::Extent::default(),
                         detail: ui::Extent::default(),
                         file: ui::Extent::default(),
@@ -469,8 +470,8 @@ impl LibraryView {
                 .p(reference(8., rem))
                 .rounded(ui::layout::radius::CONTROL)
                 .border(ui::layout::BORDER)
-                .border_color(c.line)
-                .bg(c.panel)
+                .border_color(c.divider)
+                .bg(c.tinted_surface(0.46))
                 .child({
                     let bounds = size(reference(42., rem), reference(63., rem));
                     cover(
@@ -707,7 +708,7 @@ impl LibraryView {
         let focused = self
             .items
             .iter()
-            .find(|(_, item)| item.focus.is_focused(window))
+            .find(|(_, item)| item.focus.is_focused(window) || item.menu.is_focused(window))
             .map(|(id, _)| books.positions.get(id).copied());
         // A focused book the result no longer holds passes focus to the
         // first book in view, so the keyboard stays in the collection and
@@ -839,6 +840,7 @@ impl LibraryView {
                 },
             )
             .children(away);
+        let list = self.workspace_menu(list, theme, window, cx);
         div()
             .relative()
             .flex_none()
@@ -950,11 +952,19 @@ impl LibraryView {
                 BookView::List => self.row(position, book, layout, window_width, theme, window, cx),
             }
         };
-        div()
+        let target = div()
             .id(SharedString::from(format!("book:{}", book.id.as_str())))
             .flex_none()
-            .child(item)
-            .into_any_element()
+            .child(item);
+        self.book_menu(
+            target,
+            book,
+            layout.mode == BookView::Grid && books.series_entry().is_none(),
+            theme,
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// The offset to draw at: where the collection is scrolled, or, when the
@@ -1005,11 +1015,19 @@ impl LibraryView {
     /// and of a focused item scrolled out of view.
     fn retain_items(&mut self, window: &Window) {
         let frame = self.item_frame;
-        self.items
-            .retain(|_, item| item.drawn == frame || item.focus.is_focused(window));
+        self.items.retain(|_, item| {
+            item.drawn == frame || item.focus.is_focused(window) || item.menu.is_focused(window)
+        });
         self.item_frame += 1;
     }
 
+    fn book_flag(&self, book: &IndexedBook) -> Option<&'static str> {
+        if self.selected.failed.contains(&book.id) {
+            Some("Favorite not saved")
+        } else {
+            flag(book.presence)
+        }
+    }
     /// The accessible name, description and clipped text of `book`.
     fn identity(&self, book: &IndexedBook) -> (SharedString, Option<SharedString>) {
         let progress =
@@ -1017,7 +1035,7 @@ impl LibraryView {
         let description: Vec<String> = [
             book.author.clone(),
             progress,
-            flag(book.presence).map(str::to_owned),
+            self.book_flag(book).map(str::to_owned),
         ]
         .into_iter()
         .flatten()
@@ -1195,7 +1213,7 @@ impl LibraryView {
             book.author.clone(),
             Some(status.clone()),
             marker.map(str::to_owned),
-            flag(book.presence).map(str::to_owned),
+            self.book_flag(book).map(str::to_owned),
         ]
         .into_iter()
         .flatten()
@@ -1244,8 +1262,8 @@ impl LibraryView {
         .pr(reference(14. + ROW_ACTIONS + ROW_GAP, rem))
         .rounded(ui::layout::radius::MENU)
         .border(ui::layout::BORDER)
-        .border_color(c.line)
-        .bg(c.panel)
+        .border_color(c.divider)
+        .bg(c.tinted_surface(0.60))
         .hover(|row| row.bg(c.hover))
         .when(selected && !c.contrast, |row| row.bg(c.raised))
         .child(cover(
@@ -1297,7 +1315,7 @@ impl LibraryView {
             row.child(
                 div()
                     .absolute()
-                    .right(reference(14., rem))
+                    .right(reference(11., rem))
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -1472,7 +1490,7 @@ impl LibraryView {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(reference(ROW_INSET_INLINE, rem))
+                    .right(reference(11., rem))
                     .flex()
                     .items_center()
                     .child(ui::selection_mark(selected, theme)),
@@ -1500,7 +1518,7 @@ impl LibraryView {
             .min_w_0()
             .typography(detail, theme)
             .line_height(relative(COPY_LINE))
-            .when_some(flag(book.presence), |line, flag| {
+            .when_some(self.book_flag(book), |line, flag| {
                 line.child(
                     div()
                         .flex_none()
@@ -1569,7 +1587,7 @@ pub(super) fn cover(
 ) -> Div {
     let c = &theme.colors;
     let fallback = matches!(shown, Shown::Fallback);
-    let panel = c.panel;
+    let panel = c.surface;
     let line = c.line;
     let accent = c.accent;
     div()

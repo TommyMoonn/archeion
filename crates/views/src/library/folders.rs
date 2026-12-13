@@ -545,7 +545,14 @@ impl LibraryView {
                 });
             };
             let accessible = activate.clone();
-            div()
+            let menu = ui::Menu {
+                label: format!("Actions for {}", folder.display_path).into(),
+                groups: vec![vec![
+                    ui::MenuItem::new("open-folder", "Open folder", activate.clone())
+                        .icon(ui::IconRole::FolderOpen),
+                ]],
+            };
+            let target = div()
                 .id(SharedString::from(format!(
                     "folder:{}",
                     folder.display_path
@@ -575,7 +582,8 @@ impl LibraryView {
                             accessible(window, cx);
                         }),
                     ),
-                )
+                );
+            ui::context_menu(target, &item.focus, menu, theme, &self.modality, window, cx)
                 .into_any_element()
         };
         let mut rows = Vec::with_capacity(drawn.len());
@@ -639,7 +647,7 @@ fn folder_item(
     let c = &theme.colors;
     // Match the legacy folder-card tint over the workspace, not the recessed panel.
     let (card_fill, card_line) = if c.contrast {
-        (c.panel, c.line)
+        (c.surface, c.line)
     } else {
         (c.text_strong.opacity(0.018), c.divider)
     };

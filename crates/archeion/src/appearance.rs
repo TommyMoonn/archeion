@@ -551,13 +551,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
     let colors = ui::Palette {
         canvas: hsla(role(Role::Canvas)),
         sidebar: hsla(role(Role::Sidebar)),
-        // A clean plain plane: white in light, a shade below the canvas in
-        // dark, set apart by its divider rather than a grey fill.
-        panel: hsla(if theme.base() == BuiltinTheme::Dark {
-            role(Role::CanvasDeep)
-        } else {
-            role(Role::Surface)
-        }),
+        panel: hsla(role(Role::MainRaised)),
         chrome: hsla(role(Role::Frame)),
         utility_chrome: hsla(deep),
         quiet_divider: hsla(derived(DerivedRole::LineSubtle)),
@@ -584,7 +578,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         danger_strong: hsla(derived(DerivedRole::DangerStrong)),
         danger_pressed: hsla(pressed(derived(DerivedRole::DangerStrong), deep)),
         on_danger: hsla(role(Role::Surface)),
-        field: hsla(role(Role::Surface)),
+        surface: hsla(role(Role::Surface)),
         error: hsla(derived(DerivedRole::ErrorStrong)),
         track: hsla(deep),
         raised: hsla(role(Role::SurfaceRaised)),

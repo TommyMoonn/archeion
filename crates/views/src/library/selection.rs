@@ -15,7 +15,10 @@ use super::{Books, Collection, LibraryView};
 
 #[derive(Default)]
 pub(super) struct Selection {
-    ids: HashSet<BookId>,
+    pub(super) ids: HashSet<BookId>,
+    pub(super) saving: bool,
+    pub(super) feedback: Option<gpui::SharedString>,
+    pub(super) failed: HashSet<BookId>,
     anchor: Option<BookId>,
     pub mode: bool,
     origin: Option<FocusHandle>,
@@ -25,6 +28,13 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn invalidate_count(&mut self) {
+        self.visible = None;
+        self.anchor = None;
+    }
+    pub fn busy(&self) -> bool {
+        self.saving
+    }
     pub fn contains(&self, id: &BookId) -> bool {
         self.ids.contains(id)
     }
@@ -32,6 +42,8 @@ impl Selection {
         self.ids.len()
     }
     pub fn clear(&mut self) {
+        self.feedback = None;
+        self.failed.clear();
         self.ids.clear();
         self.anchor = None;
         self.visible = None;
@@ -50,6 +62,7 @@ impl Selection {
             .chain(snapshot.absent.iter().map(|book| &book.book.id))
             .collect();
         self.ids.retain(|id| retained.contains(id));
+        self.failed.retain(|id| retained.contains(id));
         self.visible = None;
         if self
             .anchor
@@ -64,6 +77,11 @@ impl Selection {
         let Some(&target) = books.positions.get(&id) else {
             return;
         };
+        if self.busy() {
+            return;
+        }
+        self.feedback = None;
+        self.failed.clear();
         self.mode = true;
         let mut visible = self.sync_visible(books);
         if range && let Some(&anchor) = self.anchor.as_ref().and_then(|id| books.positions.get(id))
@@ -114,6 +132,11 @@ impl Selection {
     }
 
     pub(super) fn select_all(&mut self, books: &Arc<Books>, deselect: bool) {
+        if self.busy() {
+            return;
+        }
+        self.feedback = None;
+        self.failed.clear();
         self.mode = true;
         if deselect {
             self.ids.retain(|id| !books.positions.contains_key(id));
@@ -286,7 +309,7 @@ impl LibraryView {
     pub(super) fn render_selection(
         &self,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ready = self.ready_selection_books();
@@ -305,6 +328,7 @@ impl LibraryView {
             }
             _ => format!("{count} selected"),
         };
+        let bulk = self.bulk_controls(theme, window, cx);
         let entity = cx.weak_entity();
         let button = |id: &'static str,
                       label: &'static str,
@@ -319,7 +343,9 @@ impl LibraryView {
                     label: label.into(),
                     description: None,
                     focus,
-                    availability: if available {
+                    availability: if self.selected.busy() {
+                        Availability::Unavailable("Updating favorites.")
+                    } else if available {
                         Availability::Available
                     } else {
                         Availability::Unavailable("No applicable books.")
@@ -333,6 +359,10 @@ impl LibraryView {
                     let _ = entity.update(cx, |view, cx| action(view, window, cx));
                 },
             )
+            .min_h(ui::ControlSize::Compact.height())
+            .px(rems(11. / 16.))
+            .typography(TypeRole::Meta.style(), theme)
+            .font_weight(gpui::FontWeight::MEDIUM)
             .debug_selector(move || id.into())
         };
         let select_action: fn(&mut Self, &mut Window, &mut Context<Self>) = if all {
@@ -359,8 +389,8 @@ impl LibraryView {
             .py_1()
             .rounded(ui::layout::radius::MENU)
             .border(ui::layout::BORDER)
-            .border_color(c.line)
-            .bg(c.panel)
+            .border_color(c.divider)
+            .bg(c.surface)
             .child(
                 div()
                     .flex()
@@ -384,13 +414,14 @@ impl LibraryView {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(c.text_strong)
                             .child(status),
-                    ),
+                    )
+                    .child(bulk),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1p5()
                     .flex_wrap()
                     .child(button(
                         "selection-all",

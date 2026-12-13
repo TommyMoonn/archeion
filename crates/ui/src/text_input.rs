@@ -856,9 +856,9 @@ impl TextInput {
             theme.control_line()
         };
         match self.availability {
-            Availability::Unavailable(_) if c.contrast => (c.disabled, c.disabled, c.field),
-            Availability::Unavailable(_) => (faded(line), faded(c.text), faded(c.field)),
-            _ => (line, c.text, c.field),
+            Availability::Unavailable(_) if c.contrast => (c.disabled, c.disabled, c.surface),
+            Availability::Unavailable(_) => (faded(line), faded(c.text), faded(c.surface)),
+            _ => (line, c.text, c.surface),
         }
     }
 }

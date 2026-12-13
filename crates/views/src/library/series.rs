@@ -654,11 +654,7 @@ impl LibraryView {
                     .rounded(ui::layout::radius::CARD)
                     .border(ui::layout::BORDER)
                     .border_color(if c.contrast { c.line } else { c.divider })
-                    .bg(if c.contrast {
-                        c.panel
-                    } else {
-                        c.field.opacity(0.72)
-                    })
+                    .bg(c.tinted_surface(0.72))
                     .hover({
                         let fill = c.raised;
                         let border = c.line;

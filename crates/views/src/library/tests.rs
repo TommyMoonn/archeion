@@ -1731,6 +1731,136 @@ fn multiselection_pointer_range_offscreen_and_filtered_actions(cx: &mut TestAppC
     assert!(!input.update(|_, cx| view.read(cx).selected.mode));
 }
 
+#[gpui::test]
+fn book_context_uses_the_invoked_book_and_respects_multiselection(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = many_books(cx, 6, GRID);
+    input.simulate_accessibility_activation();
+    focus_first_book(window, &mut input);
+    let origin = input.update(|window, cx| window.focused(cx).unwrap());
+    crate::tests::press(&mut input, "shift-f10 escape");
+    assert!(input.update(|window, _| origin.is_focused(window)));
+    crate::tests::press(&mut input, "shift-f10 end enter");
+    let first = selected_titles(window, &mut input);
+    assert_eq!(first.len(), 1);
+    let view = library_view(window, &mut input);
+    let trigger = input.update(|window, cx| {
+        let library = view.read(cx);
+        let books = library.shown_books().unwrap();
+        let id = &books.index.books()[books.result.books[0]].id;
+        let trigger = library.items[id].menu.clone();
+        window.focus(&trigger, cx);
+        trigger
+    });
+    crate::tests::press(&mut input, "enter");
+    assert!(input.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .unwrap()
+            .contains("Deselect book")
+    }));
+    crate::tests::press(&mut input, "escape");
+    assert!(input.update(|window, _| trigger.is_focused(window)));
+    let second = bounds(&mut input, "book-1");
+    input.simulate_mouse_down(
+        second.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    input.simulate_mouse_up(
+        second.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    input.run_until_parked();
+    crate::tests::press(&mut input, "home enter");
+    let both = selected_titles(window, &mut input);
+    assert_eq!(both.len(), 2);
+    assert!(both.contains(&first[0]));
+    assert!(input.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .unwrap()
+            .contains("Actions for 0000")
+    }));
+    crate::tests::press(&mut input, "shift-f10");
+    assert!(input.update(|_, cx| view.read(cx).selected.feedback.is_some()));
+    assert!(input.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .unwrap()
+            .contains("Single-book actions are unavailable")
+    }));
+    assert_eq!(selected_titles(window, &mut input), both);
+    window
+        .update(&mut input, |host, _, cx| host.set_presentation(LIST, cx))
+        .unwrap();
+    input.run_until_parked();
+    assert!(input.update(|window, _| {
+        let tree = window.debug_a11y_tree_json().unwrap();
+        tree.contains("More bulk actions") && !tree.contains("Actions for 0000")
+    }));
+    click(&mut input, "selection-done");
+    assert!(input.update(|window, _| {
+        window
+            .debug_a11y_tree_json()
+            .unwrap()
+            .contains("Actions for 0000")
+    }));
+}
+
+#[gpui::test]
+fn bulk_favorites_retry_only_failed_records_and_include_missing_books(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "gone.epub", Some("original.epub"));
+    add(
+        &archive.root,
+        "present.epub",
+        Some("other-publication.epub"),
+    );
+    reconcile(&archive.root);
+    fs::remove_file(archive.root.join("gone.epub")).unwrap();
+    let snapshot = reconcile(&archive.root);
+    let missing = snapshot.absent[0].book.id.clone();
+    let present = snapshot.present[0].id.clone();
+    let records = ReadingRecords::open(&archive.root).unwrap();
+    records.set_favorite(present.as_str(), false).unwrap();
+    let record = fs::read_dir(archive.root.join(".archeion-native/records"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("reading-")
+        })
+        .unwrap();
+    let original = fs::read(&record).unwrap();
+    fs::write(&record, b"damaged").unwrap();
+    let (window, mut input) =
+        presented_library(cx, Some((archive, Library::Ready(snapshot))), GRID);
+    input.run_until_parked();
+    click(&mut input, "select-books");
+    click(&mut input, "selection-all");
+    click(&mut input, "add-favorites");
+    assert_eq!(selected_titles(window, &mut input), ["Replacement"]);
+    assert!(records.read(missing.as_str()).unwrap().unwrap().is_favorite);
+    assert_eq!(fs::read(&record).unwrap(), b"damaged");
+    fs::write(record, original).unwrap();
+    click(&mut input, "add-favorites");
+    assert!(input.debug_bounds("select-books").is_some());
+    click(&mut input, "nav-favorites");
+    assert_eq!(titles_shown(window, &mut input).len(), 2);
+    click(&mut input, "select-books");
+    click(&mut input, "selection-all");
+    click(&mut input, "selection-more");
+    crate::tests::press(&mut input, "home enter");
+    assert_eq!(shown(window, &mut input), Some(0));
+    for id in [missing, present] {
+        assert!(!records.read(id.as_str()).unwrap().unwrap().is_favorite);
+    }
+}
+
 /// The model reconciles stable IDs rather than discarding selection on every
 /// result change. An absent record remains selectable until it is forgotten.
 #[test]
@@ -1775,7 +1905,10 @@ fn multiselection_reconciles_known_absent_records() {
 #[gpui::test]
 fn rescan_requires_confirmation_for_the_current_archive(cx: &mut TestAppContext) {
     let (root, window, mut input) = many_books(cx, 2, GRID);
-    click(&mut input, "rescan-library");
+    let view = library_view(window, &mut input);
+    input.update(|window, cx| window.focus(&view.read(cx).focus.workspace_menu.clone(), cx));
+    crate::tests::press(&mut input, "shift-f10 end enter");
+    assert!(input.update(|_, cx| view.read(cx).confirming_rescan));
     crate::tests::press(&mut input, "escape");
     cx.read_global(|calls: &Rescans, _| assert_eq!(calls.0, 0));
     click(&mut input, "rescan-library");

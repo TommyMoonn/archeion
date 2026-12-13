@@ -278,7 +278,7 @@ fn palette(theme: &Theme) -> impl IntoElement {
         ("danger_strong", c.danger_strong),
         ("danger_pressed", c.danger_pressed),
         ("on_danger", c.on_danger),
-        ("field", c.field),
+        ("surface", c.surface),
         ("error", c.error),
         ("track", c.track),
         ("raised", c.raised),

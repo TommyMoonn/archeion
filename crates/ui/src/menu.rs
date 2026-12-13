@@ -70,6 +70,18 @@ pub struct Menu {
     pub groups: Vec<Vec<MenuItem>>,
 }
 
+/// A regular icon action or a compact overflow action over artwork.
+pub enum MenuTrigger {
+    Icon(IconRole),
+    Overlay,
+}
+
+impl From<IconRole> for MenuTrigger {
+    fn from(icon: IconRole) -> Self {
+        Self::Icon(icon)
+    }
+}
+
 /// An icon button that opens `menu` below itself.
 ///
 /// A pointer press opens the menu with focus on the menu itself; Enter,
@@ -80,7 +92,7 @@ pub struct Menu {
 /// closes it.
 pub fn menu_button(
     control: Control,
-    icon: IconRole,
+    icon: impl Into<MenuTrigger>,
     menu: Menu,
     theme: &Theme,
     modality: &FocusModality,
@@ -97,10 +109,37 @@ pub fn menu_button(
     let unavailable = !available;
     let trigger = control.focus.clone();
     let reachable = reachable(&menu);
-    let look = Look {
-        rest: Paint::new(transparent(), c.quiet_line, c.muted),
-        hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
-        pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
+    let (icon, size, look) = match icon.into() {
+        MenuTrigger::Icon(icon) => (
+            icon,
+            ControlSize::Standard,
+            Look {
+                rest: Paint::new(transparent(), c.quiet_line, c.muted),
+                hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
+                pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
+            },
+        ),
+        MenuTrigger::Overlay => {
+            let (fill, line) = if c.contrast {
+                (c.canvas, c.line)
+            } else {
+                (c.utility_chrome.opacity(0.88), c.text.opacity(0.11))
+            };
+            let face = if is_open {
+                Paint::new(c.raised, line, c.raised_text)
+            } else {
+                Paint::new(fill, line, c.text)
+            };
+            (
+                IconRole::More,
+                ControlSize::Compact,
+                Look {
+                    rest: face,
+                    hover: face,
+                    pressed: Paint::new(c.pressed, line, c.text_strong),
+                },
+            )
+        }
     };
     let opening = Opening {
         at: None,
@@ -137,7 +176,8 @@ pub fn menu_button(
     })
     .flex_none()
     .justify_center()
-    .size(ControlSize::Standard.height())
+    .size(size.height())
+    .min_h(size.height())
     .aria_expanded(is_open)
     .child(glyph(icon, look, unavailable, theme))
     .child(popup::measure(&popup.read(cx).anchor, is_open));
@@ -278,7 +318,7 @@ pub fn context_menu(
 
 /// Whether a key invokes the focused target's context menu: the Context
 /// Menu key alone, or Shift+F10.
-fn invokes_context_menu(keystroke: &Keystroke) -> bool {
+pub fn invokes_context_menu(keystroke: &Keystroke) -> bool {
     let modifiers = keystroke.modifiers;
     match keystroke.key.as_str() {
         "menu" => !modifiers.modified(),
