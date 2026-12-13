@@ -2691,13 +2691,16 @@ fn nested_folders_follow_the_real_hierarchy_and_repair_a_removed_route(cx: &mut 
             .debug_bounds("tree:Fiction/Volume One/Part/Empty")
             .is_none()
     );
-    click(&mut input, "folder-back");
+    let tree = a11y(&mut input);
+    assert!(!tree.contains("Folder path"), "{tree}");
+    assert!(!tree.contains("Back to Fiction/Volume One"), "{tree}");
+    click(&mut input, "tree:Fiction/Volume One");
     assert_count(&mut input, "1 folder · 1 book shown");
     assert_eq!(titles_shown(window, &mut input), ["Replacement"]);
     crate::tests::press(&mut input, "alt-up");
     assert_count(&mut input, "1 folder · 1 book shown");
     assert_eq!(titles_shown(window, &mut input), ["Original"]);
-    click(&mut input, "breadcrumb:Folders");
+    click(&mut input, "nav-folders");
     assert_count(&mut input, "4 folders shown");
 }
 

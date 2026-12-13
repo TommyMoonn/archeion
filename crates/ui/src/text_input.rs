@@ -856,8 +856,12 @@ impl TextInput {
             theme.control_line()
         };
         match self.availability {
-            Availability::Unavailable(_) if c.contrast => (c.disabled, c.disabled, c.surface),
-            Availability::Unavailable(_) => (faded(line), faded(c.text), faded(c.surface)),
+            Availability::Unavailable(_) | Availability::Pending(_) if c.contrast => {
+                (c.disabled, c.disabled, c.surface)
+            }
+            Availability::Unavailable(_) | Availability::Pending(_) => {
+                (faded(line), faded(c.text), faded(c.surface))
+            }
             _ => (line, c.text, c.surface),
         }
     }
@@ -1082,7 +1086,7 @@ impl Render for TextInput {
         let frame = Rc::new(RefCell::new(Frame::default()));
         let focused = self.focus.is_focused(window);
         let editable = self.editable();
-        let unavailable = matches!(self.availability, Availability::Unavailable(_));
+        let unavailable = self.availability.excludes_focus();
         // An unavailable field takes no focus from any input method; focus it
         // already holds stays (A11Y-002), as for other controls.
         let tracked = !unavailable || focused;
@@ -1100,7 +1104,9 @@ impl Render for TextInput {
         let (anchor, caret) = (self.anchor(), self.caret());
         let reason = match self.availability {
             Availability::Available => None,
-            Availability::Unavailable(reason) | Availability::Blocked(reason) => Some(reason),
+            Availability::Unavailable(reason)
+            | Availability::Pending(reason)
+            | Availability::Blocked(reason) => Some(reason),
         };
         // The message stays in the field's description while it is shown, so
         // returning to the field repeats it (COPY-007).

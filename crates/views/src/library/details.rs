@@ -174,7 +174,7 @@ impl LibraryView {
             Control { id: "resize-details", label: "Resize book details".into(), description: Some("Use Left and Right to resize, Shift for larger steps, Home or End for the limits."), focus, availability: Availability::Available },
             f64::from(f32::from(revealed.clamp(min, max))),
             ui::SliderRange::new(f64::from(f32::from(min)), f64::from(f32::from(max)), 8.),
-            true, theme, &self.modality, window,
+            true, self.details.drag.is_some(), theme, &self.modality, window,
             move |value, _, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.cancel_details_resize(cx);
@@ -183,7 +183,7 @@ impl LibraryView {
             },
         )
         .debug_selector(|| "resize-details".into())
-        .absolute().left_0().top_0().h_full().w(px(6.))
+        .absolute().left(-ui::layout::BORDER).top_0().h_full().w(px(6.))
         .on_mouse_down(MouseButton::Left, cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
             // The shared splitter still needs this press to take keyboard focus.
             view.details.drag = Some(Resize { start: revealed, offset: revealed + event.position.x, width: revealed, pending: false });
@@ -366,7 +366,7 @@ impl LibraryView {
                 ui::layout::radius::MENU,
                 gpui::px(30.),
                 None,
-                false,
+                None,
                 theme,
             );
             let available = book.presence == Presence::Available;
@@ -417,7 +417,7 @@ impl LibraryView {
                             label: "Clear reading progress".into(),
                             description: None,
                             focus: &focus.reset,
-                            availability: self.reading_availability(book),
+                            availability: self.details_reading_availability(book),
                         },
                         IconRole::Reset,
                         theme,
@@ -484,49 +484,54 @@ impl LibraryView {
                 } else {
                     "Reading information could not be loaded."
                 };
-                body = body
-                    .child(
-                        ui::icon_label_button(
-                            Control {
-                                id: "details-read",
-                                label: label.into(),
-                                description: None,
-                                focus: &focus.read,
-                                availability: Availability::Unavailable(reason),
-                            },
-                            ButtonVariant::Primary,
-                            IconRole::Play,
-                            theme,
-                            &self.modality,
-                            window,
-                            |_, _| {},
+                body = body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(rems(8. / 16.))
+                        .child(
+                            ui::icon_label_button(
+                                Control {
+                                    id: "details-read",
+                                    label: label.into(),
+                                    description: None,
+                                    focus: &focus.read,
+                                    availability: Availability::Unavailable(reason),
+                                },
+                                ButtonVariant::Primary,
+                                IconRole::Book,
+                                theme,
+                                &self.modality,
+                                window,
+                                |_, _| {},
+                            )
+                            .w_full(),
                         )
-                        .w_full(),
-                    )
-                    .children(Self::completion_action(book).map(|action| {
-                        ui::icon_label_button(
-                            Control {
-                                id: "details-completion",
-                                label: if book.facts.manually_marked_read {
-                                    "Undo mark as read"
-                                } else {
-                                    "Mark as read"
-                                }
-                                .into(),
-                                description: None,
-                                focus: &focus.completion,
-                                availability: self.reading_availability(book),
-                            },
-                            ButtonVariant::Secondary,
-                            IconRole::Check,
-                            theme,
-                            &self.modality,
-                            window,
-                            self.reading_action(book.id.clone(), action, cx),
-                        )
-                        .w_full()
-                        .debug_selector(|| "details-completion".into())
-                    }));
+                        .children(Self::completion_action(book).map(|action| {
+                            ui::icon_label_button(
+                                Control {
+                                    id: "details-completion",
+                                    label: if book.facts.manually_marked_read {
+                                        "Undo mark as read"
+                                    } else {
+                                        "Mark as read"
+                                    }
+                                    .into(),
+                                    description: None,
+                                    focus: &focus.completion,
+                                    availability: self.details_reading_availability(book),
+                                },
+                                ButtonVariant::Secondary,
+                                IconRole::Check,
+                                theme,
+                                &self.modality,
+                                window,
+                                self.reading_action(book.id.clone(), action, cx),
+                            )
+                            .w_full()
+                            .debug_selector(|| "details-completion".into())
+                        })),
+                );
             } else {
                 let message = match book.presence {
                     Presence::Missing => "Book file missing",

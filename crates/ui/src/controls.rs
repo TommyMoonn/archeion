@@ -37,6 +37,10 @@ pub enum Availability {
     /// operation in progress. The control leaves the Tab order; focus it
     /// already holds stays.
     Unavailable(&'static str),
+    /// A transient wait for an action that will become usable again. Buttons
+    /// retain their resting paint (except in contrast themes), but have the
+    /// same disabled semantics, focus exclusion and input guard as Unavailable.
+    Pending(&'static str),
     /// Waiting for a prerequisite the user can resolve. The control stays in
     /// the Tab order and takes focus from the pointer, so every user can
     /// reach the reason.
@@ -47,8 +51,14 @@ impl Availability {
     fn reason(self) -> Option<&'static str> {
         match self {
             Self::Available => None,
-            Self::Unavailable(reason) | Self::Blocked(reason) => Some(reason),
+            Self::Unavailable(reason) | Self::Pending(reason) | Self::Blocked(reason) => {
+                Some(reason)
+            }
         }
+    }
+
+    pub(crate) fn excludes_focus(self) -> bool {
+        matches!(self, Self::Unavailable(_) | Self::Pending(_))
     }
 }
 
@@ -124,7 +134,7 @@ fn labelled(
         hover: Paint::new(c.hover, theme.control_line(), c.text_strong),
         pressed: Paint::new(c.pressed, theme.control_line(), c.text_strong),
     };
-    let unavailable = control.availability.reason().is_some();
+    let availability = control.availability;
     let look = match variant {
         ButtonVariant::Primary => filled(c.accent, c.accent_strong, c.accent_pressed, c.on_accent),
         ButtonVariant::Destructive => {
@@ -152,7 +162,7 @@ fn labelled(
     .px_3()
     .when(role.is_some(), |button| button.pl_2p5())
     .when_some(role, |button, role| {
-        button.child(glyph(role, look, unavailable, theme))
+        button.child(button_glyph(role, look, availability, theme))
     })
     // A label longer than the available width wraps and the button grows
     // taller instead of clipping it (TYP-015).
@@ -251,7 +261,7 @@ fn icon_action(
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let c = &theme.colors;
-    let unavailable = control.availability.reason().is_some();
+    let availability = control.availability;
     let labelled = label.is_some();
     let style = crate::TypeStyle {
         weight: gpui::FontWeight::MEDIUM,
@@ -291,7 +301,7 @@ fn icon_action(
     );
     let depth = base.depth;
     let button = activatable(base, look, Ring::Outside, theme, activate);
-    let glyph = glyph(role, look, unavailable, theme);
+    let glyph = button_glyph(role, look, availability, theme);
     if let Some((label, extent)) = label {
         button
             .min_w_0()
@@ -383,7 +393,7 @@ pub fn favorite_toggle(
     toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let c = &theme.colors;
-    let unavailable = control.availability.reason().is_some();
+    let availability = control.availability;
     let (size, look) = match placement {
         FavoritePlacement::Cover => {
             let (fill, line) = overlay_action_colors(theme);
@@ -460,7 +470,7 @@ pub fn favorite_toggle(
         .size(size.height())
         .min_h(size.height())
         .aria_toggled(Toggled::from(on))
-        .child(glyph(role, look, unavailable, theme))
+        .child(button_glyph(role, look, availability, theme))
 }
 
 /// The shared surface and outline for actions drawn over cover artwork.
@@ -1205,6 +1215,20 @@ pub(crate) fn glyph(role: IconRole, look: Look, unavailable: bool, theme: &Theme
         .group_hover(GROUP, |style| style.text_color(look.hover.text))
 }
 
+/// A pending button retains its resting glyph without gaining a hover state.
+fn button_glyph(
+    role: IconRole,
+    look: Look,
+    availability: Availability,
+    theme: &Theme,
+) -> gpui::Svg {
+    if matches!(availability, Availability::Pending(_)) && !theme.colors.contrast {
+        icon(role, theme).text_color(look.rest.text)
+    } else {
+        glyph(role, look, availability.reason().is_some(), theme)
+    }
+}
+
 /// The square box of a checkbox or selection mark. It sits in the compact
 /// icon slot, so it aligns with neighboring glyphs (CMP-004).
 fn mark(state: CheckState, unavailable: bool, theme: &Theme) -> Div {
@@ -1280,6 +1304,7 @@ pub(crate) struct Base {
     pub element: Stateful<Div>,
     /// Why the control cannot be used now, if it cannot.
     pub unavailable: Option<&'static str>,
+    pending: bool,
     /// Whether the keyboard focus indicator must show.
     pub indicated: bool,
     /// The window's owner and the control's focus, which decide whether a
@@ -1329,7 +1354,7 @@ pub(crate) fn base(
         (description, reason) => description.or(reason).map(SharedString::from),
     };
     let disabled = unavailable.is_some();
-    let excluded = matches!(availability, Availability::Unavailable(_));
+    let excluded = availability.excludes_focus();
     // An unavailable control takes no focus from any input method, including
     // assistive technology; focus it already holds stays (A11Y-002).
     let tracked = !excluded || focus.is_focused(window);
@@ -1388,7 +1413,7 @@ pub(crate) fn base(
         window.prevent_default();
     });
     let element = match availability {
-        Availability::Unavailable(_) => element
+        Availability::Unavailable(_) | Availability::Pending(_) => element
             // Preventing every press keeps GPUI and any focusable ancestor
             // from moving focus onto it (A11Y-002).
             .on_any_mouse_down(|_, window, _| window.prevent_default()),
@@ -1414,6 +1439,7 @@ pub(crate) fn base(
         face_radius: radius::CONTROL,
         element,
         unavailable,
+        pending: matches!(availability, Availability::Pending(_)),
         indicated,
         modality: owner,
         focus: own_focus,
@@ -1463,12 +1489,14 @@ fn activatable_with_event(
         face_radius,
         element,
         unavailable,
+        pending,
         indicated,
         modality,
         focus,
     } = base;
     let rest = match unavailable {
         Some(_) if c.contrast => contrast_disabled(look.rest, c),
+        Some(_) if pending => look.rest,
         // Content the caller adds inherits the faded text color.
         Some(_) => Paint::new(
             faded(look.rest.fill),

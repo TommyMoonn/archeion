@@ -680,7 +680,7 @@ impl LibraryView {
                             ui::layout::radius::CONTROL,
                             rems(20. / 16.).to_pixels(rem),
                             None,
-                            false,
+                            None,
                             theme,
                         )
                     })

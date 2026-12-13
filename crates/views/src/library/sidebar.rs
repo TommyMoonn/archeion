@@ -208,6 +208,7 @@ impl LibraryView {
             f32::from(width).into(),
             range,
             false,
+            self.sidebar.drag.is_some(),
             theme,
             &self.modality,
             window,
@@ -232,13 +233,14 @@ impl LibraryView {
             .w(px(6.))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |v, event: &gpui::MouseDownEvent, _, _| {
+                cx.listener(move |v, event: &gpui::MouseDownEvent, _, cx| {
                     v.sidebar.drag = Some(Drag {
                         start: width,
                         offset: width - event.position.x,
                         width,
                         pending: false,
                     });
+                    cx.notify();
                 }),
             )
             .on_key_down(cx.listener(|v, event: &gpui::KeyDownEvent, _, cx| {

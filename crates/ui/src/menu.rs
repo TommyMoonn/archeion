@@ -336,7 +336,7 @@ fn reachable(menu: &Menu) -> Rc<[usize]> {
         .iter()
         .flatten()
         .enumerate()
-        .filter(|(_, item)| !matches!(item.availability, Availability::Unavailable(_)))
+        .filter(|(_, item)| !item.availability.excludes_focus())
         .map(|(index, _)| index)
         .collect()
 }

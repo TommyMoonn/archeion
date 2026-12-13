@@ -486,7 +486,7 @@ impl LibraryView {
                         ui::layout::radius::SMALL,
                         reference(16., rem),
                         None,
-                        false,
+                        None,
                         theme,
                     )
                 })
@@ -1089,6 +1089,7 @@ impl LibraryView {
         let selected = self.selected.contains(&book.id);
         let selection_mode = self.selected.mode;
         let inspected = self.is_inspected(book);
+        let outlined = inspected && self.presentation.details_pinned;
         let item = self.item(book, cx);
         let title_style = TypeStyle {
             weight: FontWeight::SEMIBOLD,
@@ -1110,6 +1111,8 @@ impl LibraryView {
         let (label, description) = self.identity(book);
         let width = layout.item.width;
         let cover_height = width * 1.5;
+        // The hover outline and glow share one transition. Only the press
+        // moves the artwork; hovering never translates the cover.
         let hover = ui::tween(
             SharedString::from(format!("book-cover-hover:{}", book.id.as_str())),
             if item.hovered.get() && !selection_mode && !inspected {
@@ -1122,10 +1125,24 @@ impl LibraryView {
             window,
             cx,
         );
-        let lift = if theme.animate {
-            px(hover)
+        let hover = if selection_mode || inspected {
+            0.
         } else {
-            Pixels::ZERO
+            hover
+        };
+        let outline = if outlined {
+            Some((px(2.), c.accent))
+        } else if hover > 0. {
+            Some((
+                ui::layout::BORDER,
+                if c.contrast {
+                    c.text
+                } else {
+                    c.text.opacity(0.25 * hover)
+                },
+            ))
+        } else {
+            None
         };
         let available = book.presence == Presence::Available;
         let line = |pixels: f32, style: TypeStyle| style.size.to_pixels(rem) * pixels;
@@ -1168,14 +1185,15 @@ impl LibraryView {
         .flex_col()
         .w(width)
         .h(layout.item.height)
-        .when(selected, |card| {
-            card.rounded(ui::layout::radius::MENU)
-                .when(!c.contrast, |card| card.bg(c.raised))
-        })
         .child({
             let bounds = size(width, cover_height);
-            // Reserve the original cover geometry: only the artwork moves,
-            // while the card, text, hit target and overlay controls stay put.
+            // Keep the hit target, overlays, and text stationary. Large
+            // artwork needs less travel than small controls; never rebound
+            // outside its reserved slot.
+            let inset = self
+                .modality
+                .card_inset(&item.focus, theme, window, bounds)
+                .map(|edge| edge.max(Pixels::ZERO) * 0.6);
             div()
                 .relative()
                 .flex_none()
@@ -1186,16 +1204,13 @@ impl LibraryView {
                     cover(
                         shown,
                         bounds,
-                        self.modality.card_inset(&item.focus, theme, window, bounds),
+                        inset,
                         ui::layout::radius::MENU,
                         reference(30., rem),
                         progress_percent(book),
-                        inspected,
+                        outline,
                         theme,
                     )
-                    .absolute()
-                    .left_0()
-                    .top(-lift)
                     .rounded(ui::layout::radius::MENU)
                     .when(hover > 0. && !c.contrast, |cover| {
                         cover.shadow(vec![BoxShadow {
@@ -1205,16 +1220,6 @@ impl LibraryView {
                             spread_radius: Pixels::ZERO,
                             inset: false,
                         }])
-                    })
-                    .when(hover > 0. && c.contrast, |cover| {
-                        cover.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(ui::layout::radius::MENU)
-                                .border(ui::layout::BORDER)
-                                .border_color(c.text),
-                        )
                     }),
                 )
         })
@@ -1239,9 +1244,6 @@ impl LibraryView {
                 .child(title)
                 .child(meta),
         )
-        .when(selected && c.contrast, |card| {
-            card.child(inspection_outline(theme, ui::layout::radius::MENU))
-        })
         .into_any_element()
     }
 
@@ -1265,6 +1267,7 @@ impl LibraryView {
         let selected = self.selected.contains(&book.id);
         let selection_mode = self.selected.mode;
         let inspected = self.is_inspected(book);
+        let outlined = inspected && self.presentation.details_pinned;
         let item = self.item(book, cx);
         let title_style = TypeStyle {
             weight: FontWeight::SEMIBOLD,
@@ -1344,7 +1347,6 @@ impl LibraryView {
         .border_color(c.divider)
         .bg(c.tinted_surface(0.60))
         .hover(|row| row.bg(c.hover))
-        .when(selected && !c.contrast, |row| row.bg(c.raised))
         .child(cover(
             shown,
             size(cover_width, cover_width * 1.5),
@@ -1352,7 +1354,7 @@ impl LibraryView {
             ui::layout::radius::SMALL,
             reference(18., rem),
             None,
-            false,
+            None,
             theme,
         ))
         .child(
@@ -1402,10 +1404,7 @@ impl LibraryView {
                     .child(ui::selection_mark(selected, theme)),
             )
         })
-        .when(selected && c.contrast, |row| {
-            row.child(inspection_outline(theme, ui::layout::radius::MENU))
-        })
-        .when(inspected && !selected, |row| {
+        .when(outlined && !selected, |row| {
             row.shadow(inspection_shadow(theme))
                 .child(inspection_outline(theme, ui::layout::radius::MENU))
         })
@@ -1431,6 +1430,7 @@ impl LibraryView {
         let selected = self.selected.contains(&book.id);
         let selection_mode = self.selected.mode;
         let inspected = self.is_inspected(book);
+        let outlined = inspected && self.presentation.details_pinned;
         let item = self.item(book, cx);
         let title_style = TypeStyle {
             weight: FontWeight::SEMIBOLD,
@@ -1531,7 +1531,6 @@ impl LibraryView {
         .border_b(ui::layout::BORDER)
         .border_color(c.divider)
         .hover(|row| row.bg(c.hover))
-        .when(selected && !c.contrast, |row| row.bg(c.raised))
         .child(cover(
             shown,
             size(reference(ROW_COVER, rem), reference(ROW_COVER * 1.5, rem)),
@@ -1539,7 +1538,7 @@ impl LibraryView {
             ui::layout::radius::SMALL,
             reference(18., rem),
             None,
-            false,
+            None,
             theme,
         ))
         .child(identity)
@@ -1575,10 +1574,7 @@ impl LibraryView {
                     .child(ui::selection_mark(selected, theme)),
             )
         })
-        .when(selected && c.contrast, |row| {
-            row.child(inspection_outline(theme, ui::layout::radius::MENU))
-        })
-        .when(inspected && !selected, |row| {
+        .when(outlined && !selected, |row| {
             row.shadow(inspection_shadow(theme))
                 .child(inspection_outline(theme, rems(0.)))
         })
@@ -1661,14 +1657,13 @@ pub(super) fn cover(
     radius: gpui::Rems,
     glyph: Pixels,
     progress: Option<u16>,
-    selected: bool,
+    outline: Option<(Pixels, Hsla)>,
     theme: &Theme,
 ) -> Div {
     let c = &theme.colors;
     let fallback = matches!(shown, Shown::Fallback);
     let panel = c.surface;
     let line = c.line;
-    let accent = c.accent;
     div()
         .relative()
         .flex()
@@ -1715,13 +1710,13 @@ pub(super) fn cover(
                             window.paint_quad(gpui::fill(spine, line));
                         }
                     }
-                    if selected {
+                    if let Some((width, color)) = outline {
                         window.paint_quad(gpui::quad(
                             inside,
                             radius,
                             gpui::transparent_black(),
-                            px(2.),
-                            accent,
+                            width,
+                            color,
                             gpui::BorderStyle::Solid,
                         ));
                     }

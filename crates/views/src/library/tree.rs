@@ -48,7 +48,6 @@ struct TreeItem {
 pub(super) struct Tree {
     scroll: Scroll,
     items: HashMap<PathBuf, TreeItem>,
-    breadcrumbs: HashMap<PathBuf, TreeItem>,
     tab_path: Option<PathBuf>,
 }
 
@@ -100,10 +99,6 @@ fn parent(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn display(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
 impl LibraryView {
     pub(super) fn folder_index(&self) -> Option<Arc<FolderIndex>> {
         self.presented.as_ref()?.index.folders.get().cloned()
@@ -139,12 +134,7 @@ impl LibraryView {
             .folder_items
             .values()
             .any(|item| item.focus.is_focused(window));
-        let from_back = self.focus.folder_back.is_focused(window)
-            || self
-                .folder_tree
-                .breadcrumbs
-                .values()
-                .any(|item| item.focus.is_focused(window));
+        let from_heading = self.focus.folder_heading.is_focused(window);
         self.folder_books = Scoped::default();
         let selected = std::mem::take(&mut self.selected);
         let place = self.leave();
@@ -157,13 +147,13 @@ impl LibraryView {
             self.folder_tree.tab_path = Some(path);
         }
         self.enter(self.folder_navigation.place());
-        // A disappearing card/back button cannot keep focus. Tree rows
-        // retain their focus, since they remain the same navigation target.
-        if from_card || from_back {
+        // Move focus from a disappearing card to the destination heading.
+        // Tree rows retain their focus as persistent navigation targets.
+        if from_card || from_heading {
             if self.folder_overview() {
                 window.focus(&self.focus.folders, cx);
             } else {
-                window.focus(&self.focus.folder_back, cx);
+                window.focus(&self.focus.folder_heading, cx);
             }
         }
         self.request_books(cx);
@@ -178,7 +168,7 @@ impl LibraryView {
             if self.folder_overview() {
                 window.focus(&self.focus.folders, cx);
             } else {
-                window.focus(&self.focus.folder_back, cx);
+                window.focus(&self.focus.folder_heading, cx);
             }
         }
     }
@@ -214,12 +204,7 @@ impl LibraryView {
             self.folder_books = Scoped::default();
             self.folder_navigation.current = next;
             if self.destination == Collection::Folders {
-                let from_detail = self.focus.folder_back.is_focused(window)
-                    || self
-                        .folder_tree
-                        .breadcrumbs
-                        .values()
-                        .any(|item| item.focus.is_focused(window))
+                let from_detail = self.focus.folder_heading.is_focused(window)
                     || self
                         .folder_items
                         .values()
@@ -233,7 +218,7 @@ impl LibraryView {
                     if self.folder_overview() {
                         window.focus(&self.focus.folders, cx);
                     } else {
-                        window.focus(&self.focus.folder_back, cx);
+                        window.focus(&self.focus.folder_heading, cx);
                     }
                 }
             }
@@ -241,107 +226,6 @@ impl LibraryView {
         if removed_focus {
             window.focus(&self.focus.folders, cx);
         }
-    }
-
-    pub(super) fn render_folder_breadcrumb(
-        &mut self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(path) = self.folder_navigation.current.clone() else {
-            return div().into_any_element();
-        };
-        let next = parent(&path);
-        let view = cx.weak_entity();
-        let back = ui::icon_button(
-            Control {
-                id: "folder-back",
-                label: next.as_ref().map_or_else(
-                    || "Back to Folders".into(),
-                    |path| format!("Back to {}", display(path)).into(),
-                ),
-                description: None,
-                focus: &self.focus.folder_back,
-                availability: Availability::Available,
-            },
-            IconRole::Back,
-            theme,
-            &self.modality,
-            window,
-            move |window, cx| {
-                let _ = view.update(cx, |view, cx| view.open_folder(next.clone(), window, cx));
-            },
-        )
-        .debug_selector(|| "folder-back".into());
-        let mut ancestors: Vec<_> = path.ancestors().skip(1).map(Path::to_path_buf).collect();
-        ancestors.reverse();
-        self.folder_tree
-            .breadcrumbs
-            .retain(|path, _| ancestors.contains(path));
-        let mut row = div()
-            .id("folder-breadcrumb")
-            .role(Role::Group)
-            .aria_label("Folder path")
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .min_w_0()
-            .child(back);
-        for ancestor in ancestors {
-            let is_root = ancestor.as_os_str().is_empty();
-            let name: SharedString = ancestor.file_name().map_or_else(
-                || "Folders".into(),
-                |name| name.to_string_lossy().into_owned().into(),
-            );
-            let item = self
-                .folder_tree
-                .breadcrumbs
-                .entry(ancestor.clone())
-                .or_insert_with(|| TreeItem {
-                    focus: cx.focus_handle(),
-                    name: Extent::default(),
-                });
-            let target = (!is_root).then(|| ancestor.clone());
-            let view = cx.weak_entity();
-            let label = if is_root {
-                "Folders".to_owned()
-            } else {
-                display(&ancestor)
-            };
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("breadcrumb:{label}")))
-                    .max_w_full()
-                    .min_w_0()
-                    .child(
-                        ui::compact_icon_label_button(
-                            Control {
-                                id: "folder-ancestor",
-                                label: name.clone(),
-                                description: None,
-                                focus: &item.focus,
-                                availability: Availability::Available,
-                            },
-                            (name, &item.name),
-                            IconRole::Next,
-                            theme,
-                            &self.modality,
-                            window,
-                            move |window, cx| {
-                                let _ = view.update(cx, |view, cx| {
-                                    view.open_folder(target.clone(), window, cx)
-                                });
-                            },
-                        )
-                        .aria_description(label.clone())
-                        .debug_selector(move || format!("breadcrumb:{label}"))
-                        .max_w(rems(180. / 16.)),
-                    ),
-            );
-        }
-        row.into_any_element()
     }
 
     /// Flatten only expanded branches, using the index's already-sorted

@@ -328,6 +328,7 @@ pub fn splitter(
     value: f64,
     range: SliderRange,
     grow_left: bool,
+    dragging: bool,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
@@ -354,6 +355,7 @@ pub fn splitter(
     let key = change.clone();
     let input = modality.clone();
     let line = theme.colors.line;
+    let highlighted = indicated || dragging;
     let element = element
         .cursor(gpui::CursorStyle::ResizeColumn)
         .aria_numeric_value(value)
@@ -362,13 +364,14 @@ pub fn splitter(
         .aria_numeric_value_step(range.step)
         .aria_value(format!("{value} pixels"))
         .aria_orientation(Orientation::Vertical)
-        .border_r(gpui::px(2.))
-        .border_color(if indicated {
+        .when(grow_left, |e| e.border_l(gpui::px(2.)))
+        .when(!grow_left, |e| e.border_r(gpui::px(2.)))
+        .border_color(if highlighted {
             theme.colors.focus
         } else {
             crate::controls::transparent()
         })
-        .when(!indicated, |e| e.hover(move |e| e.border_color(line)))
+        .when(!highlighted, |e| e.hover(move |e| e.border_color(line)))
         .on_key_down(move |event, window, cx| {
             let mods = event.keystroke.modifiers;
             if mods.control || mods.alt || mods.platform || mods.function {

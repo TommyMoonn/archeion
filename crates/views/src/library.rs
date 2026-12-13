@@ -394,7 +394,7 @@ struct Focus {
     series_back: FocusHandle,
     series_continue: FocusHandle,
     folder_sort: FocusHandle,
-    folder_back: FocusHandle,
+    folder_heading: FocusHandle,
     switcher: FocusHandle,
     about: FocusHandle,
     settings: FocusHandle,
@@ -441,7 +441,7 @@ impl LibraryView {
             series_back: stop(),
             series_continue: stop(),
             folder_sort: stop(),
-            folder_back: stop(),
+            folder_heading: cx.focus_handle(),
             switcher: stop(),
             about: stop(),
             settings: stop(),
@@ -1789,8 +1789,6 @@ impl LibraryView {
                 .flex()
                 .child(self.render_series_back(theme, window, cx))
         });
-        let breadcrumb = (self.destination == Collection::Folders && !self.folder_overview())
-            .then(|| self.render_folder_breadcrumb(theme, window, cx));
         let c = &theme.colors;
         let m = &self.modality;
         let ready = self
@@ -2082,28 +2080,28 @@ impl LibraryView {
             .flex_col()
             .flex_1()
             .min_w(HEADER_TITLE_MIN)
-            .children(breadcrumb)
-            .when(
-                self.destination != Collection::Folders || folder_mode,
-                |title| {
-                    title.child(
-                        div()
-                            .typography(TypeRole::Caption.style(), theme)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(c.muted)
-                            .child(gpui::Text::new_inaccessible(if folder_mode {
-                                "LIBRARY FOLDERS".into()
-                            } else if self.destination == Collection::SeriesDetail {
-                                "SERIES".into()
-                            } else {
-                                "YOUR COLLECTION".into()
-                            })),
-                    )
-                },
+            .child(
+                div()
+                    .typography(TypeRole::Caption.style(), theme)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(c.muted)
+                    .child(gpui::Text::new_inaccessible(
+                        if self.destination == Collection::Folders {
+                            "LIBRARY FOLDERS".into()
+                        } else if self.destination == Collection::SeriesDetail {
+                            "SERIES".into()
+                        } else {
+                            "YOUR COLLECTION".into()
+                        },
+                    )),
             )
             .child(
                 div()
                     .id("library-heading")
+                    .when(
+                        self.destination == Collection::Folders && !folder_mode,
+                        |heading| heading.track_focus(&self.focus.folder_heading),
+                    )
                     .role(Role::Heading)
                     .aria_level(1)
                     .aria_label(detail.map_or_else(

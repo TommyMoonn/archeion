@@ -426,18 +426,40 @@ impl LibraryView {
     }
 
     pub(super) fn reading_availability(&self, book: &IndexedBook) -> Availability {
-        if self.favorite_write || self.reset_target.is_some() {
-            Availability::Unavailable("Saving reading changes.")
-        } else if self.selected.mode
-            || self.confirming_rescan
-            || self.freshness == Freshness::Refreshing
-            || (!self.folder_overview()
-                && self.destination != Collection::Series
-                && self.ready_selection_books().is_none())
-        {
+        self.reading_control_availability(book, false)
+    }
+
+    pub(super) fn details_reading_availability(&self, book: &IndexedBook) -> Availability {
+        self.reading_control_availability(book, true)
+    }
+
+    fn reading_control_availability(&self, book: &IndexedBook, details: bool) -> Availability {
+        // Keep the details actions visually stable across a serialized record
+        // write and the subsequent query publication. Neither wait admits input.
+        let pending = |reason| {
+            if details {
+                Availability::Pending(reason)
+            } else {
+                Availability::Unavailable(reason)
+            }
+        };
+        if self.selected.mode || self.confirming_rescan || self.freshness == Freshness::Refreshing {
             Availability::Unavailable("Wait for the current library.")
         } else if !book.facts.reading_ready {
             Availability::Unavailable("Reading information could not be loaded.")
+        } else if self.reset_target.is_some() {
+            Availability::Unavailable("Saving reading changes.")
+        } else if self.favorite_write {
+            pending("Saving reading changes.")
+        } else if !self.folder_overview()
+            && self.destination != Collection::Series
+            && self.ready_selection_books().is_none()
+        {
+            if matches!(self.current_result().readiness(), Readiness::Pending) {
+                pending("Wait for the current library.")
+            } else {
+                Availability::Unavailable("Wait for the current library.")
+            }
         } else {
             Availability::Available
         }
