@@ -45,6 +45,7 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
         }),
         windows: HashMap::new(),
         opening: HashSet::new(),
+        native_windows: 0,
         placement_busy: false,
         placement_prompt: false,
         placement_error: None,

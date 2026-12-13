@@ -687,7 +687,7 @@ impl LibraryView {
         self.reading_failure = None;
         if bulk {
             self.selected.saving = true;
-            self.selected.feedback = Some("Updating favorites…".into());
+            self.selected.feedback = None;
         }
         cx.notify();
         let requested = ids.clone();

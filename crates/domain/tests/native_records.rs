@@ -913,9 +913,14 @@ fn unsupported_and_corrupt_records_are_preserved() {
     let file = preferences_dir(fixture.path()).join("preferences.json");
     for (bytes, kind, expected_version) in [
         (
-            br#"{"version":5,"future_payload":[1,2]}"#.as_slice(),
+            br#"{"version":6,"future_payload":[1,2]}"#.as_slice(),
             ErrorKind::Unsupported,
-            Some(5),
+            Some(6),
+        ),
+        (
+            br#"{"version":5,"future_payload":[1,2]}"#,
+            ErrorKind::InvalidData,
+            None,
         ),
         (
             br#"{"version":0,"old_payload":true}"#,
@@ -946,7 +951,7 @@ fn unsupported_and_corrupt_records_are_preserved() {
             .and_then(|err| err.downcast_ref::<UnsupportedSchemaVersion>());
         assert_eq!(
             version.map(|version| (version.stored, version.supported)),
-            expected_version.map(|stored| (stored, 4))
+            expected_version.map(|stored| (stored, 5))
         );
         assert_eq!(
             store

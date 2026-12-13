@@ -62,6 +62,9 @@ struct Host {
     /// these count as open: another request reuses them, and closing the
     /// last created window does not exit while one is pending.
     opening: HashSet<WindowKind>,
+    /// GPUI defers HWND destruction until native dialogs release their owner.
+    /// Quitting sooner can deliver activation to AccessKit during TLS teardown.
+    native_windows: usize,
     placement_busy: bool,
     placement_prompt: bool,
     placement_error: Option<&'static str>,
@@ -186,6 +189,7 @@ pub(crate) fn run(
                     services,
                     windows: HashMap::new(),
                     opening: HashSet::new(),
+                    native_windows: 0,
                     placement_busy: false,
                     placement_prompt: false,
                     placement_error: None,
@@ -216,7 +220,8 @@ pub(crate) fn run(
                         ))
                     }));
                     if !opened {
-                        cx.update(|cx| cx.quit());
+                        // The first window may have closed before registration.
+                        cx.update(settle);
                         return;
                     }
                 }
@@ -295,6 +300,7 @@ fn quit_if_settled(cx: &mut App) {
         && !host.services.as_ref().is_ok_and(library::saving)
         && host.archive_work == 0
         && host.window_count() == 0
+        && host.native_windows == 0
         && cx.windows().is_empty()
     {
         cx.quit();
@@ -325,7 +331,7 @@ fn track_native_close(window: &Window, cx: &App, main: Option<Rc<Geometry>>) {
             return false;
         }
         let resume = resumes_startup(id, cx);
-        // WM_CLOSE can destroy the HWND before GPUI reports logical closure.
+        // Retire the route immediately, even while the HWND is still closing.
         retire_window(cx, id);
         if resume {
             cx.global_mut::<Host>().exiting = false;
@@ -666,16 +672,28 @@ fn open(kind: WindowKind, display_id: Option<DisplayId>, cx: &mut App) -> Option
             .filter(|_| main);
         let content = window_content(kind, host);
         let changes = host.appearance_changes.clone();
-        let geometry = match Geometry::install(window, main, caption.maximizable, saved, changes) {
-            Ok(geometry) => main.then_some(geometry),
-            Err(error) => {
-                eprintln!(
-                    "Could not set up the {} window frame: {error}",
-                    kind.title()
-                );
-                None
-            }
-        };
+        let (destroyed, destruction) = async_channel::bounded(1);
+        let geometry =
+            match Geometry::install(window, main, caption.maximizable, saved, changes, destroyed) {
+                Ok(geometry) => main.then_some(geometry),
+                Err(error) => {
+                    eprintln!(
+                        "Could not set up the {} window frame: {error}",
+                        kind.title()
+                    );
+                    None
+                }
+            };
+        cx.global_mut::<Host>().native_windows += 1;
+        cx.spawn(async move |cx| {
+            // Failed subclass registration also drops the sender.
+            let _ = destruction.recv().await;
+            cx.update(|cx| {
+                cx.global_mut::<Host>().native_windows -= 1;
+                quit_if_settled(cx);
+            });
+        })
+        .detach();
         SystemAppearance::refresh(SystemAppearance::read, cx);
         Appearance::attach(window, cx);
         track_native_close(window, cx, geometry);

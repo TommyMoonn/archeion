@@ -2001,6 +2001,7 @@ fn bulk_favorites_retry_only_failed_records_and_include_missing_books(cx: &mut T
     records.set_favorite(already.as_str(), true).unwrap();
     let (window, mut input) =
         presented_library(cx, Some((archive, Library::Ready(snapshot))), grid());
+    input.simulate_accessibility_activation();
     input.run_until_parked();
     click(&mut input, "select-books");
     click(&mut input, "selection-all");

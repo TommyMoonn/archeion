@@ -198,7 +198,9 @@ other line must pass. Pass `-Path <file>` to check one file.
 - `indicator-glyph`, `indicator-turn`, `indicator-role` and `indicator-busy`
   keep the routine glyph, turning, `Role::ProgressIndicator` and the busy state
   in `crates/ui/src/loading.rs`. Only `crates/ui/src/feedback.rs` also exposes a
-  running operation's progress role and busy state.
+  running operation's progress role and busy state. The folder tree's disclosure
+  chevron may turn a quarter circle with expansion progress. The check still
+  rejects other rotations in the same file.
 - `indicator-embed` rejects a call to `ui::loading` from another `ui` module.
   The region that owns the wait wraps itself. No compact action spinner exists
   until its first owner adds one (CMP-005).

@@ -1,7 +1,6 @@
 use std::{
     ffi::OsStr,
     fs,
-    io::Read,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -153,7 +152,7 @@ fn last_window_closes_after_an_accepted_preference_write() {
         "the write was released {:?} after close, past the close deadline",
         released - closed
     );
-    assert!(process.exit().success());
+    process.expect_success();
     let close_millis = released.elapsed().as_millis();
     let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
     assert!(reopened.read().unwrap().remember_window_placement);
@@ -182,7 +181,7 @@ fn last_window_close_times_out_without_abandoning_the_write() {
         process.windows("Warning").is_empty().then_some(())
     });
     close(settings);
-    assert!(process.exit().success());
+    process.expect_success();
 }
 
 /// Closes Settings, the last window, while its preference write is held, and
@@ -262,15 +261,21 @@ impl Process {
         })
     }
 
-    fn expect_error(&mut self, message: &str) {
+    fn exit_with_diagnostic(&mut self) -> (ExitStatus, String) {
+        // A panic backtrace can fill the pipe before the child exits.
+        let stderr = self.0.stderr.take().unwrap();
+        let diagnostic = thread::spawn(move || io::read_to_string(stderr).unwrap());
         let status = self.exit();
-        let mut diagnostic = String::new();
-        self.0
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut diagnostic)
-            .unwrap();
+        (status, diagnostic.join().unwrap())
+    }
+
+    fn expect_success(&mut self) {
+        let (status, diagnostic) = self.exit_with_diagnostic();
+        assert!(status.success(), "host exited with {status}: {diagnostic}");
+    }
+
+    fn expect_error(&mut self, message: &str) {
+        let (status, diagnostic) = self.exit_with_diagnostic();
         assert_eq!(status.code(), Some(STARTUP_FAILURE), "{diagnostic}");
         assert!(diagnostic.contains(message), "{diagnostic}");
     }

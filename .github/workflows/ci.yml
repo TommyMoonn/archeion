@@ -44,6 +44,9 @@ jobs:
     name: Native Windows smoke and integration
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      RUST_BACKTRACE: "1"
     outputs:
       startup_smoke: ${{ steps.smoke.outputs.startup_smoke }}
       native_integration: ${{ steps.native.outputs.native_integration }}
