@@ -1541,14 +1541,15 @@ fn items_keep_one_geometry_whatever_their_content_or_selection(cx: &mut TestAppC
         });
         input.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.selected.insert(first_id.clone());
+                let books = view.shown_books().unwrap();
+                view.selected.toggle(first_id.clone(), false, &books);
                 cx.notify();
             })
         });
         assert_eq!(items(&mut input), before, "{presentation:?}");
         input.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.selected.clear();
+                view.selected = selection::Selection::default();
                 cx.notify();
             })
         });
@@ -1641,7 +1642,8 @@ fn select_book(window: WindowHandle<HostWindow>, input: &mut VisualTestContext, 
         view.update(cx, |view, cx| {
             let books = view.shown_books().unwrap();
             let book = books.index.books().iter().find(|book| book.title == title);
-            view.selected.insert(book.unwrap().id.clone());
+            view.selected
+                .toggle(book.unwrap().id.clone(), false, &books);
             cx.notify();
         })
     });
@@ -1651,6 +1653,123 @@ fn click(input: &mut VisualTestContext, selector: &'static str) {
     let target = bounds(input, selector);
     input.simulate_click(target.center(), gpui::Modifiers::none());
     input.run_until_parked();
+}
+
+/// Selection uses the whole accepted result, not just the rows currently
+/// drawn. Filtering hides selected IDs without deselecting them (LIB-018).
+#[gpui::test]
+fn multiselection_pointer_range_offscreen_and_filtered_actions(cx: &mut TestAppContext) {
+    let count = 60;
+    let (_root, window, mut input) = many_books(cx, count, LIST);
+    let view = library_view(window, &mut input);
+    let selected =
+        |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).selected.len());
+    assert!(!drawn(&mut input, count).contains(&(count - 1)));
+    let first = bounds(&mut input, "book-0");
+    input.simulate_click(
+        first.center(),
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    input.run_until_parked();
+    assert_eq!(selected(&mut input), 1);
+    let third = bounds(&mut input, "book-2");
+    input.simulate_click(
+        third.center(),
+        gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    input.run_until_parked();
+    assert_eq!(selected(&mut input), 3);
+    let middle = bounds(&mut input, "book-1");
+    input.simulate_click(
+        middle.center(),
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    input.run_until_parked();
+    assert_eq!(selected(&mut input), 2);
+    crate::tests::press(&mut input, "ctrl-a");
+    assert_eq!(selected(&mut input), count);
+
+    // Use the actual search owner while the toolbar occupies the header.
+    window
+        .update(&mut input, |host, window, cx| {
+            let library = host.library().unwrap().clone();
+            let search = library.read(cx).search.clone();
+            search.update(cx, |search, cx| search.set_text("0000", window, cx));
+            library.update(cx, |library, cx| library.request_books(cx));
+        })
+        .unwrap();
+    input.run_until_parked();
+    assert_eq!(shown(window, &mut input), Some(1));
+    assert_eq!(selected(&mut input), count);
+    click(&mut input, "selection-all");
+    assert_eq!(selected(&mut input), count - 1);
+    click(&mut input, "selection-all");
+    assert_eq!(selected(&mut input), count);
+    click(&mut input, "selection-clear");
+    assert_eq!(selected(&mut input), 0);
+    assert!(input.update(|_, cx| view.read(cx).selected.mode));
+    click(&mut input, "selection-done");
+    assert!(!input.update(|_, cx| view.read(cx).selected.mode));
+    assert_eq!(search_text(window, &mut input), "0000");
+
+    // The explicit toolbar action must enter selection without changing the
+    // active search or selecting a book on the user's behalf.
+    click(&mut input, "select-books");
+    assert!(input.update(|_, cx| view.read(cx).selected.mode));
+    assert_eq!(selected(&mut input), 0);
+    assert_eq!(search_text(window, &mut input), "0000");
+    click(&mut input, "selection-done");
+    assert!(!input.update(|_, cx| view.read(cx).selected.mode));
+}
+
+/// The model reconciles stable IDs rather than discarding selection on every
+/// result change. An absent record remains selectable until it is forgotten.
+#[test]
+fn multiselection_reconciles_known_absent_records() {
+    let root = tempfile::tempdir().unwrap();
+    add(root.path(), "a.epub", None);
+    add(root.path(), "b.epub", None);
+    let snapshot = reconcile(root.path());
+    let index = Arc::new(BookIndex::of_snapshot(&snapshot, |_| BookFacts::default()));
+    let result = index.query(&BookQuery {
+        collection: BookCollection::Library,
+        text: String::new(),
+        filters: BookFilters::default(),
+        sort: BookSort::Title,
+    });
+    let positions = result
+        .books
+        .iter()
+        .enumerate()
+        .map(|(position, &at)| (index.books()[at].id.clone(), position))
+        .collect();
+    let books = Arc::new(Books {
+        index,
+        result,
+        positions,
+        continuation: Ok(Arc::from([])),
+        children: None,
+        has_child_folders: false,
+        series: None,
+    });
+    let mut selection = selection::Selection::default();
+    selection.select_all(&books, false);
+    assert_eq!(selection.len(), 2);
+    fs::remove_file(root.path().join("a.epub")).unwrap();
+    selection.reconcile(&reconcile(root.path()));
+    assert_eq!(selection.len(), 2);
+    let other = tempfile::tempdir().unwrap();
+    selection.reconcile(&reconcile(other.path()));
+    assert_eq!(selection.len(), 0);
 }
 
 #[gpui::test]

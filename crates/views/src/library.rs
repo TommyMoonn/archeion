@@ -48,6 +48,7 @@ mod covers;
 mod details;
 mod folders;
 mod route;
+mod selection;
 mod series;
 #[cfg(all(test, windows))]
 mod tests;
@@ -318,6 +319,7 @@ pub struct LibraryView {
     page_scroll: Scroll,
     /// Measured page header height, included in the virtual collection coordinates.
     header_height: Rc<Cell<Pixels>>,
+    primary_header_height: Rc<Cell<Pixels>>,
     child_section_height: Pixels,
     covers: covers::Covers,
     cover_redraw_pending: bool,
@@ -328,7 +330,7 @@ pub struct LibraryView {
     /// The selected books by identity, including those out of view. A
     /// destination or archive change clears them (LIB-018). Selection
     /// controls arrive with selection mode.
-    selected: HashSet<BookId>,
+    selected: selection::Selection,
     /// Where the collection keeps its place across a layout change.
     anchor: Option<collection::Anchor>,
 }
@@ -372,6 +374,10 @@ struct Focus {
     manage: FocusHandle,
     /// Clear the search that matched no books.
     clear_search: FocusHandle,
+    select_books: FocusHandle,
+    selection_all: FocusHandle,
+    selection_clear: FocusHandle,
+    selection_done: FocusHandle,
     grid_view: FocusHandle,
     list_view: FocusHandle,
 }
@@ -410,6 +416,10 @@ impl LibraryView {
             retry: stop(),
             manage: stop(),
             clear_search: stop(),
+            select_books: stop(),
+            selection_all: stop(),
+            selection_clear: stop(),
+            selection_done: stop(),
             grid_view: stop(),
             list_view: stop(),
             owner: cx.focus_handle(),
@@ -522,13 +532,14 @@ impl LibraryView {
             _folder_search: folder_subscription,
             page_scroll: Scroll::default(),
             header_height: Rc::new(Cell::new(Pixels::ZERO)),
+            primary_header_height: Rc::new(Cell::new(Pixels::ZERO)),
             child_section_height: Pixels::ZERO,
             covers: covers::Covers::default(),
             cover_redraw_pending: false,
             items: HashMap::new(),
             continuation_items: HashMap::new(),
             item_frame: 0,
-            selected: HashSet::new(),
+            selected: selection::Selection::default(),
             anchor: None,
         };
         view.present(archive);
@@ -622,6 +633,9 @@ impl LibraryView {
                 self.books = Scoped::default();
                 self.favorites = Scoped::default();
                 self.folders = Scoped::default();
+            }
+            if let Some((_, Library::Ready(snapshot))) = &archive {
+                self.selected.reconcile(snapshot);
             }
             self.present(archive);
             self.reconcile_folder_path(window, cx);
@@ -740,7 +754,9 @@ impl LibraryView {
 
     /// Moves keyboard focus to the search field (Focus search, CMD-005).
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = if self.destination == Collection::SeriesDetail {
+        let focus = if self.selected.mode {
+            self.focus.selection_done.clone()
+        } else if self.destination == Collection::SeriesDetail {
             self.focus.series_back.clone()
         } else {
             self.active_search().read(cx).focus_handle().clone()
@@ -811,7 +827,7 @@ impl LibraryView {
     /// Where the current destination is left: a return not yet made, or the
     /// first book in view. Leaving clears the selection (LIB-018).
     fn leave(&mut self) -> route::Position {
-        self.selected.clear();
+        self.selected = selection::Selection::default();
         self.details = details::Details::default();
         self.restore.take().unwrap_or_else(|| {
             if self.destination == Collection::Series {
@@ -1398,6 +1414,11 @@ impl Render for LibraryView {
             self.details_geometry(content.width, sidebar, window.rem_size());
         let workspace = content.width - sidebar - if docked { details_width } else { px(0.) };
         let books = self.shown_books();
+        if self.selected.mode
+            && let Some(current) = self.ready_selection_books().cloned()
+        {
+            self.selected.sync_visible(&current);
+        }
         let has_result = |result: &CollectionResult| {
             matches!(
                 result.readiness(),
@@ -1442,16 +1463,37 @@ impl Render for LibraryView {
             .size_full()
             .bg(theme.colors.canvas)
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if view.confirming_rescan
-                    || event.is_held
-                    || ui::text_entry_focused(window)
-                    || view.destination != Collection::Folders
-                    || view.folder_overview()
-                {
+                if view.confirming_rescan || event.is_held || ui::text_entry_focused(window) {
                     return;
                 }
                 let modifiers = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
+                if view.selected.mode && key == "escape" && !modifiers.modified() {
+                    cx.stop_propagation();
+                    view.finish_selection(window, cx);
+                    return;
+                }
+                if key == "a"
+                    && (modifiers.control || modifiers.platform)
+                    && !modifiers.alt
+                    && !modifiers.shift
+                    && view
+                        .ready_selection_books()
+                        .is_some_and(|books| !books.result.books.is_empty())
+                    && (view.selected.mode
+                        || view
+                            .items
+                            .values()
+                            .any(|item| item.focus.is_focused(window)))
+                {
+                    cx.stop_propagation();
+                    view.modality.keyboard_input(window);
+                    view.select_current(false, window, cx);
+                    return;
+                }
+                if view.destination != Collection::Folders || view.folder_overview() {
+                    return;
+                }
                 if !modifiers.control
                     && !modifiers.shift
                     && !modifiers.platform
@@ -1805,7 +1847,13 @@ impl LibraryView {
         };
         let refreshing = self.freshness == Freshness::Refreshing;
         let view = cx.entity().downgrade();
-        let rescan = ui::icon_button(
+        let grouped_utilities = !folder_mode && !series_mode;
+        let rescan_button = if grouped_utilities {
+            ui::grouped_icon_button
+        } else {
+            ui::icon_button
+        };
+        let rescan = rescan_button(
             Control {
                 id: "rescan-library",
                 label: "Rescan archive".into(),
@@ -1823,7 +1871,7 @@ impl LibraryView {
             theme,
             m,
             window,
-            move |_, cx| {
+            move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |view, cx| {
                     view.confirming_rescan = true;
                     cx.notify();
@@ -1867,7 +1915,26 @@ impl LibraryView {
                     .min_w_0()
                     .child(self.active_search().clone()),
             )
-            .child(div().flex_none().child(rescan));
+            .child(if grouped_utilities {
+                div()
+                    .id("library-utilities")
+                    .role(Role::Group)
+                    .aria_label("Library utilities")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.))
+                    .p(px(1.))
+                    .rounded(ui::layout::radius::CONTROL)
+                    .border(ui::layout::BORDER)
+                    .border_color(c.divider)
+                    .bg(c.field)
+                    .child(self.render_select_books(true, theme, window, cx))
+                    .child(rescan)
+                    .into_any_element()
+            } else {
+                div().flex_none().child(rescan).into_any_element()
+            });
         let title = div()
             .flex()
             .flex_col()
@@ -1941,18 +2008,49 @@ impl LibraryView {
             .ml(inset)
             .pt(top)
             .children(series_back)
-            .child(
+            .child(if self.selected.mode {
                 div()
                     .flex()
-                    .when(stacked, |row| row.flex_col().gap_3())
-                    .when(!stacked, |row| row.items_end().gap(HEADER_GAP))
-                    .child(title)
-                    .child(if series_detail {
-                        self.render_series_continue(detail, theme, window)
-                    } else {
-                        actions.into_any_element()
-                    }),
-            )
+                    .items_center()
+                    .min_h(
+                        self.primary_header_height
+                            .get()
+                            .max(rems(52. / 16.).to_pixels(window.rem_size())),
+                    )
+                    .child(self.render_selection(theme, window, cx))
+            } else {
+                let measured = Rc::clone(&self.primary_header_height);
+                div()
+                    .min_h(rems(52. / 16.))
+                    .child(
+                        div()
+                            .flex()
+                            .when(stacked, |row| row.flex_col().gap_3())
+                            .when(!stacked, |row| row.items_end().gap(HEADER_GAP))
+                            .child(title)
+                            .child(if series_detail {
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(self.render_select_books(false, theme, window, cx))
+                                    .child(self.render_series_continue(detail, theme, window))
+                                    .into_any_element()
+                            } else {
+                                actions.into_any_element()
+                            }),
+                    )
+                    .on_children_prepainted(move |children, window, _| {
+                        if let Some(child) = children.first() {
+                            measured.set(
+                                child
+                                    .size
+                                    .height
+                                    .max(rems(52. / 16.).to_pixels(window.rem_size())),
+                            );
+                        }
+                    })
+            })
             .child(ui::loading(
                 ui::status_line(
                     "library-status",
@@ -2200,12 +2298,6 @@ impl LibraryView {
             && current.value.result.outcome != Outcome::Found
         {
             self.restore = None;
-        }
-        if self.destination == Collection::SeriesDetail
-            && let Readiness::Ready(current) = self.current_result().readiness()
-        {
-            let result = current.value.clone();
-            self.selected.retain(|id| result.positions.contains_key(id));
         }
         let m = &self.modality;
         let region = div()

@@ -373,7 +373,7 @@ impl ContinueLayout {
 
 impl LibraryView {
     fn is_inspected(&self, book: &IndexedBook) -> bool {
-        self.selected.is_empty() && self.details.inspects(&book.id)
+        !self.selected.mode && self.details.inspects(&book.id)
     }
 
     fn render_continuation(
@@ -813,6 +813,11 @@ impl LibraryView {
             } else {
                 "Books"
             })
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                if view.selection_navigation(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .absolute()
             .inset_0()
             .child(block)
@@ -842,6 +847,74 @@ impl LibraryView {
             .children(section)
             .child(list)
             .into_any_element()
+    }
+
+    /// Arrow navigation while selecting uses the complete result and its
+    /// layout, rather than just the virtualized rows that currently exist.
+    fn selection_navigation(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        if self.confirming_rescan || modifiers.alt || !(self.selected.mode || modifiers.shift) {
+            return false;
+        }
+        let Some(books) = self.ready_selection_books().cloned() else {
+            return false;
+        };
+        let Some(anchor) = self
+            .anchor
+            .as_ref()
+            .filter(|anchor| Arc::ptr_eq(&anchor.books, &books))
+        else {
+            return false;
+        };
+        let layout = anchor.layout;
+        let Some((id, &position)) = self
+            .items
+            .iter()
+            .find(|(_, item)| item.focus.is_focused(window))
+            .and_then(|(id, _)| {
+                books
+                    .positions
+                    .get(id)
+                    .map(|position| (id.clone(), position))
+            })
+        else {
+            return false;
+        };
+        let count = books.result.books.len();
+        let next = match event.keystroke.key.as_str() {
+            "up" => position.saturating_sub(layout.columns),
+            "down" => (position + layout.columns).min(count - 1),
+            "left" if layout.columns > 1 => position.saturating_sub(1),
+            "right" if layout.columns > 1 => (position + 1).min(count - 1),
+            "home" if modifiers.shift => 0,
+            "end" if modifiers.shift => count - 1,
+            _ => return false,
+        };
+        let book = &books.index.books()[books.result.books[next]];
+        if modifiers.shift {
+            self.begin_selection(window, cx);
+            self.selected.anchor_from(&id, &books);
+            self.selected.toggle(book.id.clone(), true, &books);
+        }
+        let item = self.item(book, cx);
+        self.modality.keyboard_input(window);
+        window.focus(&item.focus, cx);
+        let top = layout.row_top(next / layout.columns);
+        let bottom = top + layout.item.height;
+        let offset = self.page_scroll.offset();
+        let viewport = self.modality.content_size(window).height;
+        if top < offset {
+            self.page_scroll.scroll_to(top);
+        } else if bottom > offset + viewport {
+            self.page_scroll.scroll_to(bottom - viewport);
+        }
+        cx.notify();
+        true
     }
 
     /// The card or row of the book at `position`, keyed by the book so its
@@ -970,6 +1043,7 @@ impl LibraryView {
         let rem = window.rem_size();
         let shown = self.covers.show(book);
         let selected = self.selected.contains(&book.id);
+        let selection_mode = self.selected.mode;
         let inspected = self.is_inspected(book);
         let item = self.item(book, cx);
         let title_style = TypeStyle {
@@ -1006,7 +1080,7 @@ impl LibraryView {
                 .child(label.clone()),
         );
         let meta = self.meta_line(book, &item.detail, theme);
-        ui::collection_activation(
+        ui::collection_activation_with_modifiers(
             ui::collection_item(
                 Control {
                     id: "book",
@@ -1025,7 +1099,7 @@ impl LibraryView {
             ),
             &item.focus,
             &self.modality,
-            Self::details_action(book.id.clone(), cx),
+            Self::book_action(book.id.clone(), cx),
         )
         .debug_selector(move || format!("book-{position}"))
         .flex_none()
@@ -1033,6 +1107,10 @@ impl LibraryView {
         .flex_col()
         .w(width)
         .h(layout.item.height)
+        .when(selected, |card| {
+            card.rounded(ui::layout::radius::MENU)
+                .when(!c.contrast, |card| card.bg(c.raised))
+        })
         .child({
             let bounds = size(width, cover_height);
             cover(
@@ -1042,18 +1120,18 @@ impl LibraryView {
                 ui::layout::radius::MENU,
                 reference(30., rem),
                 progress_percent(book),
-                selected || inspected,
+                inspected,
                 theme,
             )
             .debug_selector(move || format!("book-cover-{position}"))
         })
-        .when(selected, |card| {
+        .when(selection_mode, |card| {
             card.child(
                 div()
                     .absolute()
                     .top(reference(OVERLAY_INSET, rem))
                     .left(reference(OVERLAY_INSET, rem))
-                    .child(ui::selection_mark(true, theme)),
+                    .child(ui::selection_mark(selected, theme)),
             )
         })
         .child(
@@ -1068,6 +1146,9 @@ impl LibraryView {
                 .child(title)
                 .child(meta),
         )
+        .when(selected && c.contrast, |card| {
+            card.child(inspection_outline(theme, ui::layout::radius::MENU))
+        })
         .into_any_element()
     }
 
@@ -1089,6 +1170,7 @@ impl LibraryView {
         let rem = window.rem_size();
         let shown = self.covers.show(book);
         let selected = self.selected.contains(&book.id);
+        let selection_mode = self.selected.mode;
         let inspected = self.is_inspected(book);
         let item = self.item(book, cx);
         let title_style = TypeStyle {
@@ -1131,7 +1213,7 @@ impl LibraryView {
             },
             rem,
         );
-        ui::collection_activation(
+        ui::collection_activation_with_modifiers(
             ui::collection_item(
                 Control {
                     id: "book",
@@ -1150,7 +1232,7 @@ impl LibraryView {
             ),
             &item.focus,
             &self.modality,
-            Self::details_action(book.id.clone(), cx),
+            Self::book_action(book.id.clone(), cx),
         )
         .debug_selector(move || format!("book-{position}"))
         .flex()
@@ -1158,13 +1240,14 @@ impl LibraryView {
         .gap(reference(15., rem))
         .w(layout.item.width)
         .h(layout.item.height)
-        .px(reference(14., rem))
+        .pl(reference(14., rem))
+        .pr(reference(14. + ROW_ACTIONS + ROW_GAP, rem))
         .rounded(ui::layout::radius::MENU)
         .border(ui::layout::BORDER)
         .border_color(c.line)
         .bg(c.panel)
         .hover(|row| row.bg(c.hover))
-        .when(selected, |row| row.bg(c.accent_soft))
+        .when(selected && !c.contrast, |row| row.bg(c.raised))
         .child(cover(
             shown,
             size(cover_width, cover_width * 1.5),
@@ -1210,7 +1293,21 @@ impl LibraryView {
                         .child(status),
                 ),
         )
-        .when(selected, |row| row.child(ui::selection_mark(true, theme)))
+        .when(selection_mode, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .right(reference(14., rem))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(ui::selection_mark(selected, theme)),
+            )
+        })
+        .when(selected && c.contrast, |row| {
+            row.child(inspection_outline(theme, ui::layout::radius::MENU))
+        })
         .when(inspected && !selected, |row| {
             row.shadow(inspection_shadow(theme))
                 .child(inspection_outline(theme, ui::layout::radius::MENU))
@@ -1235,6 +1332,7 @@ impl LibraryView {
         let rem = window.rem_size();
         let shown = self.covers.show(book);
         let selected = self.selected.contains(&book.id);
+        let selection_mode = self.selected.mode;
         let inspected = self.is_inspected(book);
         let item = self.item(book, cx);
         let title_style = TypeStyle {
@@ -1302,7 +1400,7 @@ impl LibraryView {
             .child(self.meta_line(book, &item.detail, theme));
         identity.style().flex_grow = Some(1.2);
         identity.style().flex_shrink = Some(1.);
-        ui::collection_activation(
+        ui::collection_activation_with_modifiers(
             ui::collection_item(
                 Control {
                     id: "book",
@@ -1321,7 +1419,7 @@ impl LibraryView {
             ),
             &item.focus,
             &self.modality,
-            Self::details_action(book.id.clone(), cx),
+            Self::book_action(book.id.clone(), cx),
         )
         .debug_selector(move || format!("book-{position}"))
         .flex()
@@ -1336,17 +1434,7 @@ impl LibraryView {
         .border_b(ui::layout::BORDER)
         .border_color(c.divider)
         .hover(|row| row.bg(c.hover))
-        .when(selected, |row| {
-            row.bg(c.accent_soft).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.))
-                    .bg(c.accent),
-            )
-        })
+        .when(selected && !c.contrast, |row| row.bg(c.raised))
         .child(cover(
             shown,
             size(reference(ROW_COVER, rem), reference(ROW_COVER * 1.5, rem)),
@@ -1378,7 +1466,7 @@ impl LibraryView {
                     )),
             )
         })
-        .when(selected, |row| {
+        .when(selection_mode, |row| {
             row.child(
                 div()
                     .absolute()
@@ -1387,8 +1475,11 @@ impl LibraryView {
                     .right(reference(ROW_INSET_INLINE, rem))
                     .flex()
                     .items_center()
-                    .child(ui::selection_mark(true, theme)),
+                    .child(ui::selection_mark(selected, theme)),
             )
+        })
+        .when(selected && c.contrast, |row| {
+            row.child(inspection_outline(theme, ui::layout::radius::MENU))
         })
         .when(inspected && !selected, |row| {
             row.shadow(inspection_shadow(theme))

@@ -2,8 +2,9 @@
 //! A11Y-012), with the shared selection mark and cover artwork decoding.
 
 use gpui::{
-    App, Div, FocusHandle, ParentElement, Pixels, RenderImage, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    App, Div, FocusHandle, InteractiveElement, Modifiers, ParentElement, Pixels, RenderImage, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 use image::{Frame, ImageFormat};
 use std::rc::Rc;
@@ -68,20 +69,63 @@ pub fn collection_activation(
     modality: &FocusModality,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    collection_activation_impl(item, focus, modality, false, move |_, window, cx| {
+        activate(window, cx);
+    })
+}
+
+/// Collection activation with the pointer modifiers preserved. Unmodified
+/// keyboard and accessibility activation share the same path.
+pub fn collection_activation_with_modifiers(
+    item: Stateful<Div>,
+    focus: &FocusHandle,
+    modality: &FocusModality,
+    activate: impl Fn(Modifiers, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    collection_activation_impl(item, focus, modality, true, activate)
+}
+
+fn collection_activation_impl(
+    item: Stateful<Div>,
+    focus: &FocusHandle,
+    modality: &FocusModality,
+    modified_keys: bool,
+    activate: impl Fn(Modifiers, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let activate = Rc::new(activate);
     let click = Rc::clone(&activate);
+    let keys = Rc::clone(&activate);
+    let keyboard_owner = modality.clone();
+    let keyboard_target = focus.clone();
     let owner = modality.clone();
     let target = focus.clone();
     item.cursor_pointer()
-        .on_click(move |_, window, cx| {
+        .on_click(move |event, window, cx| {
             cx.stop_propagation();
             if !owner.blocks(&target, window) {
-                click(window, cx);
+                click(event.modifiers(), window, cx);
+            }
+        })
+        .on_key_down(move |event, window, cx| {
+            let modifiers = event.keystroke.modifiers;
+            if modified_keys
+                && keyboard_target.is_focused(window)
+                && !keyboard_owner.blocks(&keyboard_target, window)
+                && !event.is_held
+                && !modifiers.alt
+                && (modifiers.control || modifiers.shift || modifiers.platform)
+                && matches!(event.keystroke.key.as_str(), "space" | "enter")
+            {
+                cx.stop_propagation();
+                keyboard_owner.keyboard_input(window);
+                keys(modifiers, window, cx);
             }
         })
         .on_a11y_action(
             gpui::AccessibleAction::Click,
-            modality.guard(focus, move |_, window, cx| activate(window, cx)),
+            modality.guard(focus, move |_, window, cx| {
+                activate(Modifiers::default(), window, cx)
+            }),
         )
 }
 

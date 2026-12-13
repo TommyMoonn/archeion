@@ -58,11 +58,11 @@ impl LibraryView {
     pub(super) fn details_action(
         id: BookId,
         cx: &mut Context<Self>,
-    ) -> impl Fn(&mut Window, &mut App) + 'static {
+    ) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
         let view = cx.weak_entity();
         move |window, cx| {
             let _ = view.update(cx, |view, cx| {
-                if view.confirming_rescan || !view.selected.is_empty() {
+                if view.confirming_rescan || view.selected.mode {
                     return;
                 }
                 // A retained result must not open details for a retired
@@ -294,7 +294,7 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.sync_details(cx);
-        let visible = self.details.selected.is_some() && self.selected.is_empty();
+        let visible = self.details.selected.is_some() && !self.selected.mode;
         let open = docked || (visible && !self.details.closing);
         let progress = ui::tween(
             "book-details-slide",
@@ -327,11 +327,15 @@ impl LibraryView {
             .as_ref()
             .zip(self.details.at)
             .map(|(index, at)| &index.books()[at]);
-        let body = if !self.selected.is_empty() || self.details.selected.is_none() {
-            let (heading, description) = if self.selected.len() > 1 {
+        let body = if self.selected.mode || self.details.selected.is_none() {
+            let (heading, description) = if self.selected.mode {
                 (
-                    format!("{} books selected", self.selected.len()),
-                    "Use the selection bar to manage these books together.",
+                    if self.selected.len() == 1 {
+                        "1 book selected".to_owned()
+                    } else {
+                        format!("{} books selected", self.selected.len())
+                    },
+                    "Use the selection bar to manage your selection.",
                 )
             } else {
                 (

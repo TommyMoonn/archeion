@@ -228,7 +228,6 @@ impl LibraryView {
                         .items
                         .values()
                         .any(|item| item.focus.is_focused(window));
-                self.selected.clear();
                 self.enter(self.folder_navigation.place());
                 if from_detail {
                     if self.folder_overview() {

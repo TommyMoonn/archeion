@@ -175,6 +175,45 @@ pub fn icon_button(
     ))
 }
 
+/// A compact icon action inside a shared utility frame. The surrounding
+/// group owns its outline and surface; each action retains its own focus,
+/// tooltip, availability and activation.
+pub fn grouped_icon_button(
+    control: Control,
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    let unavailable = control.availability.reason().is_some();
+    let look = Look {
+        rest: Paint::new(transparent(), c.quiet_line, c.text),
+        hover: Paint::new(c.hover, c.line, c.text_strong),
+        pressed: Paint::new(c.pressed, c.line, c.text_strong),
+    };
+    let mut base = base(
+        control,
+        Role::Button,
+        true,
+        Hint::Name,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    base.face_radius = radius::SMALL;
+    let side = ControlSize::Compact.height();
+    activatable(base, look, Ring::Inside, theme, activate)
+        .flex_none()
+        .justify_center()
+        .size(side)
+        .min_h(side)
+        .rounded(radius::SMALL)
+        .child(glyph(role, look, unavailable, theme).size(reference(18.)))
+}
+
 /// A quiet inline action with a leading icon and a bounded text label.
 /// Keep the accessible name intact and offer a tooltip only for clipped text
 /// or an unavailable action.
