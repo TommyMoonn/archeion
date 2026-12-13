@@ -282,7 +282,7 @@ describe("release-candidate workflow", () => {
 
   it("runs only after successful push CI on the exact main SHA, with read-only detection", () => {
     expect(releaseWorkflow).toContain("workflow_run:");
-    expect(releaseWorkflow).toContain("workflows: [CI]");
+    expect(releaseWorkflow).toContain("workflows: [ci]");
     expect(releaseWorkflow).toContain("types: [completed]");
     expect(releaseWorkflow).toContain("branches: [main]");
     expect(releaseWorkflow).toContain("workflow_run.conclusion == 'success'");

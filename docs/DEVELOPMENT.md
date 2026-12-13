@@ -147,13 +147,16 @@ test's own fixtures.
 To run one scope, append it to the direct command, such as
 `pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Independent`.
 
-| Scope         | Verification                                                                                                                                                                                                                                                                                 |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Routine`     | The default. `Workspace` and `Independent`.                                                                                                                                                                                                                                                  |
-| `Workspace`   | Dependency graph, formatting without writes, compilation of all targets, Clippy with warnings denied (also with `native-tests`), the [routine loading check](#routine-loading-check), non-interactive tests for every package except `domain` and `epub`, and a hashed locked release build. |
-| `Independent` | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                                                                                                                                          |
-| `Smoke`       | The real-window process lifecycle cases behind `just smoke`.                                                                                                                                                                                                                                 |
-| `Native`      | The real-window integration suite behind `just test-native`: every `host::tests` case except the smoke cases. It lists the selected tests first and fails if none are selected, any is ignored, or any does not report a pass.                                                               |
+| Scope         | Verification                                                                                                                                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Routine`     | The default. `Workspace` and `Independent`.                                                                                                                                                                                    |
+| `Workspace`   | `Static`, `Tests` and `Release`.                                                                                                                                                                                               |
+| `Static`      | Formatting, the [routine loading check](#routine-loading-check), dependency graph, compilation of all targets and Clippy with warnings denied (also with `native-tests`).                                                      |
+| `Tests`       | Non-interactive workspace tests except `domain` and `epub`.                                                                                                                                                                    |
+| `Release`     | Build the locked production executable and report its SHA-256 hash.                                                                                                                                                            |
+| `Independent` | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                                                                            |
+| `Smoke`       | The real-window process lifecycle cases behind `just smoke`.                                                                                                                                                                   |
+| `Native`      | The real-window integration suite behind `just test-native`: every `host::tests` case except the smoke cases. It lists the selected tests first and fails if none are selected, any is ignored, or any does not report a pass. |
 
 To exercise the native launch arguments from a development shell, run
 `cargo run --locked -p archeion --profile interactive -- --open-epub "C:\Books\A book.epub"`.
@@ -1029,15 +1032,18 @@ but this bounded install and uninstall smoke does not exercise it.
 
 ## Migration CI
 
-Every pull request and push to `main` runs four required jobs. Three Windows
-jobs invoke the shared native script for the scopes above. The Ubuntu website
-job runs documentation source checks, website tooling tests and typechecking,
+Every pull request and push to `main` runs four required jobs. Each Windows
+job caches Rust dependencies separately. `rust checks` runs `Static` then
+`Tests`. `domain and epub tests` runs `Independent`. `windows build and integration`
+runs `Release`, `Smoke` and `Native` on one runner so Cargo can reuse compatible
+optimized dependencies. Only the test host requests extra line tables.
+The Ubuntu website job runs documentation source checks, tooling tests and typechecking,
 the production build and artifact validation, and the production website
 browser contracts. Checkout logs identify the candidate revision. The native
 script logs its toolchain and Cargo commands.
 
-`CI Gate` requires every expected job to succeed and Windows startup to report
-a completed smoke. The website test and browser steps require a positive
+`ci gate` requires every expected job to succeed and both Windows suites to report
+passing results. The website test and browser steps require a positive
 passing count. Playwright also fails the job when a test passes only after
 retry. The gate rejects missing, failed, cancelled, and skipped jobs.
 Dependency Review remains an independent PR check. Release follows successful

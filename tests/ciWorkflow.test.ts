@@ -53,7 +53,7 @@ function runGate(needs: unknown) {
 describe("CI workflow contract", () => {
   it("runs the complete native and website job set for every CI candidate", () => {
     expect(workflow).toMatch(
-      /^name: CI\n\non:\n {2}pull_request:\n {2}push:\n {4}branches:\n {6}- main/,
+      /^name: ci\n\non:\n {2}pull_request:\n {2}push:\n {4}branches:\n {6}- main/,
     );
     expect(workflow).toContain(
       "group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
@@ -71,7 +71,7 @@ describe("CI workflow contract", () => {
     expect(gate).toContain(
       `    needs:\n${requiredJobs.map((job) => `      - ${job}`).join("\n")}\n    runs-on:`,
     );
-    expect(gate).toContain("    name: CI Gate");
+    expect(gate).toContain("    name: ci gate");
     expect(gate).toContain("    if: ${{ always() }}");
     expect(gate).toContain("          REQUIRED_JOBS: ${{ toJSON(needs) }}");
     expect(gate).toContain("run: node scripts/ci-validation-policy.mjs gate");
@@ -80,15 +80,18 @@ describe("CI workflow contract", () => {
 
   it("runs the shared Windows verification and carries evidence from both native suites", () => {
     for (const [jobId, scope] of [
-      ["native-checks", "Workspace"],
+      ["native-checks", "Static"],
+      ["native-checks", "Tests"],
       ["native-independent", "Independent"],
+      [smokeJob, "Release"],
     ]) {
       const job = jobSource(jobId);
       expect(job).toContain("runs-on: windows-latest");
+      expect(job).toMatch(/uses: Swatinem\/rust-cache@[a-f0-9]{40}/);
       expect(job).toContain(`shell: pwsh\n        run: ${verifyScript} -Scope ${scope}`);
     }
     const native = jobSource(smokeJob);
-    expect(native).toContain("runs-on: windows-latest");
+    const release = native.indexOf(`run: ${verifyScript} -Scope Release`);
     expect(native).toContain("startup_smoke: ${{ steps.smoke.outputs.startup_smoke }}");
     expect(native).toContain("native_integration: ${{ steps.native.outputs.native_integration }}");
     const smoke = native.indexOf(
@@ -97,7 +100,7 @@ describe("CI workflow contract", () => {
     const suite = native.indexOf(
       `id: native\n        shell: pwsh\n        run: ${verifyScript} -Scope Native`,
     );
-    expect(smoke).toBeGreaterThanOrEqual(0);
+    expect(smoke).toBeGreaterThan(release);
     expect(suite).toBeGreaterThan(smoke);
   });
 
@@ -208,7 +211,7 @@ describe("CI workflow contract", () => {
   });
 
   it("reviews high severity dependency changes without withholding a check from ordinary PRs", () => {
-    expect(dependencyReviewWorkflow).toContain("name: Dependency Review");
+    expect(dependencyReviewWorkflow).toContain("name: dependency review");
     expect(dependencyReviewWorkflow).toMatch(/\bon:\r?\n {2}pull_request:/);
     expect(dependencyReviewWorkflow).not.toMatch(/\bpaths(?:-ignore)?:/);
     expect(dependencyReviewWorkflow).toMatch(/permissions:\r?\n {2}contents: read/);
@@ -222,13 +225,13 @@ describe("CI workflow contract", () => {
   });
 
   it("runs SHA-pinned default CodeQL scans for both languages weekly or on manual dispatch", () => {
-    expect(codeqlWorkflow).toContain("name: CodeQL");
+    expect(codeqlWorkflow).toContain("name: codeql");
     expect(codeqlWorkflow).toMatch(
       /\bon:\r?\n {2}workflow_dispatch:\r?\n {2}schedule:\r?\n {4}- cron: "17 6 \* \* 2"/,
     );
     expect(codeqlWorkflow).not.toMatch(/^ {2}(?:pull_request|push):/m);
-    expect(workflow).not.toContain("CodeQL");
-    expect(codeqlWorkflow).toContain("name: CodeQL (${{ matrix.language }})");
+    expect(workflow).not.toMatch(/codeql/i);
+    expect(codeqlWorkflow).toContain("name: codeql (${{ matrix.language }})");
     expect(codeqlWorkflow).toContain(
       "- language: javascript-typescript\n            runner: ubuntu-latest",
     );
@@ -250,7 +253,7 @@ describe("CI workflow contract", () => {
   });
 });
 
-describe("CI Gate result check", () => {
+describe("ci gate result check", () => {
   it("passes when all required jobs succeed and Windows smoke executed", () => {
     const result = runGate(passingNeeds());
     expect(result.status, result.stderr).toBe(0);
@@ -272,7 +275,7 @@ describe("CI Gate result check", () => {
     for (const job of requiredJobs) {
       const missing = passingNeeds();
       delete missing[job];
-      expect(() => checkGate(missing)).toThrow("CI Gate is missing validation jobs");
+      expect(() => checkGate(missing)).toThrow("ci gate is missing validation jobs");
     }
     expect(() => checkGate({ ...passingNeeds(), extra: { result: "success" } })).toThrow(
       "unknown jobs",

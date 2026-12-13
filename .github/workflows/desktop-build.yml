@@ -1,4 +1,4 @@
-name: Windows installers
+name: windows installers
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ env:
 
 jobs:
   windows:
-    name: Windows x64 installers
+    name: windows x64 installers
     runs-on: windows-latest
     timeout-minutes: 60
     env:

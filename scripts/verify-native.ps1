@@ -1,6 +1,6 @@
 param(
     # Routine scopes open no windows. Smoke and Native require an isolated desktop.
-    [ValidateSet('Routine', 'Workspace', 'Independent', 'Smoke', 'Native')]
+    [ValidateSet('Routine', 'Workspace', 'Static', 'Tests', 'Release', 'Independent', 'Smoke', 'Native')]
     [string] $Scope = 'Routine',
     [switch] $Offline
 )
@@ -86,6 +86,8 @@ function Invoke-NativeHostTests {
     $mode = if ($List) { @('--list', '--format', 'terse') } else { @('--format', 'pretty', '--test-threads', '1') }
     $arguments = @(
         'test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion',
+        # Keep host backtraces without recompiling all release dependencies with debug info.
+        '--config', 'profile.release.package.archeion.debug="line-tables-only"',
         '--features', 'native-tests', '--target', $target, '--'
     ) + $mode + $Selection
     # Streamed, so a failing test's report reaches the log before Cargo's status throws.
@@ -129,17 +131,21 @@ try {
         'host::tests::external_epubs_report_their_problem_or_an_unavailable_reader_without_a_window'
     )
 
-    if ($Scope -in @('Routine', 'Workspace')) {
+    if ($Scope -in @('Routine', 'Workspace', 'Static')) {
+        Invoke-Cargo fmt --all --check
+        & (Join-Path $PSScriptRoot 'check-routine-loading.ps1')
         $metadata = Invoke-Cargo metadata --format-version 1 $lockMode --filter-platform $target | Out-String | ConvertFrom-Json
         Test-WorkspaceGraph $metadata
-        Invoke-Cargo fmt --all --check
         Invoke-Cargo check $lockMode --workspace --all-targets --target $target
         Invoke-Cargo -Arguments @('clippy', $lockMode, '--workspace', '--all-targets', '--target', $target, '--', '-D', 'warnings')
         # The interactive host suite compiles only on request; lint it without running it.
         Invoke-Cargo -Arguments @('clippy', $lockMode, '--package', 'archeion', '--all-targets', '--features', 'native-tests', '--target', $target, '--', '-D', 'warnings')
-        & (Join-Path $PSScriptRoot 'check-routine-loading.ps1')
+    }
+    if ($Scope -in @('Routine', 'Workspace', 'Tests')) {
         # Every package's non-interactive tests. Independent tests domain and epub against their own graphs.
         Invoke-Cargo test $lockMode --workspace --exclude domain --exclude epub --target $target
+    }
+    if ($Scope -in @('Routine', 'Workspace', 'Release')) {
         $release = Invoke-Cargo build $lockMode --release --package archeion --target $target --message-format=json-render-diagnostics |
             ForEach-Object { ConvertFrom-Json -InputObject $_ } |
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -ceq 'archeion' -and $_.executable }
