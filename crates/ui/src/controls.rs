@@ -204,6 +204,7 @@ pub fn grouped_icon_button(
         |_| {},
     );
     base.face_radius = radius::SMALL;
+    let depth = base.depth;
     let side = ControlSize::Compact.height();
     activatable(base, look, Ring::Inside, theme, activate)
         .flex_none()
@@ -211,7 +212,10 @@ pub fn grouped_icon_button(
         .size(side)
         .min_h(side)
         .rounded(radius::SMALL)
-        .child(glyph(role, look, unavailable, theme).size(reference(18.)))
+        .child(motion::pressed_glyph(
+            glyph(role, look, unavailable, theme).size(reference(18.)),
+            depth,
+        ))
 }
 
 /// A quiet inline action with a leading icon and a bounded text label.
@@ -275,17 +279,18 @@ fn icon_action(
         hover: Paint::new(hover, line, c.text_strong),
         pressed: Paint::new(pressed, line, c.text_strong),
     };
-    let button = interactive(
+    let base = base(
         control,
         Role::Button,
+        true,
         hint,
-        look,
-        Ring::Outside,
         theme,
         modality,
         window,
-        activate,
+        |_| {},
     );
+    let depth = base.depth;
+    let button = activatable(base, look, Ring::Outside, theme, activate);
     let glyph = glyph(role, look, unavailable, theme);
     if let Some((label, extent)) = label {
         button
@@ -312,7 +317,7 @@ fn icon_action(
                 ),
             )
     } else {
-        button.child(glyph)
+        button.child(motion::pressed_glyph(glyph, depth))
     }
 }
 
@@ -339,19 +344,23 @@ pub fn icon_toggle(
             pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
         }
     };
-    square(interactive(
+    let base = base(
         control,
         Role::Button,
+        true,
         Hint::Name,
-        look,
-        Ring::Outside,
         theme,
         modality,
         window,
-        toggle,
-    ))
-    .aria_toggled(Toggled::from(on))
-    .child(glyph(role, look, unavailable, theme))
+        |_| {},
+    );
+    let depth = base.depth;
+    square(activatable(base, look, Ring::Outside, theme, toggle))
+        .aria_toggled(Toggled::from(on))
+        .child(motion::pressed_glyph(
+            glyph(role, look, unavailable, theme),
+            depth,
+        ))
 }
 
 /// A two-state preference that applies immediately. Its name stays constant
@@ -1329,7 +1338,7 @@ fn activatable_with_event(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         let mut face = bounds.dilate(BORDER);
-                        let delta = motion::inset(face.size, depth, 0.04);
+                        let delta = motion::inset(face.size, depth, motion::CONTROL_PRESS);
                         let paint = if !face.contains(&window.mouse_position()) {
                             rest
                         } else if held {

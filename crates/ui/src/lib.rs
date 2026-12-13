@@ -49,7 +49,7 @@ pub use icons::{Assets, IconFamily, IconRole, icon};
 pub use layout::{ControlSize, Density};
 pub use loading::loading;
 pub use menu::{Menu, MenuItem, MenuTrigger, context_menu, invokes_context_menu, menu_button};
-pub use motion::{EMPHASIZED, PageEntry, STANDARD, tween};
+pub use motion::{EMPHASIZED, PageEntry, STANDARD, ViewEntry, tween};
 pub use overlay::region;
 pub use picker::{Choice, SearchCopy, search_picker, select};
 pub use readiness::{Current, Readiness, Scoped};

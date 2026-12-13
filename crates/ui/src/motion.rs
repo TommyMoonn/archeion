@@ -6,7 +6,7 @@
 //! dismissal, and is never the only sign of a state change.
 
 mod press;
-pub(crate) use press::{Presses, inset};
+pub(crate) use press::{CONTROL_PRESS, Presses, inset, pressed_glyph};
 
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,10 @@ pub const STANDARD: Duration = Duration::from_millis(150);
 pub const EMPHASIZED: Duration = Duration::from_millis(180);
 /// One page of a task replacing another.
 const PAGE: Duration = Duration::from_millis(160);
+/// A Library collection's entrance.
+const VIEW: Duration = Duration::from_millis(200);
+/// How far a collection rises as it enters.
+const RISE: f32 = 8.;
 
 /// A value moving toward a target over a duration. A new target starts
 /// from the value currently shown, so an interrupted or reversed transition
@@ -176,11 +180,52 @@ impl PageEntry {
     }
 }
 
+/// A collection that rises and fades in once on intentional entry. Its
+/// owner starts it; data updates, filtering and sorting do not. An entry
+/// during one still running continues it rather than fading the content
+/// out again (INT-025, INT-028).
+#[derive(Default)]
+pub struct ViewEntry(Entry);
+
+impl ViewEntry {
+    pub fn start(&self) {
+        self.start_at(Instant::now());
+    }
+
+    fn start_at(&self, now: Instant) {
+        if self.0.sample(now, VIEW, true) == 1. {
+            self.0.0.set(Some(now));
+        }
+    }
+
+    pub fn render(&self, view: Div, theme: &Theme, window: &Window) -> Div {
+        let shown = self.0.shown(VIEW, theme.animate, window);
+        view.relative().top(px(RISE * (1. - shown))).opacity(shown)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{Entry, PAGE, PageEntry, STANDARD, Tween};
+    use super::{Entry, PAGE, PageEntry, STANDARD, Tween, VIEW, ViewEntry};
+
+    #[test]
+    fn a_second_entry_continues_the_running_entrance() {
+        let entry = ViewEntry::default();
+        let start = Instant::now();
+        entry.start_at(start);
+        let now = start + VIEW / 2;
+        let shown = entry.0.sample(now, VIEW, true);
+        assert!(shown > 0. && shown < 1., "{shown}");
+        entry.start_at(now);
+        assert_eq!(entry.0.sample(now, VIEW, true), shown);
+        assert_eq!(entry.0.sample(start + VIEW, VIEW, true), 1.);
+        // Once settled, the next entry plays again from the start.
+        let later = start + VIEW * 2;
+        entry.start_at(later);
+        assert_eq!(entry.0.sample(later, VIEW, true), 0.);
+    }
 
     #[test]
     fn enabling_motion_does_not_replay_a_visible_surface() {

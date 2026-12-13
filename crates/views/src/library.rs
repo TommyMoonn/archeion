@@ -299,6 +299,9 @@ pub struct LibraryView {
     /// Where the destination just entered returns to, once its result is
     /// ready.
     restore: Option<route::Position>,
+    /// The collection's entrance, played when an entered destination's
+    /// result first shows.
+    entrance: ui::ViewEntry,
     /// Each destination retains its own result within the presented archive.
     books: CollectionResult,
     favorites: CollectionResult,
@@ -521,6 +524,7 @@ impl LibraryView {
             destination: Collection::Library,
             route: route::Route::default(),
             restore: None,
+            entrance: ui::ViewEntry::default(),
             books: Scoped::default(),
             favorites: Scoped::default(),
             folders: Scoped::default(),
@@ -885,6 +889,18 @@ impl LibraryView {
         self.continuation_items.clear();
         self.page_scroll.scroll_to(position.offset);
         self.restore = Some(position);
+    }
+
+    /// Where the entered destination returns to, once its result is ready.
+    /// Taking it shows that result for the first time, so the collection
+    /// enters then; a result that is empty clears it instead and enters
+    /// without motion.
+    fn arrive(&mut self, ready: bool) -> Option<route::Position> {
+        let place = self.restore.take_if(|_| ready);
+        if place.is_some() {
+            self.entrance.start();
+        }
+        place
     }
 
     fn folder_overview(&self) -> bool {
@@ -2188,8 +2204,7 @@ impl LibraryView {
             self.anchor = None;
             if matches!(self.current_result().readiness(), Readiness::Ready(_)) {
                 let offset = self
-                    .restore
-                    .take()
+                    .arrive(true)
                     .map_or(self.page_scroll.offset(), |place| place.offset);
                 let max = (self.header_height.get() + self.child_section_height
                     - self.modality.content_size(window).height)
@@ -2221,8 +2236,19 @@ impl LibraryView {
             .w_full()
             .min_h_full()
             .child(header)
-            .children(child_section)
-            .child(body)
+            .child(
+                self.entrance.render(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_auto()
+                        .flex_shrink_0()
+                        .children(child_section)
+                        .child(body),
+                    theme,
+                    window,
+                ),
+            )
             .on_children_prepainted(move |children, window, cx| {
                 // Use the actual header layout, including wrapped status text and
                 // enlarged typography, rather than duplicating its size rules.

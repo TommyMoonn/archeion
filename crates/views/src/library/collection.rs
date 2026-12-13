@@ -638,7 +638,7 @@ impl LibraryView {
         // the view near where it was (INT-009).
         let ready = matches!(self.current_result().readiness(),
             Readiness::Ready(current) if Arc::ptr_eq(current.value, books));
-        let restored = self.restore.take_if(|_| ready).map(|position| {
+        let restored = self.arrive(ready).map(|position| {
             position
                 .first
                 .and_then(|(id, within)| {

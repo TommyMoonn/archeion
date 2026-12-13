@@ -343,7 +343,7 @@ impl LibraryView {
         );
         let viewport = self.modality.content_size(window).height;
         let current = self.page_scroll.offset();
-        let restored = self.restore.take_if(|_| ready).map(|place| {
+        let restored = self.arrive(ready).map(|place| {
             place
                 .folder
                 .and_then(|(path, within)| {

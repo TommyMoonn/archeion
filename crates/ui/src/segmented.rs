@@ -208,10 +208,10 @@ fn choices<T: Copy + PartialEq + 'static>(
             match content {
                 Content::Icon(icon) => {
                     let side = icon_square(theme.density);
-                    let scale = 1. - 0.04 * depth;
-                    let icon = glyph(icon, look, unavailable, theme)
-                        .size(reference(18.))
-                        .with_transformation(gpui::Transformation::scale(gpui::size(scale, scale)));
+                    let icon = crate::motion::pressed_glyph(
+                        glyph(icon, look, unavailable, theme).size(reference(18.)),
+                        depth,
+                    );
                     element
                         .flex_none()
                         .size(side)

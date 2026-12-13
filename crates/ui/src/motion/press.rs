@@ -11,6 +11,21 @@ use gpui::{
 
 use crate::{FocusModality, Theme};
 
+/// How far a control's face shrinks at full press, before the reach cap.
+pub(crate) const CONTROL_PRESS: f32 = 0.04;
+/// How far a card's artwork shrinks at full press. Covers are drawn on
+/// whole device pixels, so a shallower press shows as a one-pixel blink
+/// rather than travel.
+const CARD_PRESS: f32 = 0.05;
+
+/// A lone glyph shrinks with the face it sits on. GPUI 0.3 can transform
+/// an SVG but not a control's subtree, so text stays put and only
+/// icon-only controls use this.
+pub(crate) fn pressed_glyph(glyph: gpui::Svg, depth: f32) -> gpui::Svg {
+    let scale = 1. - CONTROL_PRESS * depth;
+    glyph.with_transformation(gpui::Transformation::scale(gpui::size(scale, scale)))
+}
+
 #[derive(Clone, Copy)]
 struct Spring {
     start: Instant,
@@ -181,7 +196,7 @@ impl FocusModality {
         inset(
             bounds,
             self.presses.depth(focus, theme.animate, window),
-            0.025,
+            CARD_PRESS,
         )
     }
 }

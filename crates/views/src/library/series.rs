@@ -511,7 +511,7 @@ impl LibraryView {
                 })
                 .unwrap_or(place.offset)
         };
-        let restored = self.restore.take_if(|_| ready).map(restore);
+        let restored = self.arrive(ready).map(restore);
         let preserved = self
             .series_anchor
             .as_ref()
