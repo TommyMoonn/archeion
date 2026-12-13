@@ -33,7 +33,7 @@ fn native_defaults() -> Value {
         "books_view": "grid", "books_sort": "title", "books_card_size": "medium",
         "folders_view": "list", "folders_sort": "name", "folders_card_size": "medium",
         "series_view": "grid", "series_sort": "title", "series_card_size": "medium",
-        "book_details_pinned": false, "book_details_width": 336,
+        "sidebar_width": null, "book_details_pinned": false, "book_details_width": 336,
         "filter_series": [], "filter_subjects": [], "filter_languages": [],
         "filter_publishers": [], "filter_reading_statuses": [],
         "filter_favorites_only": false, "filter_missing_metadata": false,
@@ -236,6 +236,7 @@ fn normative_defaults_and_each_scoped_reset_survive_reopening() {
                 Change::SeriesSort(SeriesSort::MostVolumes),
                 Change::SeriesCardSize(CardSize::Small),
                 Change::BookDetailsPinned(true),
+                Change::SidebarWidth(Some(360)),
                 Change::BookDetailsWidth(480),
                 Change::FilterSeries(vec!["Series".into()]),
                 Change::FilterSubjects(vec!["Subject".into()]),
@@ -254,7 +255,7 @@ fn normative_defaults_and_each_scoped_reset_survive_reopening() {
                 "books_view": "list", "books_sort": "author", "books_card_size": "small",
                 "folders_view": "cards", "folders_sort": "path", "folders_card_size": "large",
                 "series_view": "list", "series_sort": "most_volumes", "series_card_size": "small",
-                "book_details_pinned": true, "book_details_width": 480,
+                "sidebar_width": 360, "book_details_pinned": true, "book_details_width": 480,
                 "filter_series": ["Series"], "filter_subjects": ["Subject"], "filter_languages": ["vi"],
                 "filter_publishers": ["Publisher"], "filter_reading_statuses": ["in_progress", "completed"],
                 "filter_favorites_only": true, "filter_missing_metadata": true, "filter_missing_cover": true,
@@ -319,7 +320,7 @@ fn normative_defaults_and_each_scoped_reset_survive_reopening() {
     }
 
     let envelope: Value = serde_json::from_slice(&fs::read(record_path(root)).unwrap()).unwrap();
-    assert_eq!(envelope["version"], 4);
+    assert_eq!(envelope["version"], 5);
     assert_eq!(envelope["data"], defaults);
 }
 
@@ -672,6 +673,8 @@ fn invalid_input_and_stale_window_work_cannot_replace_accepted_data() {
         Change::ReaderFontSize(29),
         Change::ReaderLineHeightTenths(13),
         Change::ReaderLineHeightTenths(21),
+        Change::SidebarWidth(Some(199)),
+        Change::SidebarWidth(Some(361)),
         Change::BookDetailsWidth(279),
         Change::BookDetailsWidth(481),
         Change::WindowPlacement(Some(WindowPlacement {
@@ -1217,6 +1220,38 @@ fn shifted_windows_key_aliases_cannot_create_overlapping_bindings() {
 }
 
 #[test]
+fn version_four_retains_shortcuts_and_defaults_to_automatic_sidebar_width() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open(root.path());
+    store
+        .update(PreferenceChange::Shortcut(ShortcutChange::Clear(
+            ShortcutCommand::ToggleSidebar,
+        )))
+        .unwrap();
+    let path = record_path(root.path());
+    let mut prior: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    prior["version"] = json!(4);
+    for part in ["data", "revisions"] {
+        prior[part].as_object_mut().unwrap().remove("sidebar_width");
+    }
+    let bytes = serde_json::to_vec(&prior).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(store.read().unwrap().sidebar_width, None);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    store
+        .update(PreferenceChange::SidebarWidth(Some(200)))
+        .unwrap();
+    let saved = open(root.path()).read().unwrap();
+    assert_eq!(saved.sidebar_width, Some(200));
+    assert_eq!(
+        saved
+            .shortcut_overrides
+            .effective_binding(ShortcutCommand::ToggleSidebar),
+        None
+    );
+}
+
+#[test]
 fn version_three_defaults_to_no_overrides_and_keeps_its_existing_revisions() {
     use PreferenceChange::{ReaderFontSize, Shortcut};
     use ShortcutCommand::FocusSearch;
@@ -1226,6 +1261,7 @@ fn version_three_defaults_to_no_overrides_and_keeps_its_existing_revisions() {
     open(root);
     let path = record_path(root);
     let mut data = native_defaults();
+    data.as_object_mut().unwrap().remove("sidebar_width");
     data.as_object_mut().unwrap().remove("shortcut_overrides");
     data["reader_font_size"] = json!(23);
     let revisions: serde_json::Map<String, Value> = data
@@ -1277,7 +1313,7 @@ fn version_three_defaults_to_no_overrides_and_keeps_its_existing_revisions() {
         None
     );
     let active: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(active["version"], 4);
+    assert_eq!(active["version"], 5);
 }
 
 #[test]

@@ -28,6 +28,24 @@ __pycache__
 .scratch
 .dev/chatgpt/bundles
 
+# Locally prepared offline dependencies and toolchains
+^.offline
+^offline-bundles
+^vendor
+^.cargo/vendor
+^cargo-vendor
+^rust-toolchains
+
+# Disposable profiling and native test outputs
+^profiling-output
+^benchmark-results
+^trace-output
+^runtime-test-data
+^test-profiles
+*.etl
+*.profraw
+*.profdata
+
 # Large dictionary development artifacts
 .project/dictionaries/source-archives
 .project/dictionaries/english-catalog-*
@@ -39,6 +57,7 @@ Desktop.ini
 *.log
 *.tmp
 *.zip
+*.ttf
 
 # Browser and test runner output
 playwright-report

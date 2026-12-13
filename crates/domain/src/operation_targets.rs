@@ -227,6 +227,11 @@ impl ExistingTarget {
         ))
     }
 
+    /// Exact EPUB revision captured while authorizing the open file.
+    pub(crate) fn source_revision(&self) -> Option<SourceRevision> {
+        self.revision.epub
+    }
+
     /// Recheck the actual directory chain and selected revision at execution time.
     pub fn authorize(&self) -> io::Result<AuthorizedExisting> {
         let directories = self.location.open_parents(0)?;

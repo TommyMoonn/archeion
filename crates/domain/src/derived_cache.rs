@@ -79,3 +79,39 @@ pub(crate) fn write(directory: &File, name: &str, bytes: &[u8]) -> io::Result<()
             ),
         })
 }
+
+/// Bounded serialization for rebuildable cache files.
+pub(crate) struct Limited {
+    bytes: Vec<u8>,
+    max: usize,
+}
+
+impl Limited {
+    pub(crate) fn new(max: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            max,
+        }
+    }
+
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+impl Write for Limited {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() > self.max.saturating_sub(self.bytes.len()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "derived cache exceeds its size limit",
+            ));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

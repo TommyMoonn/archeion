@@ -27,6 +27,8 @@ use crate::{
     record_file::{Record, RecordData, RecordDirectory, StoreKind, decode_record},
 };
 
+mod snapshot;
+
 const CATALOG: &str = "books.json";
 const MAX_CATALOG_BYTES: usize = 64 * 1024 * 1024;
 const ID_PREFIX: &str = "book-";
@@ -109,6 +111,14 @@ pub struct Reconciliation {
     pub present: Vec<CatalogBook>,
     /// Known books that this scan did not find, in catalog order.
     pub absent: Vec<AbsentBook>,
+    restored: bool,
+}
+
+impl Reconciliation {
+    /// True for the last accepted disk snapshot, not a fresh scan.
+    pub fn is_restored(&self) -> bool {
+        self.restored
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -128,7 +138,8 @@ pub struct AbsentBook {
     pub absence: Absence,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Absence {
     /// The scan examined the book's place and the book was not there or elsewhere.
     Missing,
@@ -168,6 +179,18 @@ impl BookCatalog {
 
     pub fn scan(&self, cancel: &AtomicBool) -> Result<ArchiveScan, ScanError> {
         archive_scan::scan(&self.archive, cancel)
+    }
+
+    /// Restore the last accepted snapshot if it still matches this archive and catalog.
+    /// Invalid derived data is not an empty archive; the caller must reconcile instead.
+    pub fn restore_snapshot(&self) -> io::Result<Option<Reconciliation>> {
+        snapshot::restore(self)
+    }
+
+    /// Save derived readiness after an accepted reconciliation. Failure cannot
+    /// undo the durable catalog commit or prevent presentation of that result.
+    pub fn save_snapshot(&self, accepted: &Reconciliation, cancel: &AtomicBool) -> io::Result<()> {
+        snapshot::save(self, accepted, cancel)
     }
 
     /// Reconcile a scan taken after `since` and save the resulting identities.
@@ -237,6 +260,7 @@ impl BookCatalog {
             scan,
             present,
             absent,
+            restored: false,
         })
     }
 
@@ -244,6 +268,16 @@ impl BookCatalog {
     /// it. Run it away from the UI thread; a cache miss reads the EPUB.
     pub fn cover(&self, book: &BookId, path: &Path) -> io::Result<CoverResult> {
         book_covers::cover(&self.archive, book, path)
+    }
+
+    /// Returns the cover as decoded RGBA pixels, avoiding another PNG decode
+    /// on the native rendering path. Uses the same validated on-disk cache.
+    pub fn decoded_cover(
+        &self,
+        book: &BookId,
+        path: &Path,
+    ) -> io::Result<CoverResult<image::RgbaImage>> {
+        book_covers::decoded_cover(&self.archive, book, path)
     }
 
     /// Record an application-initiated move before performing it. Each known

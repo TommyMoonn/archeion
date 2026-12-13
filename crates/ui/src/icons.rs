@@ -116,6 +116,7 @@ icon_roles! {
     GridView = "grid-view",
     Heading = "heading",
     Favorite = "favorite",
+    FavoriteFilled = "favorite-filled",
     Highlight = "highlight",
     History = "history",
     Image = "image",

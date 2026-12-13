@@ -9,13 +9,13 @@
 //! popups. The window's overlay owner moves focus in when it opens and back
 //! when it closes.
 
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, BoxShadow, Deferred, DispatchPhase, ElementId, FocusHandle,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div,
-    fill, point, prelude::FluentBuilder, px,
+    AnyElement, App, BoxShadow, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Role, SharedString,
+    StatefulInteractiveElement, Styled, Window, anchored, canvas, deferred, div, fill, point,
+    prelude::FluentBuilder, px,
 };
 
 use crate::{
@@ -73,12 +73,13 @@ pub enum Dismiss {
 /// A dialog's own state while it is drawn.
 struct State {
     close: FocusHandle,
-    /// When it opened. A later frame, such as its data becoming ready,
+    /// A later frame, such as its data becoming ready,
     /// never replays its entry (INT-026).
-    opened: Instant,
+    entry: motion::Entry,
     /// Whether the press under way began on the backdrop itself.
     pressed: Rc<Cell<bool>>,
     body: Scroll,
+    body_focus: FocusHandle,
 }
 
 /// Draws `dialog` in front of its window with its heading, a close button,
@@ -93,40 +94,114 @@ pub fn dialog(
     modality: &FocusModality,
     window: &mut Window,
     cx: &mut App,
-) -> Deferred {
+) -> AnyElement {
+    surface(dialog, body, actions, None, theme, modality, window, cx)
+}
+
+/// A right-edge panel. Docked panels are ordinary workspace regions;
+/// overlays use the same blocking lifecycle as other dialogs.
+pub struct Drawer {
+    pub width: Pixels,
+    pub docked: bool,
+    /// Fraction visible, shared by the sliding panel and its backdrop.
+    pub progress: f32,
+    pub closing: bool,
+    pub header_action: AnyElement,
+    /// A second action next to the primary header action, or at the opposite edge when docked.
+    pub secondary_action: Option<AnyElement>,
+    pub resize: AnyElement,
+    pub scroll: Scroll,
+}
+
+pub fn drawer(
+    dialog: Dialog,
+    body: impl IntoElement,
+    options: Drawer,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    surface(
+        dialog,
+        body,
+        Vec::new(),
+        Some(options),
+        theme,
+        modality,
+        window,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn surface(
+    dialog: Dialog,
+    body: impl IntoElement,
+    actions: Vec<AnyElement>,
+    drawer_options: Option<Drawer>,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let drawer = drawer_options.is_some();
+    let closing = drawer_options
+        .as_ref()
+        .is_some_and(|options| options.closing);
+    let progress = drawer_options.as_ref().map(|options| options.progress);
+    let docked = drawer_options
+        .as_ref()
+        .is_some_and(|options| options.docked);
     let c = &theme.colors;
     let state = window.use_keyed_state(ElementId::from(dialog.focus), cx, |_, cx| State {
         close: cx.focus_handle().tab_stop(true),
-        opened: Instant::now(),
+        entry: motion::Entry::start(),
         pressed: Rc::default(),
         body: Scroll::default(),
+        body_focus: cx.focus_handle().tab_stop(drawer),
     });
-    let (close_focus, opened, pressed, scroll) = {
+    let (close_focus, entry, pressed, scroll, body_focus) = {
         let state = state.read(cx);
         (
             state.close.clone(),
-            state.opened,
+            progress
+                .unwrap_or_else(|| state.entry.shown(motion::EMPHASIZED, theme.animate, window)),
             Rc::clone(&state.pressed),
             state.body.clone(),
+            state.body_focus.clone(),
         )
     };
     // The backdrop covers the content below the title bar, whose caption
     // stays usable while the dialog blocks the content (LAY-001, LAY-020).
     let viewport = modality.content_size(window);
     let inset = OVERLAY_INSET.to_pixels(window.rem_size());
-    let width = reference(WIDTH)
-        .to_pixels(window.rem_size())
-        .min(viewport.width - inset * 2.);
+    let width = if let Some(options) = &drawer_options {
+        options.width.min(viewport.width)
+    } else {
+        reference(WIDTH)
+            .to_pixels(window.rem_size())
+            .min(viewport.width - inset * 2.)
+    };
     let cancel = match &dialog.dismiss {
         Dismiss::Cancel(cancel) => Some(Rc::clone(cancel)),
         Dismiss::Unavailable(_) => None,
     };
     let close = crate::icon_button(
         Control {
-            id: "dialog-close",
-            label: "Close".into(),
+            id: if drawer {
+                "drawer-close"
+            } else {
+                "dialog-close"
+            },
+            label: if drawer {
+                format!("Close {}", dialog.title.to_lowercase())
+            } else {
+                "Close".to_owned()
+            }
+            .into(),
             description: None,
-            focus: &close_focus,
+            focus: if drawer { dialog.initial } else { &close_focus },
             availability: match dialog.dismiss {
                 Dismiss::Cancel(_) => Availability::Available,
                 Dismiss::Unavailable(reason) => Availability::Unavailable(reason),
@@ -145,10 +220,45 @@ pub fn dialog(
             }
         },
     );
+    let close = close.debug_selector(move || {
+        if drawer {
+            "drawer-close".into()
+        } else {
+            "dialog-close".into()
+        }
+    });
+    let (header_action, secondary_action, resize, scroll) = match drawer_options {
+        Some(options) => (
+            Some(options.header_action),
+            options.secondary_action,
+            Some(options.resize),
+            options.scroll,
+        ),
+        None => (None, None, None, scroll),
+    };
+    // The legacy dock has a floating unpin control, not the modal header.
+    let (dock_action, header_action) = if docked {
+        (header_action, None)
+    } else {
+        (None, header_action)
+    };
+    let (dock_secondary, header_secondary) = if docked {
+        (secondary_action, None)
+    } else {
+        (None, secondary_action)
+    };
     let header = div()
         .flex()
         .flex_none()
         .items_start()
+        .when(drawer, |header| {
+            header
+                .items_center()
+                .min_h(reference(48.))
+                .px(reference(18.))
+                .border_b(BORDER)
+                .border_color(c.divider)
+        })
         .justify_between()
         .gap(theme.density.control_gap())
         .child(
@@ -157,11 +267,36 @@ pub fn dialog(
                 .min_w_0()
                 .role(Role::Heading)
                 .aria_level(2)
-                .typography(TypeRole::DialogTitle.style(), theme)
-                .text_color(c.text_strong)
-                .child(dialog.title.clone()),
+                .typography(
+                    if drawer {
+                        crate::TypeStyle {
+                            weight: gpui::FontWeight::SEMIBOLD,
+                            ..TypeRole::Caption.style()
+                        }
+                    } else {
+                        TypeRole::DialogTitle.style()
+                    },
+                    theme,
+                )
+                .text_color(if drawer { c.muted } else { c.text_strong })
+                .child(if drawer {
+                    SharedString::from(dialog.title.to_uppercase())
+                } else {
+                    dialog.title.clone()
+                }),
         )
-        .child(close);
+        .child(if let Some(action) = header_action {
+            div()
+                .flex()
+                .items_center()
+                .gap(reference(4.))
+                .child(action)
+                .children(header_secondary)
+                .child(close)
+                .into_any_element()
+        } else {
+            close.into_any_element()
+        });
     // The body's scrollbar sits in the dialog's padding, so its text keeps
     // the frame's width.
     let body = scroll_area(
@@ -169,8 +304,18 @@ pub fn dialog(
             .id("dialog-body")
             .flex_1()
             .min_h_0()
-            .mt(reference(20.))
-            .mr(-scroll::GUTTER),
+            .when(drawer, |body| {
+                body.track_focus(&body_focus)
+                    .role(Role::Group)
+                    .aria_label("Details content")
+                    .border(BORDER)
+                    .border_color(if modality.indicates(&body_focus, window) {
+                        c.focus
+                    } else {
+                        gpui::transparent_black()
+                    })
+            })
+            .when(!drawer, |body| body.mt(reference(20.)).mr(-scroll::GUTTER)),
         &scroll,
         theme,
         modality,
@@ -178,6 +323,11 @@ pub fn dialog(
             .flex()
             .flex_col()
             .gap(reference(10.))
+            .when(drawer, |body| {
+                body.py(reference(22.))
+                    .px(reference(if docked { 20. } else { 22. }))
+                    .min_w_0()
+            })
             .children(
                 dialog
                     .description
@@ -215,7 +365,7 @@ pub fn dialog(
             let keystroke = &event.keystroke;
             match keystroke.key.as_str() {
                 "escape" if !keystroke.modifiers.modified() => {
-                    modality.keyboard_input(window);
+                    // Dismissal restores focus without changing input modality.
                     if let Some(cancel) = &cancel {
                         cancel(window, cx);
                     }
@@ -228,30 +378,51 @@ pub fn dialog(
             }
         }
     };
-    let entry = motion::entry(opened, motion::EMPHASIZED, theme.animate, window);
+    let id = dialog.id;
     let frame = div()
-        .id(dialog.id)
+        .id(id)
+        .debug_selector(move || id.into())
         .track_focus(dialog.focus)
-        .role(Role::Dialog)
-        .aria_label(dialog.title)
+        .role(if docked { Role::Region } else { Role::Dialog })
+        .aria_label(dialog.title.clone())
+        .when(docked, |frame| {
+            overlay::region(frame, dialog.title, dialog.focus, modality)
+        })
         .when_some(dialog.description, |frame, description| {
             frame.aria_description(description)
         })
-        .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+        .when(closing, |frame| {
+            frame.a11y_synthetic_children(|tree| tree.parent_node().set_hidden())
+        })
+        .when(!docked && !closing, |frame| {
+            frame.a11y_synthetic_children(|tree| tree.parent_node().set_modal())
+        })
         .flex()
         .flex_col()
         .w(width)
-        .max_h(viewport.height - inset * 2.)
-        .p(DIALOG_PADDING)
-        .border(BORDER)
+        .flex_none()
+        .when(!drawer, |frame| {
+            frame
+                .max_h(viewport.height - inset * 2.)
+                .p(DIALOG_PADDING)
+                .border(BORDER)
+                .rounded(radius::DIALOG)
+                .bg(c.dialog)
+        })
+        .when(drawer, |frame| {
+            frame
+                .h(viewport.height)
+                .relative()
+                .left(width * (1. - entry))
+                .border_l(BORDER)
+                .bg(c.canvas)
+        })
         .border_color(c.divider)
-        .rounded(radius::DIALOG)
-        .bg(c.dialog)
         .text_color(c.text)
         .typography(TypeRole::Body.style(), theme)
-        .shadow(shadow)
-        .opacity(entry)
-        .on_key_down(keys)
+        .when(!docked, |frame| frame.shadow(shadow))
+        .when(!drawer, |frame| frame.opacity(entry))
+        .when(!docked, |frame| frame.on_key_down(keys))
         // A press or release inside the dialog, such as the end of a drag
         // that began on the backdrop or the start of one that ends there,
         // is not a press on the backdrop.
@@ -263,9 +434,37 @@ pub fn dialog(
                 cx.stop_propagation();
             }
         })
-        .child(header)
+        .when(!docked, |frame| frame.child(header))
         .child(body)
-        .child(footer);
+        .when_some(dock_action, |frame, action| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(reference(14.))
+                    .right(reference(18.))
+                    .bg(c.canvas)
+                    .child(action),
+            )
+        })
+        .when_some(dock_secondary, |frame, action| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(reference(14.))
+                    .left(reference(18.))
+                    .bg(c.canvas)
+                    .child(action),
+            )
+        })
+        .children(resize)
+        // Shield only the departing panel. The exposed workspace is live.
+        .when(closing, |frame| {
+            frame.child(div().absolute().inset_0().occlude())
+        })
+        .when(!drawer, |frame| frame.child(footer));
+    if docked {
+        return frame.into_any_element();
+    }
     let modal = Modal {
         focus: dialog.focus.clone(),
         initial: dialog.initial.clone(),
@@ -277,8 +476,21 @@ pub fn dialog(
     let reset = Rc::clone(&pressed);
     let unclaim = modality.clone();
     let scrim = canvas(
-        move |_, window, cx| overlay::register(&owner, modal.clone(), window, cx),
-        move |bounds, (bottom, since), window, _| {
+        move |_, window, cx| {
+            if closing {
+                overlay::retire(&owner, modal.focus.clone());
+                progress
+            } else {
+                overlay::register(&owner, modal.clone(), progress, animate, window, cx)
+            }
+        },
+        move |bounds, shown, window, _| {
+            if let Some(shown) = shown {
+                window.paint_quad(fill(bounds, backdrop_color.opacity(shown)));
+            }
+            if closing {
+                return;
+            }
             // Every press starts unclaimed and not on the backdrop.
             window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
                 if phase == DispatchPhase::Capture {
@@ -286,11 +498,6 @@ pub fn dialog(
                     unclaim.take_claim();
                 }
             });
-            // One backdrop for a whole blocking stack (LAY-020, CMP-022).
-            if bottom {
-                let shown = motion::entry(since, motion::EMPHASIZED, animate, window);
-                window.paint_quad(fill(bounds, backdrop_color.opacity(shown)));
-            }
         },
     )
     .absolute()
@@ -299,16 +506,17 @@ pub fn dialog(
     .size_full();
     let backdrop = div()
         .id("dialog-backdrop")
-        .occlude()
+        .when(!closing, |backdrop| backdrop.occlude())
         .relative()
         .flex()
         .items_center()
         .justify_center()
+        .when(drawer, |backdrop| backdrop.justify_end().overflow_hidden())
         .w(viewport.width)
         .h(viewport.height)
         .child(scrim)
         .child(frame)
-        .when_some(cancel, |backdrop, cancel| {
+        .when_some(cancel.filter(|_| !closing), |backdrop, cancel| {
             let claim = modality.clone();
             let down = Rc::clone(&pressed);
             backdrop
@@ -329,4 +537,5 @@ pub fn dialog(
             .child(backdrop),
     )
     .with_priority(DIALOG_LAYER)
+    .into_any_element()
 }

@@ -194,7 +194,7 @@ Without `--backup`, the newest import backup for the project is used. Dry run li
 -h, --help
 ```
 
-Cleanup always shows the selected scope. Dry run lists every selected target with its measured size and performs no deletion. Real cleanup reports each target only after it is removed, then summarizes the removed target count and approximate space freed using the shared binary-size labels. Expensive directories such as `src-tauri/target`, `node_modules`, and installer bundles are called out when they are intentionally preserved. Multi-target real cleanup may use transient target-count progress, but recursive deletion never reports fabricated internal percentages.
+Cleanup always shows the selected scope. Dry run lists every selected target with its measured size and performs no deletion. Real cleanup reports each target only after it is removed, then summarizes the removed target count and approximate space freed using the shared binary-size labels. Expensive directories such as `target`, `src-tauri/target`, `node_modules`, and installer bundles are called out when they are intentionally preserved. Multi-target real cleanup may use transient target-count progress, but recursive deletion never reports fabricated internal percentages.
 
 `--force` bypasses tracked-file protection for the selected cleanup targets and produces a prominent warning. Use it only after reviewing the paths.
 

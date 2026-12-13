@@ -245,9 +245,7 @@ fn adjustable(
     let press = Rc::clone(&change);
     let drag = Rc::clone(&change);
     let key = Rc::clone(&change);
-    let increment = Rc::clone(&change);
-    let decrement = Rc::clone(&change);
-    element
+    let element = element
         .cursor_pointer()
         .child(
             canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| {})
@@ -279,17 +277,31 @@ fn adjustable(
             cx.stop_propagation();
             modality.keyboard_input(window);
             key(target, window, cx)
-        })
+        });
+    numeric_actions(element, &owner, focus, value, range.step, change)
+}
+
+fn numeric_actions(
+    element: Stateful<Div>,
+    owner: &FocusModality,
+    focus: &gpui::FocusHandle,
+    value: f64,
+    step: f64,
+    change: Rc<impl Fn(f64, &mut Window, &mut App) + 'static>,
+) -> Stateful<Div> {
+    let increment = Rc::clone(&change);
+    let decrement = Rc::clone(&change);
+    element
         .on_a11y_action(
             AccessibleAction::Increment,
             owner.guard(focus, move |_, window, cx| {
-                increment(value + range.step, window, cx)
+                increment(value + step, window, cx)
             }),
         )
         .on_a11y_action(
             AccessibleAction::Decrement,
             owner.guard(focus, move |_, window, cx| {
-                decrement(value - range.step, window, cx)
+                decrement(value - step, window, cx)
             }),
         )
         .on_a11y_action(
@@ -306,6 +318,83 @@ fn adjustable(
                 }
             }),
         )
+}
+
+/// A vertical separator with keyboard and assistive range adjustment.
+/// The owning pane handles pointer capture, preview and commit.
+#[allow(clippy::too_many_arguments)]
+pub fn splitter(
+    control: Control,
+    value: f64,
+    range: SliderRange,
+    grow_left: bool,
+    dragging: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    change: impl Fn(f64, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let Base {
+        element,
+        focus,
+        indicated,
+        ..
+    } = base(
+        control,
+        Role::Splitter,
+        true,
+        Hint::Name,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    let change = Rc::new(move |target: f64, window: &mut Window, cx: &mut App| {
+        change(target.round().clamp(range.min, range.max), window, cx);
+    });
+    let key = change.clone();
+    let input = modality.clone();
+    let line = theme.colors.line;
+    let highlighted = indicated || dragging;
+    let element = element
+        .cursor(gpui::CursorStyle::ResizeColumn)
+        .aria_numeric_value(value)
+        .aria_min_numeric_value(range.min)
+        .aria_max_numeric_value(range.max)
+        .aria_numeric_value_step(range.step)
+        .aria_value(format!("{value} pixels"))
+        .aria_orientation(Orientation::Vertical)
+        .when(grow_left, |e| e.border_l(gpui::px(2.)))
+        .when(!grow_left, |e| e.border_r(gpui::px(2.)))
+        .border_color(if highlighted {
+            theme.colors.focus
+        } else {
+            crate::controls::transparent()
+        })
+        .when(!highlighted, |e| e.hover(move |e| e.border_color(line)))
+        .on_key_down(move |event, window, cx| {
+            let mods = event.keystroke.modifiers;
+            if mods.control || mods.alt || mods.platform || mods.function {
+                return;
+            }
+            let step = if mods.shift {
+                range.step * 3.
+            } else {
+                range.step
+            };
+            let step = if grow_left { -step } else { step };
+            let target = match event.keystroke.key.as_str() {
+                "left" => value - step,
+                "right" => value + step,
+                "home" => range.min,
+                "end" => range.max,
+                _ => return,
+            };
+            cx.stop_propagation();
+            input.keyboard_input(window);
+            key(target, window, cx);
+        });
+    numeric_actions(element, modality, &focus, value, range.step, change)
 }
 
 #[cfg(test)]

@@ -123,15 +123,38 @@ describe("change review feedback", scriptTestOptions, () => {
 });
 
 describe("generated-output cleanup feedback", scriptTestOptions, () => {
+  it("removes native and legacy Rust build outputs only when selected", () => {
+    const root = tempRepository({
+      ".gitignore": "/target/\nsrc-tauri/target/\n",
+      "README.md": "fixture\n",
+    });
+    writeBytes(root, "target/debug/archeion.exe", 512);
+    writeBytes(root, "src-tauri/target/debug/archeion.exe", 512);
+
+    const preview = runPowerShell(cleanScript, ["--project", root, "--rust", "--dry-run"]);
+    expect(preview.status, preview.stderr).toBe(0);
+    expect(fs.existsSync(path.join(root, "target/debug/archeion.exe"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "src-tauri/target/debug/archeion.exe"))).toBe(true);
+    expect(preview.stdout).toMatch(/WOULD REMOVE[^\r\n]*\s target \(512 B\)/);
+    expect(preview.stdout).toContain("src-tauri/target (512 B)");
+
+    const result = runPowerShell(cleanScript, ["--project", root, "--rust"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.existsSync(path.join(root, "target"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "src-tauri/target"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "README.md"))).toBe(true);
+  });
+
   it("previews every selected target with shared binary sizes without deleting anything", () => {
     const root = tempRepository({
-      ".gitignore": "dist/\ncoverage/\nnode_modules/\nsrc-tauri/target/\n",
+      ".gitignore": "dist/\ncoverage/\nnode_modules/\nsrc-tauri/target/\n/target/\n",
       "README.md": "fixture\n",
     });
     writeBytes(root, "dist/app.js", 1024);
     writeBytes(root, "coverage/coverage.json", 2048);
     writeBytes(root, "node_modules/package/data.bin", 512);
     writeBytes(root, "src-tauri/target/release/bundle/Archeion.exe", 512);
+    writeBytes(root, "target/debug/archeion.exe", 512);
 
     const result = runPowerShell(cleanScript, ["--project", root, "--dry-run"]);
     expect(result.status, result.stderr).toBe(0);
@@ -141,6 +164,7 @@ describe("generated-output cleanup feedback", scriptTestOptions, () => {
     expect(result.stdout).toContain("dist (1.0 KiB)");
     expect(result.stdout).toContain("coverage (2.0 KiB)");
     expect(result.stdout).toContain("PRESERVE");
+    expect(result.stdout).toMatch(/PRESERVE[^\r\n]*\s target \(use --rust to remove\)/);
     expect(result.stdout).toContain("src-tauri/target (use --rust to remove)");
     expect(result.stdout).toContain("node_modules (use --deps to remove)");
     expect(result.stdout).toContain("src-tauri/target/release/bundle (use --installers to remove)");
@@ -149,6 +173,7 @@ describe("generated-output cleanup feedback", scriptTestOptions, () => {
     expect(result.stdout).toMatch(/Would free\s+3\.0 KiB/);
     expect(fs.existsSync(path.join(root, "dist/app.js"))).toBe(true);
     expect(fs.existsSync(path.join(root, "coverage/coverage.json"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "target/debug/archeion.exe"))).toBe(true);
   });
 
   it("reports only completed removals and summarizes reclaimed space", () => {

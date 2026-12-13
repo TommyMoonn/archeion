@@ -94,6 +94,9 @@ impl ControlSize {
 /// pixel (LAY-011).
 pub const BORDER: Pixels = px(1.);
 
+/// The stable gutter reserved by an ordinary vertical scroll area.
+pub const SCROLL_GUTTER: Rems = reference(10.);
+
 /// Corner radius roles (LAY-010). Use the smallest that fits; capsules use
 /// GPUI's `rounded_full` and only for tags, status markers, switches and
 /// progress tracks.
@@ -131,8 +134,8 @@ pub const SIDEBAR_WIDTH: Pixels = px(248.);
 /// The expanded sidebar when the window is too narrow for [`SIDEBAR_WIDTH`].
 pub const SIDEBAR_NARROW_WIDTH: Pixels = px(220.);
 pub const SIDEBAR_WIDTHS: RangeInclusive<Pixels> = px(200.)..=px(360.);
-/// Independent of the saved expanded width.
-pub const SIDEBAR_COLLAPSED_WIDTH: Pixels = px(56.);
+/// The rail grows with its icon slots, independently of saved geometry.
+pub const SIDEBAR_COLLAPSED_WIDTH: Rems = reference(56.);
 
 /// The Book Details panel (LAY-021).
 pub const DETAILS_WIDTH: Pixels = px(336.);
@@ -172,7 +175,7 @@ mod tests {
     fn panel_widths_fall_within_their_resize_ranges() {
         assert!(SIDEBAR_WIDTHS.contains(&SIDEBAR_WIDTH));
         assert!(SIDEBAR_WIDTHS.contains(&SIDEBAR_NARROW_WIDTH));
-        assert!(SIDEBAR_COLLAPSED_WIDTH < *SIDEBAR_WIDTHS.start());
+        assert!(SIDEBAR_COLLAPSED_WIDTH.to_pixels(px(16.)) < *SIDEBAR_WIDTHS.start());
         assert!(DETAILS_WIDTHS.contains(&DETAILS_WIDTH));
     }
 }

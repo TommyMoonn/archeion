@@ -8,7 +8,7 @@ use ui::{FocusModality, Scroll, Typography};
 use crate::{
     archive_manager::{ActiveArchive, ArchiveManager, ArchiveStore},
     commands::{Dispatch, dispatch_commands},
-    library::{Freshness, Library, LibraryActions, LibraryView},
+    library::{Freshness, Library, LibraryActions, LibraryView, Presentation},
 };
 
 mod about;
@@ -42,6 +42,7 @@ pub enum WindowContent {
     Library {
         archive: Option<(ActiveArchive, Library)>,
         freshness: Freshness,
+        presentation: Box<Presentation>,
         actions: LibraryActions,
     },
     /// Main when the preferences could not be loaded.
@@ -56,6 +57,7 @@ pub enum WindowContent {
 pub struct SettingsContent {
     pub startup: StartupBehavior,
     pub remember_placement: bool,
+    pub animations: bool,
     /// A settings write is in progress; the controls wait for it.
     pub busy: bool,
     pub error: Option<&'static str>,
@@ -66,6 +68,7 @@ pub struct SettingsContent {
 pub enum Setting {
     Startup(StartupBehavior),
     ToggleRememberPlacement,
+    ToggleAnimations,
     ResetWindow,
 }
 
@@ -114,10 +117,19 @@ impl HostWindow {
             WindowContent::Library {
                 archive,
                 freshness,
+                presentation,
                 actions,
-            } => Body::Library(
-                cx.new(|cx| LibraryView::new(archive, freshness, actions, &modality, cx)),
-            ),
+            } => Body::Library(cx.new(|cx| {
+                LibraryView::new(
+                    archive,
+                    freshness,
+                    *presentation,
+                    actions,
+                    &modality,
+                    window,
+                    cx,
+                )
+            })),
             WindowContent::StartupFailed => Body::StartupFailed,
             WindowContent::ArchiveManager(store) => {
                 Body::ArchiveManager(cx.new(|cx| ArchiveManager::new(store, &modality, window, cx)))
@@ -145,17 +157,33 @@ impl HostWindow {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn library(&self) -> Option<&Entity<LibraryView>> {
+        match &self.body {
+            Body::Library(library) => Some(library),
+            _ => None,
+        }
+    }
+
     /// Presents the active archive and its Library in the Main window.
     pub fn set_archive(
         &mut self,
         presented: Option<(ActiveArchive, Library)>,
         freshness: Freshness,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Body::Library(library) = &self.body {
             library.update(cx, |library, cx| {
-                library.set_archive(presented, freshness, cx)
+                library.set_archive(presented, freshness, window, cx)
             });
+        }
+    }
+
+    /// Presents the Books collection as the saved preferences say.
+    pub fn set_presentation(&mut self, presentation: Presentation, cx: &mut Context<Self>) {
+        if let Body::Library(library) = &self.body {
+            library.update(cx, |library, cx| library.set_presentation(presentation, cx));
         }
     }
 
@@ -183,9 +211,21 @@ impl HostWindow {
                 _ if (self.open)(WindowKind::Settings, window, cx) => Dispatch::Ran,
                 _ => Dispatch::Refused,
             },
+            ShortcutCommand::FocusSearch => match &self.body {
+                Body::Library(library) => {
+                    library.update(cx, |library, cx| library.focus_search(window, cx));
+                    Dispatch::Ran
+                }
+                _ => Dispatch::Unhandled,
+            },
+            ShortcutCommand::ToggleSidebar => match &self.body {
+                Body::Library(library) => {
+                    library.update(cx, |view, cx| view.toggle_sidebar(window, cx));
+                    Dispatch::Ran
+                }
+                _ => Dispatch::Unhandled,
+            },
             ShortcutCommand::OpenQuickActions
-            | ShortcutCommand::FocusSearch
-            | ShortcutCommand::ToggleSidebar
             | ShortcutCommand::ToggleBookNavigation
             | ShortcutCommand::ToggleAnnotations
             | ShortcutCommand::ToggleBookmark
@@ -200,7 +240,9 @@ impl Render for HostWindow {
         let theme = cx.global::<ui::Theme>().clone();
         // The Library's title-bar plane tracks its sidebar (LAY-002).
         let leading = match &self.body {
-            Body::Library(library) => Some(library.read(cx).title_leading(&theme, window)),
+            Body::Library(library) => Some(ui::TitleBarLeading::Sidebar(
+                library.update(cx, |view, cx| view.title_leading(&theme, window, cx)),
+            )),
             _ => None,
         };
         // The shared title bar frames the window. It goes first, so anything

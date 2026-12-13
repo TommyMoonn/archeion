@@ -128,7 +128,17 @@ pub fn select<T: Clone + PartialEq + 'static>(
             .flex_col()
             .children(rows.into_iter().map(|(_, row)| row)),
     );
+    // The list is at least as wide as its trigger and widens to keep each
+    // choice on one line; a choice longer than the limit wraps. Its height
+    // is bounded and scrolls, so a long catalog never runs past its context.
+    let width = popup.read(cx).anchor.get().map(|anchor| anchor.size.width);
     let frame = popup::frame("listbox", &popup, theme, modality, window, cx)
+        .when_some(width, |frame, width| frame.min_w(width))
+        .max_w(reference(400.))
+        .max_h(
+            (modality.content_size(window).height - popup::MARGIN * 2.)
+                .min(reference(320.).to_pixels(window.rem_size())),
+        )
         .track_focus(&popup.read(cx).surface)
         .role(Role::ListBox)
         .aria_label(name)
@@ -305,10 +315,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
                 return;
             }
             match key {
-                "escape" => {
-                    modality.keyboard_input(window);
-                    popup::close(&popup, true, window, cx);
-                }
+                "escape" => popup::close(&popup, true, window, cx),
                 // Space commits the focused option through its own
                 // activation, as Enter does, rather than typing.
                 "space" => {}
@@ -426,17 +433,13 @@ impl Search {
         let popup = popup.clone();
         let modality = modality.clone();
         // The field reports Escape and Enter only outside an IME composition,
-        // which keeps those keys. Its key bindings consume them before the
-        // window's modality tracking sees them, so focus they return to the
-        // trigger is recorded as keyboard focus here.
+        // which keeps those keys. Submission is keyboard activation;
+        // dismissal preserves the existing input modality.
         let events = cx.subscribe_in(
             &input,
             window,
             move |search: &mut Self, _, event, window, cx| match event {
-                TextInputEvent::Cancelled => {
-                    modality.keyboard_input(window);
-                    popup::close(&popup, true, window, cx);
-                }
+                TextInputEvent::Cancelled => popup::close(&popup, true, window, cx),
                 TextInputEvent::Submitted => {
                     modality.keyboard_input(window);
                     if let Some(submit) = search.submit.clone() {
@@ -510,9 +513,9 @@ fn trigger(
     let available = control.availability == Availability::Available;
     let unavailable = !available;
     let look = Look {
-        rest: Paint::new(c.field, c.divider, c.text),
-        hover: Paint::new(c.hover, c.line, c.text_strong),
-        pressed: Paint::new(c.pressed, c.line, c.text_strong),
+        rest: Paint::new(c.surface, c.divider, c.text),
+        hover: Paint::new(c.hover, theme.control_line(), c.text_strong),
+        pressed: Paint::new(c.pressed, theme.control_line(), c.text_strong),
     };
     let shown = value.clone().unwrap_or_default();
     let own = control.focus.clone();

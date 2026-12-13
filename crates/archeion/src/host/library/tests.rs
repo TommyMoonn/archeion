@@ -6,7 +6,7 @@ use std::{
 use archeion::{appearance::Appearance, system_appearance::SystemAppearance};
 use domain::{
     archive_registry::ArchiveRegistry,
-    preferences::{Installation, PreferenceChange, PreferencesStore},
+    preferences::{CardSize, Installation, PreferenceChange, PreferencesStore},
 };
 use gpui::{Task, TestAppContext};
 use views::{HostWindow, WindowContent, WindowKind};
@@ -33,9 +33,19 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             preferences: store.read().unwrap(),
             store,
             archives,
+            books_view: Choice::default(),
+            book_query: BookQueryChoices::default(),
+            folders_view: Choice::default(),
+            folders_sort: Choice::default(),
+            series_view: Choice::default(),
+            series_sort: Choice::default(),
+            sidebar_width: Choice::default(),
+            details_pinned: Choice::default(),
+            details_width: Choice::default(),
         }),
         windows: HashMap::new(),
         opening: HashSet::new(),
+        native_windows: 0,
         placement_busy: false,
         placement_prompt: false,
         placement_error: None,
@@ -165,10 +175,23 @@ fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowH
             WindowContent::Library {
                 archive: Some((active.clone(), Library::Pending)),
                 freshness: Freshness::Current,
+                presentation: Box::new(presentation(
+                    cx.global::<Host>().services.as_ref().unwrap(),
+                )),
                 actions: views::library::LibraryActions {
                     open: |_, _, _| false,
                     retry,
                     rescan,
+                    choose_view,
+                    choose_sort,
+                    choose_filters,
+                    choose_folder_view,
+                    choose_folder_sort,
+                    choose_series_view,
+                    choose_series_sort,
+                    resize_sidebar,
+                    pin_details,
+                    resize_details,
                 },
             },
             |_, _, _| false,
@@ -250,7 +273,8 @@ fn a_failed_refresh_keeps_the_snapshot_and_reports_it_until_one_succeeds(cx: &mu
     let root = tempfile::tempdir().unwrap();
     let active = archive(cx, root.path());
     add_book(&active.root, "One.epub");
-    main_window(cx, &active);
+    let main = main_window(cx, &active);
+    gpui::VisualTestContext::from_window(main.into(), cx).simulate_accessibility_activation();
     cx.update(sync);
     cx.run_until_parked();
     let accepted = ready(archives(cx).0);
@@ -269,11 +293,31 @@ fn a_failed_refresh_keeps_the_snapshot_and_reports_it_until_one_succeeds(cx: &mu
     assert_eq!(freshness, Freshness::RefreshFailed(LibraryProblem::Folder));
 
     fs::rename(&away, &active.root).unwrap();
-    let retried = cx.update(|cx| reconcile_again(&active, cx).unwrap());
+    add_book(&active.root, "Two.epub");
+    let retried = main
+        .update(cx, |_, window, cx| {
+            rescan(window, cx);
+            let archives = &cx.global::<Host>().services.as_ref().unwrap().archives;
+            assert_eq!(super::freshness(archives), Freshness::Refreshing);
+            assert!(Arc::ptr_eq(&ready(archives.library.clone()), &accepted));
+            let joined = reconcile(&active, cx);
+            rescan(window, cx);
+            joined
+        })
+        .unwrap();
+    // Draw after the toolbar releases Main, before the executor can
+    // deliver the scan. A synchronous publish would miss this window.
+    cx.update_window(main.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let tree = window.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("Wait for the archive scan to finish"));
+    })
+    .unwrap();
     cx.run_until_parked();
-    assert!(retried.try_recv().unwrap().is_ok());
+    let retried = retried.try_recv().unwrap().unwrap();
     let (library, freshness) = archives(cx);
-    assert_eq!(ready(library).present.len(), 1);
+    assert!(Arc::ptr_eq(&ready(library), &retried));
+    assert_eq!(retried.present.len(), 2);
     assert_eq!(freshness, Freshness::Current);
 }
 
@@ -500,4 +544,327 @@ fn a_pending_library_window_is_reused_and_keeps_archeion_open(cx: &mut TestAppCo
         assert!(host.windows.contains_key(&WindowKind::Main));
         assert!(!host.exiting);
     });
+}
+
+fn shown_view(cx: &TestAppContext) -> Presentation {
+    cx.read_global(|host: &Host, _| presentation(host.services.as_ref().unwrap()))
+}
+
+/// A chosen view shows at once and the latest of several quick choices is
+/// the one saved. A save that fails brings back the saved view and says so
+/// until the next choice (LIB-006, SET-002, ST-014).
+#[gpui::test]
+fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let store = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    store
+        .update(PreferenceChange::SeriesCardSize(CardSize::Small))
+        .unwrap();
+    store
+        .update(PreferenceChange::FoldersCardSize(CardSize::Large))
+        .unwrap();
+    store
+        .update(PreferenceChange::FilterPublishers(vec!["Orbit".into()]))
+        .unwrap();
+    archive(cx, root.path());
+    let saved = |cx: &TestAppContext| {
+        cx.read_global(|host: &Host, _| {
+            host.services
+                .as_ref()
+                .unwrap()
+                .store
+                .read()
+                .unwrap()
+                .books_view
+        })
+    };
+    let initial = shown_view(cx);
+    assert_eq!(initial.view, BookView::Grid);
+    assert_eq!(
+        (
+            initial.folder_view,
+            initial.folder_sort,
+            initial.folder_card_size
+        ),
+        (FolderView::List, FolderSort::Name, CardSize::Large)
+    );
+    assert_eq!(
+        (
+            initial.series_view,
+            initial.series_sort,
+            initial.series_card_size
+        ),
+        (BookView::Grid, SeriesSort::Title, CardSize::Small)
+    );
+    cx.update(|cx| {
+        choose_series_view(BookView::List, cx);
+        choose_series_sort(SeriesSort::RecentlyOpened, cx);
+        choose_folder_view(FolderView::Cards, cx);
+        choose_folder_sort(FolderSort::MostBooks, cx);
+        resize_sidebar(280, cx);
+        pin_details(true, cx);
+        resize_details(360, cx);
+        resize_details(416, cx);
+        choose_view(BookView::List, cx);
+        resize_sidebar(312, cx);
+        choose_view(BookView::Grid, cx);
+        choose_sort(BookSort::Author, cx);
+        choose_sort(BookSort::RecentlyAdded, cx);
+        choose_filters(
+            BookFilters {
+                languages: vec!["en".into()],
+                statuses: vec![ReadingStatus::InProgress],
+                missing_cover: true,
+                ..initial.filters.clone()
+            },
+            cx,
+        );
+    });
+    // List is being written when Grid is chosen; Grid is written after it.
+    assert_eq!(shown_view(cx).view, BookView::Grid);
+    assert_eq!(shown_view(cx).sort, BookSort::RecentlyAdded);
+    assert_eq!(shown_view(cx).filters.languages, ["en"]);
+    cx.run_until_parked();
+    assert_eq!(saved(cx), BookView::Grid);
+    assert!(!shown_view(cx).unsaved);
+    let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
+    let prefs = reopened.read().unwrap();
+    assert_eq!(prefs.sidebar_width, Some(312));
+    assert!(prefs.book_details_pinned);
+    assert_eq!(prefs.book_details_width, 416);
+    assert!(!shown_view(cx).details_unsaved);
+    assert_eq!(
+        (prefs.series_view, prefs.series_sort, prefs.series_card_size),
+        (BookView::List, SeriesSort::RecentlyOpened, CardSize::Small)
+    );
+    assert!(!shown_view(cx).series_unsaved);
+    assert_eq!(
+        (
+            prefs.folders_view,
+            prefs.folders_sort,
+            prefs.folders_card_size
+        ),
+        (FolderView::Cards, FolderSort::MostBooks, CardSize::Large)
+    );
+    assert_eq!(
+        (prefs.books_view, prefs.books_card_size),
+        (BookView::Grid, CardSize::Medium)
+    );
+    assert_eq!(prefs.books_sort, BookSort::RecentlyAdded);
+    // Only the changed categories are written; the saved publisher stays.
+    assert_eq!(
+        (
+            &prefs.filter_languages,
+            &prefs.filter_reading_statuses,
+            prefs.filter_missing_cover,
+            &prefs.filter_publishers,
+            prefs.filter_favorites_only,
+        ),
+        (
+            &vec!["en".to_owned()],
+            &vec![ReadingStatus::InProgress],
+            true,
+            &vec!["Orbit".to_owned()],
+            false
+        )
+    );
+    assert_eq!(shown_view(cx).filters.publishers, ["Orbit"]);
+
+    let file = root
+        .path()
+        .join(Installation::Development.identity())
+        .join("data/records/preferences.json");
+    let mut permissions = fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions.clone()).unwrap();
+    cx.update(|cx| resize_sidebar(248, cx));
+    assert_eq!(shown_view(cx).sidebar_width, Some(248));
+    cx.run_until_parked();
+    let failed = shown_view(cx);
+    assert_eq!(
+        (failed.sidebar_width, failed.width_unsaved),
+        (Some(312), true)
+    );
+    assert_eq!(reopened.read().unwrap().sidebar_width, Some(312));
+    assert!(!failed.unsaved);
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&file, permissions).unwrap();
+    cx.update(|cx| resize_sidebar(248, cx));
+    cx.run_until_parked();
+    assert!(!shown_view(cx).width_unsaved);
+    assert_eq!(reopened.read().unwrap().sidebar_width, Some(248));
+}
+
+#[gpui::test]
+fn a_failed_view_choice_restores_the_saved_view_until_retry(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    // Each case has one failed edit. Two failures in a single store leave
+    // both recovery drafts occupied, which requires explicit recovery before retry.
+    let english = || BookFilters {
+        languages: vec!["en".into()],
+        ..BookFilters::default()
+    };
+    for (name, choose, view, sort, filters) in [
+        (
+            "books",
+            (|cx: &mut App| choose_view(BookView::List, cx)) as fn(&mut App),
+            BookView::List,
+            FolderSort::Name,
+            BookFilters::default(),
+        ),
+        (
+            "folders",
+            |cx: &mut App| choose_folder_sort(FolderSort::Path, cx),
+            BookView::Grid,
+            FolderSort::Path,
+            BookFilters::default(),
+        ),
+        (
+            "filters",
+            |cx: &mut App| {
+                choose_filters(
+                    BookFilters {
+                        languages: vec!["en".into()],
+                        ..BookFilters::default()
+                    },
+                    cx,
+                )
+            },
+            BookView::Grid,
+            FolderSort::Name,
+            english(),
+        ),
+    ] {
+        let local = root.path().join(name);
+        fs::create_dir(&local).unwrap();
+        archive(cx, &local);
+        let store = PreferencesStore::open(&local, Installation::Development).unwrap();
+        let file = local
+            .join(Installation::Development.identity())
+            .join("data/records/preferences.json");
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions.clone()).unwrap();
+        cx.update(choose);
+        let optimistic = shown_view(cx);
+        assert_eq!(
+            (optimistic.view, optimistic.folder_sort, &optimistic.filters),
+            (view, sort, &filters)
+        );
+        cx.run_until_parked();
+        let failed = shown_view(cx);
+        assert_eq!(
+            (failed.view, failed.folder_sort, &failed.filters),
+            (BookView::Grid, FolderSort::Name, &BookFilters::default())
+        );
+        assert_eq!(
+            (failed.unsaved, failed.folder_unsaved),
+            (
+                view == BookView::List || filters.is_active(),
+                sort == FolderSort::Path
+            )
+        );
+        let saved = store.read().unwrap();
+        assert_eq!(
+            (
+                saved.books_view,
+                saved.folders_sort,
+                &saved.filter_languages
+            ),
+            (BookView::Grid, FolderSort::Name, &Vec::new())
+        );
+
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&file, permissions).unwrap();
+        cx.update(choose);
+        cx.run_until_parked();
+        let retried = shown_view(cx);
+        assert_eq!(
+            (retried.view, retried.folder_sort, &retried.filters),
+            (view, sort, &filters)
+        );
+        assert!(!retried.unsaved && !retried.folder_unsaved);
+        let saved = store.read().unwrap();
+        assert_eq!(
+            (
+                saved.books_view,
+                saved.folders_sort,
+                &saved.filter_languages
+            ),
+            (view, sort, &filters.languages)
+        );
+    }
+}
+
+#[gpui::test]
+fn startup_scan_off_restores_the_last_snapshot_until_manual_rescan(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let active = archive(cx, root.path());
+    add_book(&active.root, "One.epub");
+    let accepted = reconcile_catalog(&active.root, &AtomicBool::new(false)).unwrap();
+    add_book(&active.root, "Two.epub");
+    cx.update(|cx| {
+        let services = cx.global_mut::<Host>().services.as_mut().unwrap();
+        services
+            .store
+            .update(PreferenceChange::ScanOnStartup(false))
+            .unwrap();
+        services.preferences = services.store.read().unwrap();
+    });
+    let main = main_window(cx, &active);
+    cx.update(sync);
+    cx.run_until_parked();
+    let (library, freshness) = archives(cx);
+    let restored = ready(library);
+    assert!(restored.is_restored());
+    assert_eq!(restored.present, accepted.present);
+    assert_eq!(freshness, Freshness::Cached);
+
+    main.update(cx, |_, window, cx| rescan(window, cx)).unwrap();
+    cx.run_until_parked();
+    let (library, freshness) = archives(cx);
+    let refreshed = ready(library);
+    assert!(!refreshed.is_restored());
+    assert_eq!(refreshed.present.len(), 2);
+    assert_eq!(freshness, Freshness::Current);
+    let saved = BookCatalog::open(&active.root)
+        .unwrap()
+        .restore_snapshot()
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.present, refreshed.present);
+}
+
+#[test]
+fn preparation_scans_when_enabled_or_when_the_snapshot_is_unusable() {
+    let root = tempfile::tempdir().unwrap();
+    let cancel = AtomicBool::new(false);
+    add_book(root.path(), "One.epub");
+    let initial = prepare_catalog(root.path(), &cancel, true).unwrap();
+    assert!(!initial.is_restored());
+    assert_eq!(initial.present.len(), 1);
+
+    add_book(root.path(), "Two.epub");
+    let scanned = prepare_catalog(root.path(), &cancel, false).unwrap();
+    assert!(!scanned.is_restored());
+    assert_eq!(scanned.present.len(), 2);
+
+    fs::write(
+        root.path().join(".archeion-native/cache/library.snapshot"),
+        b"damaged",
+    )
+    .unwrap();
+    add_book(root.path(), "Three.epub");
+    let recovered = prepare_catalog(root.path(), &cancel, true).unwrap();
+    assert!(!recovered.is_restored());
+    assert_eq!(recovered.present.len(), 3);
+    assert!(
+        BookCatalog::open(root.path())
+            .unwrap()
+            .restore_snapshot()
+            .unwrap()
+            .is_some()
+    );
 }

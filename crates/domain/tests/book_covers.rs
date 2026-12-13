@@ -15,7 +15,7 @@ use domain::{
     book_catalog::{BookCatalog, BookId, Reconciliation},
     book_covers::{COVER_HEIGHT, COVER_WIDTH, Cover, CoverResult},
 };
-use image::{DynamicImage, ImageFormat, RgbImage};
+use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage};
 use tempfile::tempdir;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -81,6 +81,15 @@ fn image(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
         .write_to(&mut bytes, format)
         .unwrap();
     bytes.into_inner()
+}
+
+/// A valid 1 x 1 GIF on a `side` x `side` logical screen; it decodes to
+/// screen-sized RGBA without encoding that many pixels.
+fn gif_screen(side: u16) -> Vec<u8> {
+    let mut gif = image(1, 1, ImageFormat::Gif);
+    gif[6..8].copy_from_slice(&side.to_le_bytes());
+    gif[8..10].copy_from_slice(&side.to_le_bytes());
+    gif
 }
 
 fn png_size(png: &[u8]) -> (u32, u32) {
@@ -173,6 +182,34 @@ fn a_cover_is_generated_once_and_then_read_from_the_cache() {
     assert_eq!(fs::read(archive.root.join("Book.epub")).unwrap(), book);
 }
 
+/// A small, lossless image is below the resize bounds. The native decoded
+/// path must preserve every source pixel (including transparency), both
+/// when creating the cache and after reopening the catalog.
+#[test]
+fn decoded_covers_preserve_source_pixels_on_cold_and_warm_reads() {
+    let expected = RgbaImage::from_raw(
+        2,
+        2,
+        vec![10, 20, 30, 255, 90, 8, 7, 0, 0, 60, 10, 127, 1, 2, 3, 255],
+    )
+    .unwrap();
+    let mut png = Cursor::new(Vec::new());
+    expected.write_to(&mut png, ImageFormat::Png).unwrap();
+    let archive = Archive::new(&[(
+        "Book.epub",
+        epub(Declared::Item("image/png", Some(png.get_ref()))),
+    )]);
+    let id = archive.id("Book.epub");
+    let path = Path::new("Book.epub");
+    let cold = archive.catalog.decoded_cover(&id, path).unwrap();
+    assert!(cold.generated && cold.cache_warning.is_none());
+    assert_eq!(cold.cover, Cover::Image(expected.clone()));
+    let reopened = BookCatalog::open(&archive.root).unwrap();
+    let warm = reopened.decoded_cover(&id, path).unwrap();
+    assert!(!warm.generated && warm.cache_warning.is_none());
+    assert_eq!(warm.cover, Cover::Image(expected));
+}
+
 #[test]
 fn covers_follow_the_declared_image() {
     let small = image(100, 150, ImageFormat::Png);
@@ -194,6 +231,11 @@ fn covers_follow_the_declared_image() {
                 Some(&image(400, 600, ImageFormat::WebP)),
             )),
         ),
+        // More than 16 Mi pixels, whose output still fits the allocation limit.
+        (
+            "Large.epub",
+            epub(Declared::Item("image/gif", Some(&gif_screen(4_097)))),
+        ),
     ]);
 
     let size = |name| match archive.cover(name).unwrap().cover {
@@ -203,6 +245,7 @@ fn covers_follow_the_declared_image() {
     assert_eq!(size("Small.epub"), (100, 150));
     assert_eq!(size("Legacy.epub"), (COVER_WIDTH, 100));
     assert_eq!(size("Webp.epub"), (COVER_WIDTH, COVER_HEIGHT));
+    assert_eq!(size("Large.epub"), (COVER_WIDTH, COVER_WIDTH));
 }
 
 #[test]
@@ -211,12 +254,9 @@ fn a_missing_or_unusable_cover_is_a_cached_result() {
     // Declare 12,001 x 1 pixels in the PNG header; the CRC no longer matches,
     // so only a decoder that ignores the dimension limit gets further.
     oversized[16..20].copy_from_slice(&12_001_u32.to_be_bytes());
-    // A valid GIF whose 4,097 x 4,097 screen exceeds the pixel limit, although
-    // each side is within the dimension limit and the output fits the
-    // allocation limit.
-    let mut crowded = image(1, 1, ImageFormat::Gif);
-    crowded[6..8].copy_from_slice(&4_097_u16.to_le_bytes());
-    crowded[8..10].copy_from_slice(&4_097_u16.to_le_bytes());
+    // A valid GIF whose 6,000 x 6,000 RGBA output exceeds the 128 MiB
+    // allocation limit, although each side is within the dimension limit.
+    let crowded = gif_screen(6_000);
     let archive = Archive::new(&[
         ("Plain.epub", epub(Declared::None)),
         (
@@ -484,4 +524,44 @@ fn measures_cover_workloads() {
     }
     report("cache-hit", hits);
     println!("cover measurement: cover_jpeg_bytes={} ", cover.len());
+}
+
+#[test]
+fn existing_png_cache_migrates_without_regenerating_the_epub() {
+    // Construct the legacy PNG independently of the catalog's encoders.
+    let expected = RgbaImage::from_raw(2, 1, vec![20, 40, 60, 127, 1, 2, 3, 255]).unwrap();
+    let mut png = Cursor::new(Vec::new());
+    expected.write_to(&mut png, ImageFormat::Png).unwrap();
+    let archive = Archive::new(&[(
+        "Book.epub",
+        epub(Declared::Item("image/png", Some(png.get_ref()))),
+    )]);
+    let id = archive.id("Book.epub");
+    let path = Path::new("Book.epub");
+    assert!(archive.catalog.decoded_cover(&id, path).unwrap().generated);
+    let cache = archive
+        .root
+        .join(".archeion-native/cache")
+        .join(&archive.cached()[0]);
+    // The persisted cover format prefixes its source revision on one line.
+    // Keep the real current revision and write the legacy PNG payload.
+    let bytes = fs::read(&cache).unwrap();
+    let header = bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+    let legacy = [&bytes[..header], png.get_ref().as_slice()].concat();
+    fs::write(&cache, &legacy).unwrap();
+    let reopened = BookCatalog::open(&archive.root).unwrap();
+    let migrated = reopened.decoded_cover(&id, path).unwrap();
+    assert!(!migrated.generated && migrated.cache_warning.is_none());
+    assert_eq!(migrated.cover, Cover::Image(expected.clone()));
+    assert_ne!(
+        fs::read(&cache).unwrap(),
+        legacy,
+        "legacy cache was not migrated"
+    );
+    let warm = BookCatalog::open(&archive.root)
+        .unwrap()
+        .decoded_cover(&id, path)
+        .unwrap();
+    assert!(!warm.generated && warm.cache_warning.is_none());
+    assert_eq!(warm.cover, Cover::Image(expected));
 }

@@ -11,13 +11,14 @@ use std::{
     collections::{HashMap, hash_map::Entry},
     ffi::OsString,
     fs::File,
-    io::{self, Write},
+    io,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::PathBuf,
 };
 
 use epub::SourceMetadata;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{FileKey, Inspection, ScannedBook};
 use crate::{book_catalog::stored_path, derived_cache};
@@ -82,6 +83,7 @@ pub(super) struct SourceCache {
     sources: HashMap<PathBuf, (Revision, Cached)>,
     loaded: usize,
     taken: usize,
+    digest: Option<[u8; 32]>,
 }
 
 impl SourceCache {
@@ -90,6 +92,7 @@ impl SourceCache {
             sources: HashMap::new(),
             loaded: 0,
             taken: 0,
+            digest: None,
         }
     }
 
@@ -101,16 +104,19 @@ impl SourceCache {
         };
         let stored = match derived_cache::read(directory, NAME, MAX_BYTES) {
             Ok(None) => return (Self::empty(), None),
-            Ok(Some(bytes)) => decode(&bytes),
+            Ok(Some(bytes)) => {
+                decode(&bytes).map(|sources| (sources, Sha256::digest(&bytes).into()))
+            }
             Err(error) => Err(error),
         };
         match stored {
-            Ok(sources) => {
+            Ok((sources, digest)) => {
                 let loaded = sources.len();
                 let cache = Self {
                     sources,
                     loaded,
                     taken: 0,
+                    digest: Some(digest),
                 };
                 (cache, None)
             }
@@ -125,6 +131,10 @@ impl SourceCache {
         }
         self.taken += 1;
         self.sources.remove(path).map(|(_, cached)| cached)
+    }
+
+    pub(super) fn digest(&self) -> Option<[u8; 32]> {
+        self.digest
     }
 
     pub(super) fn reused(&self) -> usize {
@@ -172,7 +182,7 @@ fn decode(bytes: &[u8]) -> io::Result<HashMap<PathBuf, (Revision, Cached)>> {
 
 /// Save the facts of every inspected book. Unreadable books are left out, so
 /// they are inspected again.
-pub(super) fn save(directory: &File, books: &[ScannedBook]) -> io::Result<()> {
+pub(super) fn save(directory: &File, books: &[ScannedBook]) -> io::Result<[u8; 32]> {
     let sources = books
         .iter()
         .filter_map(|book| {
@@ -189,31 +199,16 @@ pub(super) fn save(directory: &File, books: &[ScannedBook]) -> io::Result<()> {
             })
         })
         .collect();
-    let mut bytes = Limited(Vec::new());
+    let mut bytes = derived_cache::Limited::new(MAX_BYTES);
     let stored = Stored {
         version: VERSION,
         inspection: epub::INSPECTION_VERSION,
         sources,
     };
     serde_json::to_writer(&mut bytes, &stored).map_err(io::Error::from)?;
-    derived_cache::write(directory, NAME, &bytes.0)
-}
-
-/// Stops serializing at [`MAX_BYTES`], so the stored form is never built in full.
-struct Limited(Vec<u8>);
-
-impl Write for Limited {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.0.len() + buf.len() > MAX_BYTES {
-            return Err(invalid("source cache exceeds its size limit"));
-        }
-        self.0.extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
+    let bytes = bytes.into_bytes();
+    derived_cache::write(directory, NAME, &bytes)?;
+    Ok(Sha256::digest(&bytes).into())
 }
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {

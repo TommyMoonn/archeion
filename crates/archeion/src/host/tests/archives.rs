@@ -11,8 +11,8 @@ use windows::Win32::{
     System::Variant::VARIANT,
     UI::Accessibility::{
         TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
-        UIA_FullDescriptionPropertyId, UIA_ListItemControlTypeId, UIA_NamePropertyId,
-        UIA_TextControlTypeId,
+        UIA_FullDescriptionPropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+        UIA_NamePropertyId,
     },
 };
 use windows::core::BSTR;
@@ -74,35 +74,6 @@ fn only(process: &Process, kind: WindowKind) -> HWND {
     window
 }
 
-/// Whether the window shows text with this exact accessible name now.
-fn shows(window: HWND, text: &str) -> bool {
-    with_automation(|automation| {
-        // SAFETY: Builds a condition and queries the host's window on this thread.
-        unsafe {
-            let condition = automation
-                .CreateAndCondition(
-                    &automation
-                        .CreatePropertyCondition(
-                            UIA_NamePropertyId,
-                            &VARIANT::from(BSTR::from(text)),
-                        )
-                        .unwrap(),
-                    &automation
-                        .CreatePropertyCondition(
-                            UIA_ControlTypePropertyId,
-                            &VARIANT::from(UIA_TextControlTypeId.0),
-                        )
-                        .unwrap(),
-                )
-                .unwrap();
-            automation
-                .ElementFromHandle(AutomationWindow(window))
-                .and_then(|root| root.FindFirst(TreeScope_Descendants, &condition))
-                .is_ok()
-        }
-    })
-}
-
 fn enabled(window: HWND, label: &str) -> bool {
     // SAFETY: Reads a property of an element of the host's window.
     find(
@@ -134,14 +105,30 @@ fn row(window: HWND, archive: &str) -> String {
     )
 }
 
-/// The book rows the list presents, as their accessible descriptions with
-/// `/` separators, sorted. A description is the book's file relative to the
-/// archive, then `Missing` when the archive no longer has it there
-/// (LIB-001). The fixture has no author, so nothing precedes the file.
-fn books(window: HWND) -> Vec<String> {
+/// The availability of each book the Library's collection presents, as
+/// `Missing` or `Available`, sorted: whether an item's description names it
+/// missing (LIB-001). The fixture books share one title, so the collection
+/// tells them apart only by their availability and count.
+fn books(window: HWND) -> Vec<&'static str> {
     with_automation(|automation| {
-        // SAFETY: Builds a condition and reads the host's window on this thread.
+        // SAFETY: Builds conditions and reads the host's window on this thread.
         unsafe {
+            let list = automation
+                .CreateAndCondition(
+                    &automation
+                        .CreatePropertyCondition(
+                            UIA_ControlTypePropertyId,
+                            &VARIANT::from(UIA_ListControlTypeId.0),
+                        )
+                        .unwrap(),
+                    &automation
+                        .CreatePropertyCondition(
+                            UIA_NamePropertyId,
+                            &VARIANT::from(BSTR::from("Books")),
+                        )
+                        .unwrap(),
+                )
+                .unwrap();
             let items = automation
                 .CreatePropertyCondition(
                     UIA_ControlTypePropertyId,
@@ -150,27 +137,34 @@ fn books(window: HWND) -> Vec<String> {
                 .unwrap();
             let Ok(all) = automation
                 .ElementFromHandle(AutomationWindow(window))
-                .and_then(|root| root.FindAll(TreeScope_Descendants, &items))
+                .and_then(|root| root.FindFirst(TreeScope_Descendants, &list))
+                .and_then(|list| list.FindAll(TreeScope_Descendants, &items))
             else {
                 return Vec::new();
             };
-            let mut rows: Vec<String> = (0..all.Length().unwrap_or(0))
+            let mut books: Vec<&'static str> = (0..all.Length().unwrap_or(0))
                 .filter_map(|index| all.GetElement(index).ok())
-                .filter_map(|item| {
-                    let value = item
+                .map(|item| {
+                    let missing = item
                         .GetCurrentPropertyValue(UIA_FullDescriptionPropertyId)
-                        .ok()?;
-                    Some(BSTR::try_from(&value).ok()?.to_string().replace('\\', "/"))
+                        .ok()
+                        .and_then(|value| BSTR::try_from(&value).ok())
+                        .is_some_and(|description| {
+                            description
+                                .to_string()
+                                .split(". ")
+                                .any(|part| part == "Missing")
+                        });
+                    if missing { "Missing" } else { "Available" }
                 })
-                .filter(|description| description.contains(".epub"))
                 .collect();
-            rows.sort();
-            rows
+            books.sort_unstable();
+            books
         }
     })
 }
 
-/// Waits until the list presents exactly `expected`.
+/// Waits until the collection presents exactly `expected`.
 fn wait_books(window: HWND, expected: &[&str]) {
     wait_for(&format!("the books {expected:?}"), || {
         (books(window) == expected).then_some(())
@@ -233,8 +227,10 @@ fn the_last_archive_opens_directly_and_an_unavailable_one_waits_for_recovery() {
 /// Changes made to a real archive folder outside the host reach the
 /// presented Library through the Windows directory watch (ARC-013). An
 /// external move keeps the book's record at its new path instead of leaving
-/// it missing beside a new book, and a deleted file stays listed as missing.
-/// The catalog's identity evidence is covered by the `domain` tests.
+/// it missing beside a new book, and a deleted file stays listed as missing:
+/// after both, three books show, one of them missing, where an unreconciled
+/// move would show four with two missing. The catalog's identity evidence is
+/// covered by the `domain` tests.
 #[test]
 fn external_changes_update_the_presented_library() {
     let root = tempfile::tempdir().unwrap();
@@ -242,19 +238,15 @@ fn external_changes_update_the_presented_library() {
     add_books(&alpha, &["One.epub", "Fiction/Two.epub"]);
     let mut process = Process::spawn(root.path(), &identity("live"));
     let main = only(&process, WindowKind::Main);
-    wait_books(main, &["Fiction/Two.epub", "One.epub"]);
+    wait_books(main, &["Available", "Available"]);
 
     add_books(&alpha, &["Three.epub"]);
-    wait_books(main, &["Fiction/Two.epub", "One.epub", "Three.epub"]);
-    assert!(shows(main, "3 books"));
+    wait_books(main, &["Available", "Available", "Available"]);
 
     fs::create_dir(alpha.join("Moved")).unwrap();
     fs::rename(alpha.join("Fiction/Two.epub"), alpha.join("Moved/Two.epub")).unwrap();
-    wait_books(main, &["Moved/Two.epub", "One.epub", "Three.epub"]);
-
     fs::remove_file(alpha.join("One.epub")).unwrap();
-    wait_books(main, &["Moved/Two.epub", "One.epub. Missing", "Three.epub"]);
-    assert!(shows(main, "3 books"));
+    wait_books(main, &["Available", "Available", "Missing"]);
     close(main);
     assert!(process.exit().success());
 }

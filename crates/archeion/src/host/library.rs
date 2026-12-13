@@ -37,15 +37,20 @@ use domain::{
     archive_scan::ScanError,
     archive_watch::ArchiveWatch,
     book_catalog::{BookCatalog, PublishError, Reconciliation},
+    book_query::BookFilters,
     operation_targets::ArchiveTargets,
+    preferences::{
+        BookSort, BookView, FolderSort, FolderView, PreferenceChange, ReadingStatus, SeriesSort,
+    },
 };
 use gpui::{App, AppContext};
 use views::{
+    WindowKind,
     archive_manager::ActiveArchive,
-    library::{Freshness, Library, LibraryProblem},
+    library::{Freshness, Library, LibraryProblem, Presentation},
 };
 
-use super::{Host, archives::publish_active, quit_if_settled};
+use super::{Host, Services, archives::publish_active, quit_if_settled};
 
 #[cfg(test)]
 mod tests;
@@ -122,12 +127,455 @@ pub(super) struct Watching {
     behind: bool,
 }
 
+/// One in-flight write per preference. Repeated input replaces the waiting
+/// choice, never the value currently being written.
+pub(super) struct Choice<T> {
+    chosen: Option<T>,
+    saving: bool,
+    unsaved: bool,
+}
+
+impl<T> Default for Choice<T> {
+    fn default() -> Self {
+        Self {
+            chosen: None,
+            saving: false,
+            unsaved: false,
+        }
+    }
+}
+
+impl<T: Clone> Choice<T> {
+    fn shown(&self, saved: &T) -> T {
+        self.chosen.clone().unwrap_or_else(|| saved.clone())
+    }
+}
+
+/// The Books sort and each filter category, saved independently (LIB-006,
+/// LIB-008, LIB-009).
+#[derive(Default)]
+pub(super) struct BookQueryChoices {
+    sort: Choice<BookSort>,
+    series: Choice<Vec<String>>,
+    subjects: Choice<Vec<String>>,
+    languages: Choice<Vec<String>>,
+    publishers: Choice<Vec<String>>,
+    statuses: Choice<Vec<ReadingStatus>>,
+    favorites_only: Choice<bool>,
+    missing_metadata: Choice<bool>,
+    missing_cover: Choice<bool>,
+}
+
+impl BookQueryChoices {
+    fn saving(&self) -> bool {
+        self.sort.saving
+            || self.series.saving
+            || self.subjects.saving
+            || self.languages.saving
+            || self.publishers.saving
+            || self.statuses.saving
+            || self.favorites_only.saving
+            || self.missing_metadata.saving
+            || self.missing_cover.saving
+    }
+
+    fn unsaved(&self) -> bool {
+        self.sort.unsaved
+            || self.series.unsaved
+            || self.subjects.unsaved
+            || self.languages.unsaved
+            || self.publishers.unsaved
+            || self.statuses.unsaved
+            || self.favorites_only.unsaved
+            || self.missing_metadata.unsaved
+            || self.missing_cover.unsaved
+    }
+}
+
+pub(super) fn saving(services: &Services) -> bool {
+    services.books_view.saving
+        || services.sidebar_width.saving
+        || services.details_pinned.saving
+        || services.details_width.saving
+        || services.folders_view.saving
+        || services.folders_sort.saving
+        || services.series_view.saving
+        || services.series_sort.saving
+        || services.book_query.saving()
+}
+
+pub(super) fn presentation(services: &Services) -> Presentation {
+    Presentation {
+        series_view: services
+            .series_view
+            .chosen
+            .unwrap_or(services.preferences.series_view),
+        series_sort: services
+            .series_sort
+            .chosen
+            .unwrap_or(services.preferences.series_sort),
+        series_card_size: services.preferences.series_card_size,
+        series_unsaved: services.series_view.unsaved || services.series_sort.unsaved,
+        folder_view: services
+            .folders_view
+            .chosen
+            .unwrap_or(services.preferences.folders_view),
+        folder_sort: services
+            .folders_sort
+            .chosen
+            .unwrap_or(services.preferences.folders_sort),
+        folder_card_size: services.preferences.folders_card_size,
+        folder_unsaved: services.folders_view.unsaved || services.folders_sort.unsaved,
+        view: services
+            .books_view
+            .chosen
+            .unwrap_or(services.preferences.books_view),
+        sort: services
+            .book_query
+            .sort
+            .shown(&services.preferences.books_sort),
+        filters: filters(services),
+        card_size: services.preferences.books_card_size,
+        show_continue_reading: services.preferences.show_continue_reading,
+        unsaved: services.books_view.unsaved || services.book_query.unsaved(),
+        sidebar_width: services
+            .sidebar_width
+            .chosen
+            .unwrap_or(services.preferences.sidebar_width),
+        width_unsaved: services.sidebar_width.unsaved,
+        details_pinned: services
+            .details_pinned
+            .chosen
+            .unwrap_or(services.preferences.book_details_pinned),
+        details_width: services
+            .details_width
+            .chosen
+            .unwrap_or(services.preferences.book_details_width),
+        details_unsaved: services.details_pinned.unsaved || services.details_width.unsaved,
+    }
+}
+
+pub(super) fn choose_view(view: BookView, cx: &mut App) {
+    choose(
+        view,
+        |s| (&mut s.books_view, &mut s.preferences.books_view),
+        PreferenceChange::BooksView,
+        cx,
+    );
+}
+
+/// The filters shown: each category's pending choice, or its saved value.
+fn filters(services: &Services) -> BookFilters {
+    let (choices, saved) = (&services.book_query, &services.preferences);
+    BookFilters {
+        series: choices.series.shown(&saved.filter_series),
+        subjects: choices.subjects.shown(&saved.filter_subjects),
+        languages: choices.languages.shown(&saved.filter_languages),
+        publishers: choices.publishers.shown(&saved.filter_publishers),
+        statuses: choices.statuses.shown(&saved.filter_reading_statuses),
+        favorites_only: choices.favorites_only.shown(&saved.filter_favorites_only),
+        missing_metadata: choices
+            .missing_metadata
+            .shown(&saved.filter_missing_metadata),
+        missing_cover: choices.missing_cover.shown(&saved.filter_missing_cover),
+    }
+}
+
+pub(super) fn choose_sort(sort: BookSort, cx: &mut App) {
+    choose(
+        sort,
+        |s| (&mut s.book_query.sort, &mut s.preferences.books_sort),
+        PreferenceChange::BooksSort,
+        cx,
+    );
+}
+
+/// Saves each filter category that differs from the one shown, so a change
+/// to one category never rewrites another.
+pub(super) fn choose_filters(next: BookFilters, cx: &mut App) {
+    let Ok(services) = &cx.global::<Host>().services else {
+        return;
+    };
+    let shown = filters(services);
+    if shown.series != next.series {
+        pick(
+            next.series,
+            |s| (&mut s.book_query.series, &mut s.preferences.filter_series),
+            PreferenceChange::FilterSeries,
+            cx,
+        );
+    }
+    if shown.subjects != next.subjects {
+        pick(
+            next.subjects,
+            |s| {
+                (
+                    &mut s.book_query.subjects,
+                    &mut s.preferences.filter_subjects,
+                )
+            },
+            PreferenceChange::FilterSubjects,
+            cx,
+        );
+    }
+    if shown.languages != next.languages {
+        pick(
+            next.languages,
+            |s| {
+                (
+                    &mut s.book_query.languages,
+                    &mut s.preferences.filter_languages,
+                )
+            },
+            PreferenceChange::FilterLanguages,
+            cx,
+        );
+    }
+    if shown.publishers != next.publishers {
+        pick(
+            next.publishers,
+            |s| {
+                (
+                    &mut s.book_query.publishers,
+                    &mut s.preferences.filter_publishers,
+                )
+            },
+            PreferenceChange::FilterPublishers,
+            cx,
+        );
+    }
+    if shown.statuses != next.statuses {
+        pick(
+            next.statuses,
+            |s| {
+                (
+                    &mut s.book_query.statuses,
+                    &mut s.preferences.filter_reading_statuses,
+                )
+            },
+            PreferenceChange::FilterReadingStatuses,
+            cx,
+        );
+    }
+    if shown.favorites_only != next.favorites_only {
+        pick(
+            next.favorites_only,
+            |s| {
+                (
+                    &mut s.book_query.favorites_only,
+                    &mut s.preferences.filter_favorites_only,
+                )
+            },
+            PreferenceChange::FilterFavoritesOnly,
+            cx,
+        );
+    }
+    if shown.missing_metadata != next.missing_metadata {
+        pick(
+            next.missing_metadata,
+            |s| {
+                (
+                    &mut s.book_query.missing_metadata,
+                    &mut s.preferences.filter_missing_metadata,
+                )
+            },
+            PreferenceChange::FilterMissingMetadata,
+            cx,
+        );
+    }
+    if shown.missing_cover != next.missing_cover {
+        pick(
+            next.missing_cover,
+            |s| {
+                (
+                    &mut s.book_query.missing_cover,
+                    &mut s.preferences.filter_missing_cover,
+                )
+            },
+            PreferenceChange::FilterMissingCover,
+            cx,
+        );
+    }
+    publish_presentation(cx);
+}
+
+pub(super) fn choose_folder_view(view: FolderView, cx: &mut App) {
+    choose(
+        view,
+        |s| (&mut s.folders_view, &mut s.preferences.folders_view),
+        PreferenceChange::FoldersView,
+        cx,
+    );
+}
+
+pub(super) fn choose_folder_sort(sort: FolderSort, cx: &mut App) {
+    choose(
+        sort,
+        |s| (&mut s.folders_sort, &mut s.preferences.folders_sort),
+        PreferenceChange::FoldersSort,
+        cx,
+    );
+}
+
+pub(super) fn choose_series_view(view: BookView, cx: &mut App) {
+    choose(
+        view,
+        |s| (&mut s.series_view, &mut s.preferences.series_view),
+        PreferenceChange::SeriesView,
+        cx,
+    );
+}
+pub(super) fn choose_series_sort(sort: SeriesSort, cx: &mut App) {
+    choose(
+        sort,
+        |s| (&mut s.series_sort, &mut s.preferences.series_sort),
+        PreferenceChange::SeriesSort,
+        cx,
+    );
+}
+
+pub(super) fn resize_sidebar(width: u16, cx: &mut App) {
+    choose(
+        Some(width),
+        |s| (&mut s.sidebar_width, &mut s.preferences.sidebar_width),
+        PreferenceChange::SidebarWidth,
+        cx,
+    );
+}
+
+pub(super) fn pin_details(pinned: bool, cx: &mut App) {
+    choose(
+        pinned,
+        |s| {
+            (
+                &mut s.details_pinned,
+                &mut s.preferences.book_details_pinned,
+            )
+        },
+        PreferenceChange::BookDetailsPinned,
+        cx,
+    );
+}
+
+pub(super) fn resize_details(width: u16, cx: &mut App) {
+    choose(
+        width,
+        |s| (&mut s.details_width, &mut s.preferences.book_details_width),
+        PreferenceChange::BookDetailsWidth,
+        cx,
+    );
+}
+
+type Field<T> = fn(&mut Services) -> (&mut Choice<T>, &mut T);
+
+fn choose<T: Clone + PartialEq + 'static>(
+    value: T,
+    field: Field<T>,
+    change: fn(T) -> PreferenceChange,
+    cx: &mut App,
+) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    let (choice, _) = field(services);
+    choice.chosen = Some(value);
+    choice.unsaved = false;
+    save(field, change, cx);
+    publish_presentation(cx);
+}
+
+/// Like [`choose`], for one of several choices presented together.
+fn pick<T: Clone + PartialEq + 'static>(
+    value: T,
+    field: Field<T>,
+    change: fn(T) -> PreferenceChange,
+    cx: &mut App,
+) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    let (choice, _) = field(services);
+    choice.chosen = Some(value);
+    choice.unsaved = false;
+    save(field, change, cx);
+}
+
+fn save<T: Clone + PartialEq + 'static>(
+    field: Field<T>,
+    change: fn(T) -> PreferenceChange,
+    cx: &mut App,
+) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    let (choice, saved) = field(services);
+    if choice.saving {
+        return;
+    }
+    let Some(value) = choice.chosen.clone().filter(|v| v != saved) else {
+        choice.chosen = None;
+        return;
+    };
+    choice.saving = true;
+    let store = Arc::clone(&services.store);
+    let mutation = change(value.clone());
+    let write = cx.background_spawn(async move { store.update(mutation) });
+    cx.spawn(async move |cx| {
+        let result = write.await;
+        cx.update(|cx| {
+            let Ok(services) = &mut cx.global_mut::<Host>().services else {
+                return;
+            };
+            let (choice, saved) = field(services);
+            choice.saving = false;
+            match result {
+                Ok(_) => *saved = value,
+                Err(error) => {
+                    eprintln!("Could not save Library preference: {error}");
+                    if choice.chosen == Some(value) {
+                        choice.chosen = None;
+                        choice.unsaved = true;
+                    }
+                }
+            }
+            save(field, change, cx);
+            publish_presentation(cx);
+            quit_if_settled(cx);
+        });
+    })
+    .detach();
+}
+
+fn publish_presentation(cx: &mut App) {
+    let host = cx.global::<Host>();
+    let Ok(services) = &host.services else {
+        return;
+    };
+    let presentation = presentation(services);
+    if let Some(main) = host.windows.get(&WindowKind::Main).copied() {
+        let _ = main.update(cx, |view, _, cx| view.set_presentation(presentation, cx));
+    }
+}
+
 /// Whether the presented snapshot still follows the archive's folder
 /// (ARC-013, STATE-037). A failed refresh says more than a stopped watch,
 /// which usually accompanies it.
 pub(super) fn freshness(archives: &super::archives::Archives) -> Freshness {
+    if matches!(archives.library, Library::Ready(_))
+        && let Some(active) = &archives.active
+        && archives.scans.running(&Scope::of(active))
+    {
+        return Freshness::Refreshing;
+    }
     match archives.refresh_failed {
         Some(problem) => Freshness::RefreshFailed(problem),
+        None if matches!(&archives.library, Library::Ready(snapshot) if snapshot.is_restored()) => {
+            if paused(archives) {
+                Freshness::CachedPaused
+            } else {
+                Freshness::Cached
+            }
+        }
         None if paused(archives) => Freshness::Paused,
         None => Freshness::Current,
     }
@@ -142,6 +590,10 @@ fn paused(archives: &super::archives::Archives) -> bool {
 }
 
 impl Scans {
+    fn running(&self, scope: &Scope) -> bool {
+        self.0.iter().any(|scan| scan.current(scope))
+    }
+
     /// Cancels every reconciliation, as when Archeion exits.
     pub(super) fn cancel_all(&self) {
         for scan in &self.0 {
@@ -157,12 +609,17 @@ impl Scans {
 pub(super) fn reconcile(archive: &ActiveArchive, cx: &mut App) -> async_channel::Receiver<Outcome> {
     let (sender, receiver) = async_channel::bounded(1);
     let scope = Scope::of(archive);
+    let restore = cx
+        .global::<Host>()
+        .services
+        .as_ref()
+        .is_ok_and(|services| !services.preferences.scan_on_startup);
     let Some(scans) = scans(cx) else {
         return receiver;
     };
     match scans.0.iter_mut().find(|scan| scan.current(&scope)) {
         Some(scan) => scan.waiters.push(sender),
-        None => start(scope, vec![sender], cx),
+        None => start(scope, vec![sender], restore, cx),
     }
     receiver
 }
@@ -213,7 +670,7 @@ pub(super) fn sync(cx: &mut App) {
         refresh(scope, None, cx);
         return;
     }
-    if archives.scans.0.iter().any(|scan| scan.current(&scope)) {
+    if archives.scans.running(&scope) {
         return;
     }
     // A snapshot that is not watched may be out of date: refresh it as the
@@ -225,7 +682,9 @@ pub(super) fn sync(cx: &mut App) {
         Library::Failed(_) => false,
     };
     if begin {
-        start(scope, Vec::new(), cx);
+        let restore =
+            matches!(archives.library, Library::Pending) && !services.preferences.scan_on_startup;
+        start(scope, Vec::new(), restore, cx);
     }
 }
 
@@ -252,7 +711,7 @@ fn refresh(scope: Scope, follower: Option<async_channel::Sender<Outcome>>, cx: &
             scan.again = true;
             scan.followers.extend(follower);
         }
-        None => start(scope, follower.into_iter().collect(), cx),
+        None => start(scope, follower.into_iter().collect(), false, cx),
     }
 }
 
@@ -291,9 +750,14 @@ pub(super) fn rescan(_: &mut gpui::Window, cx: &mut App) {
     let Some(active) = archives.active.clone() else {
         return;
     };
+    // A manual request can use the result already on its way. Only a
+    // reported change needs a scan guaranteed to start after that change.
+    if !matches!(archives.library, Library::Ready(_)) || archives.scans.running(&Scope::of(&active))
+    {
+        return;
+    }
     if paused(archives) {
         archives.watching = None;
-        publish_active(cx);
     }
     // The user sees the outcome in the Library, not through the request.
     let _ = reconcile_again(&active, cx);
@@ -306,8 +770,11 @@ pub(super) fn retry(_: &mut gpui::Window, cx: &mut App) {
     {
         services.archives.library = Library::Pending;
         services.archives.watching = None;
+        let scope = services.archives.active.as_ref().map(Scope::of);
         publish_active(cx);
-        sync(cx);
+        if let Some(scope) = scope {
+            refresh(scope, None, cx);
+        }
     }
 }
 
@@ -322,7 +789,7 @@ fn scans(cx: &mut App) -> Option<&mut Scans> {
         .map(|services| &mut services.archives.scans)
 }
 
-fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut App) {
+fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, restore: bool, cx: &mut App) {
     let cancel = Arc::new(AtomicBool::new(false));
     let host = cx.global_mut::<Host>();
     let Ok(services) = &mut host.services else {
@@ -345,6 +812,13 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
     });
     // The process waits for the catalog to settle before it exits.
     host.archive_work += 1;
+    if matches!(services.archives.library, Library::Ready(_))
+        && services.archives.active.as_ref().map(Scope::of).as_ref() == Some(&scope)
+    {
+        // A toolbar action already borrows Main. Publish once that window
+        // is available again, reading the then-current scope.
+        cx.defer(publish_active);
+    }
     let root = scope.root.clone();
     let work = cx.background_spawn({
         let cancel = Arc::clone(&cancel);
@@ -353,7 +827,7 @@ fn start(scope: Scope, waiters: Vec<async_channel::Sender<Outcome>>, cx: &mut Ap
             let wake = watch.then_some(move || {
                 let _ = wake.try_send(());
             });
-            prepare(&root, &cancel, wake)
+            prepare(&root, &cancel, wake, restore)
         }
     });
     cx.spawn(async move |cx| {
@@ -369,6 +843,7 @@ fn prepare(
     root: &Path,
     cancel: &AtomicBool,
     wake: Option<impl Fn() + Send + 'static>,
+    restore: bool,
 ) -> (Outcome, Option<io::Result<ArchiveWatch>>) {
     let targets = ArchiveTargets::open(root);
     let watch = wake.map(|wake| match &targets {
@@ -376,7 +851,7 @@ fn prepare(
         Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
     });
     let outcome = match targets {
-        Ok(_) => reconcile_catalog(root, cancel),
+        Ok(_) => prepare_catalog(root, cancel, restore),
         Err(error) => failed(LibraryProblem::Folder, &error),
     };
     (outcome, watch)
@@ -387,11 +862,39 @@ fn failed(problem: LibraryProblem, error: &dyn std::fmt::Display) -> Outcome {
     Err(Unready::Problem(problem))
 }
 
+fn prepare_catalog(root: &Path, cancel: &AtomicBool, restore: bool) -> Outcome {
+    if !restore {
+        return reconcile_catalog(root, cancel);
+    }
+    let catalog = match BookCatalog::open(root) {
+        Ok(catalog) => catalog,
+        Err(error) => return failed(LibraryProblem::Data, &error),
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Unready::Cancelled);
+    }
+    match catalog.restore_snapshot() {
+        Ok(Some(snapshot)) if !cancel.load(Ordering::Relaxed) => return Ok(Arc::new(snapshot)),
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("Could not restore the last Library snapshot; reconciling: {error}")
+        }
+    }
+    reconcile_open_catalog(&catalog, cancel)
+}
+
 fn reconcile_catalog(root: &Path, cancel: &AtomicBool) -> Outcome {
     let catalog = match BookCatalog::open(root) {
         Ok(catalog) => catalog,
         Err(error) => return failed(LibraryProblem::Data, &error),
     };
+    reconcile_open_catalog(&catalog, cancel)
+}
+
+fn reconcile_open_catalog(catalog: &BookCatalog, cancel: &AtomicBool) -> Outcome {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Unready::Cancelled);
+    }
     for _ in 0..STALE_ATTEMPTS {
         let since = match catalog.generation() {
             Ok(since) => since,
@@ -413,7 +916,15 @@ fn reconcile_catalog(root: &Path, cancel: &AtomicBool) -> Outcome {
             return Err(Unready::Cancelled);
         }
         match catalog.publish(since, scan, now_ms()) {
-            Ok(reconciliation) => return Ok(Arc::new(reconciliation)),
+            Ok(reconciliation) => {
+                if !cancel.load(Ordering::Relaxed)
+                    && let Err(error) = catalog.save_snapshot(&reconciliation, cancel)
+                {
+                    // Derived publication is not the durable catalog effect.
+                    eprintln!("Could not save the last Library snapshot: {error}");
+                }
+                return Ok(Arc::new(reconciliation));
+            }
             // Another change to the catalog finished first: scan again.
             Err(PublishError::Stale) => {}
             Err(error @ PublishError::Storage(_)) => {
@@ -554,7 +1065,7 @@ fn deliver(cancel: &Arc<AtomicBool>, outcome: Outcome, watch: Option<StartedWatc
     // that is retired or not repeated settle as cancelled.
     let cancelled = matches!(outcome, Err(Unready::Cancelled));
     if scan.again && presented && !closing && !cancelled {
-        start(scan.scope, scan.followers, cx);
+        start(scan.scope, scan.followers, false, cx);
     } else {
         for follower in &scan.followers {
             let _ = follower.try_send(Err(Unready::Cancelled));

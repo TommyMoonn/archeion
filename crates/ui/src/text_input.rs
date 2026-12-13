@@ -1,18 +1,19 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    AccessibleAction, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId,
-    Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, Role, ShapedLine,
-    SharedString, StatefulInteractiveElement, Style, Styled, Subscription, TextRun, UTF16Selection,
-    UnderlineStyle, Window, accesskit::ActionData, accesskit::Live, actions, div, fill, point,
-    prelude::FluentBuilder, px, relative, size,
+    AccessibleAction, App, Bounds, BoxShadow, ClipboardItem, Context, CursorStyle, Element,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyBinding,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
+    Role, ShapedLine, SharedString, StatefulInteractiveElement, Style, Styled, Subscription,
+    TextRun, UTF16Selection, UnderlineStyle, Window, accesskit::ActionData, accesskit::Live,
+    actions, div, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    Availability, Control, ControlSize, FocusModality, IconRole, Theme, TypeRole, Typography,
+    Availability, Control, ControlSize, FocusModality, IconRole, Menu, MenuItem, Theme, TypeRole,
+    Typography,
     controls::{faded, transparent},
     icon, icon_button,
     layout::{BORDER, radius},
@@ -275,6 +276,16 @@ impl TextInput {
         self
     }
 
+    /// Updates a search field's prompt when its owning destination changes.
+    /// The entered text and undo history stay intact.
+    pub fn set_search_prompt(&mut self, prompt: &'static str, cx: &mut Context<Self>) {
+        if self.label.as_ref() != prompt {
+            self.label = prompt.into();
+            self.placeholder = Some(prompt.into());
+            cx.notify();
+        }
+    }
+
     pub fn required(mut self) -> Self {
         self.required = true;
         self
@@ -344,6 +355,59 @@ impl TextInput {
                 self.end_composition(window, cx);
             }
             cx.notify();
+        }
+    }
+
+    /// The field's context menu: the standard edit commands, each available
+    /// only when it would do something (A11Y-006).
+    fn edit_menu(&self, cx: &mut Context<Self>) -> Menu {
+        let entity = cx.entity().downgrade();
+        let item =
+            |id, label, availability, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                let entity = entity.clone();
+                MenuItem::new(id, label, move |window, cx| {
+                    entity.update(cx, |input, cx| run(input, window, cx)).ok();
+                })
+                .availability(availability)
+            };
+        let when = |condition: bool, reason| {
+            if condition {
+                Availability::Available
+            } else {
+                Availability::Unavailable(reason)
+            }
+        };
+        let editable = when(self.editable(), "This field can't be changed now.");
+        let selected = when(
+            !self.selection.is_empty() && self.marked.is_none(),
+            "Select text first.",
+        );
+        let cut = if editable == Availability::Available {
+            selected
+        } else {
+            editable
+        };
+        Menu {
+            label: "Edit".into(),
+            groups: vec![
+                vec![
+                    item("cut", "Cut", cut, |input, window, cx| {
+                        input.cut(&Cut, window, cx)
+                    }),
+                    item("copy", "Copy", selected, |input, window, cx| {
+                        input.copy(&Copy, window, cx)
+                    }),
+                    item("paste", "Paste", editable, |input, window, cx| {
+                        input.paste(&Paste, window, cx)
+                    }),
+                ],
+                vec![item(
+                    "select-all",
+                    "Select all",
+                    when(!self.content.is_empty(), "The field is empty."),
+                    |input, window, cx| input.select_all(&SelectAll, window, cx),
+                )],
+            ],
         }
     }
 
@@ -594,9 +658,10 @@ impl TextInput {
         cx.propagate();
     }
 
-    /// Empties a search field and keeps focus in it, so typing continues the
-    /// next query. Undo restores the cleared query.
-    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Empties the field and keeps focus in it, so typing continues the
+    /// next query. It reports `Changed` when there was text, and undo
+    /// restores it.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.replace(Some(0..self.content.len()), "", window, cx);
         window.focus(&self.focus, cx);
     }
@@ -784,19 +849,20 @@ impl TextInput {
         let line = if self.error.is_some() {
             c.error
         } else if focused {
-            // The field's own edge shows focus, as in a code editor, and the
-            // caret shows where typing goes; a separate ring over a bordered
-            // field reads as a doubled frame (A11Y-003).
             c.focus
-        } else {
-            // The boundary alone identifies the field, so it needs the
-            // stronger box edge rather than the outline of a labelled button.
+        } else if c.contrast {
             c.box_line
+        } else {
+            theme.control_line()
         };
         match self.availability {
-            Availability::Unavailable(_) if c.contrast => (c.disabled, c.disabled, c.field),
-            Availability::Unavailable(_) => (faded(line), faded(c.text), faded(c.field)),
-            _ => (line, c.text, c.field),
+            Availability::Unavailable(_) | Availability::Pending(_) if c.contrast => {
+                (c.disabled, c.disabled, c.surface)
+            }
+            Availability::Unavailable(_) | Availability::Pending(_) => {
+                (faded(line), faded(c.text), faded(c.surface))
+            }
+            _ => (line, c.text, c.surface),
         }
     }
 }
@@ -1020,7 +1086,7 @@ impl Render for TextInput {
         let frame = Rc::new(RefCell::new(Frame::default()));
         let focused = self.focus.is_focused(window);
         let editable = self.editable();
-        let unavailable = matches!(self.availability, Availability::Unavailable(_));
+        let unavailable = self.availability.excludes_focus();
         // An unavailable field takes no focus from any input method; focus it
         // already holds stays (A11Y-002), as for other controls.
         let tracked = !unavailable || focused;
@@ -1038,7 +1104,9 @@ impl Render for TextInput {
         let (anchor, caret) = (self.anchor(), self.caret());
         let reason = match self.availability {
             Availability::Available => None,
-            Availability::Unavailable(reason) | Availability::Blocked(reason) => Some(reason),
+            Availability::Unavailable(reason)
+            | Availability::Pending(reason)
+            | Availability::Blocked(reason) => Some(reason),
         };
         // The message stays in the field's description while it is shown, so
         // returning to the field repeats it (COPY-007).
@@ -1234,6 +1302,7 @@ impl Render for TextInput {
                 .size(ControlSize::Compact.height())
             });
         let field = div()
+            .id("field")
             .relative()
             .flex()
             .items_center()
@@ -1246,6 +1315,18 @@ impl Render for TextInput {
             .border(BORDER)
             .border_color(if self.header { transparent() } else { line })
             .when(!self.header, |field| field.bg(fill))
+            .when(
+                focused && editable && !self.header && !c.contrast,
+                |field| {
+                    field.shadow(vec![BoxShadow {
+                        color: line.opacity(0.28),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(2.),
+                        spread_radius: px(2.),
+                        inset: false,
+                    }])
+                },
+            )
             .typography(body, &theme)
             .when(search, |field| {
                 field.child(icon(IconRole::Search, &theme).text_color(if unavailable {
@@ -1269,6 +1350,14 @@ impl Render for TextInput {
                 )
             })
             .children(indicator);
+        // The menu wraps the whole field, outside the text's key context,
+        // so its own keys reach it rather than the field's editing keys.
+        let field = if unavailable {
+            field
+        } else {
+            let menu = self.edit_menu(cx);
+            crate::context_menu(field, &self.focus, menu, &theme, &self.modality, window, cx)
+        };
         let caption = TypeRole::Caption.style();
         div()
             .flex()

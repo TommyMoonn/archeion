@@ -43,6 +43,7 @@ use crate::{
     operation_targets::{ArchiveTargets, Identity, file_id, validate_name},
 };
 
+pub(crate) mod snapshot;
 mod source_cache;
 
 pub use source_cache::CacheWarning;
@@ -75,6 +76,8 @@ pub struct ArchiveScan {
     /// Problems with the cache of source facts. The result is complete anyway.
     pub cache_warnings: Vec<CacheWarning>,
     pub(crate) archive: Identity,
+    /// Digest of the source facts belonging to this scan, not the current disk file.
+    pub(crate) source_digest: Option<[u8; 32]>,
 }
 
 impl ArchiveScan {
@@ -269,13 +272,18 @@ pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan
     books.sort_by(|left, right| left.path.cmp(&right.path));
     issues.sort_by(|left, right| left.path.cmp(&right.path));
     let reused = cache.reused();
+    let mut source_digest = cache.digest();
     if !cache.unchanged(&books) {
         let saved = derived_cache::open(&root, true).and_then(|directory| {
             let directory = directory.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
             source_cache::save(&directory, &books)
         });
-        if let Err(error) = saved {
-            cache_warnings.push(CacheWarning::NotSaved(error));
+        match saved {
+            Ok(digest) => source_digest = Some(digest),
+            Err(error) => {
+                source_digest = None;
+                cache_warnings.push(CacheWarning::NotSaved(error));
+            }
         }
     }
     Ok(ArchiveScan {
@@ -289,6 +297,7 @@ pub fn scan(archive: &ArchiveTargets, cancel: &AtomicBool) -> Result<ArchiveScan
         },
         cache_warnings,
         archive: archive.identity(),
+        source_digest,
     })
 }
 

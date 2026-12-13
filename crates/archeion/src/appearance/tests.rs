@@ -296,18 +296,19 @@ fn control_palettes_keep_text_and_boundaries_legible() {
             ("focus indicator", 3., colors.focus, colors.canvas),
             // Text fields (CMP-012, COPY-007): text, placeholder and
             // validation message, and the field's boundary in each state.
-            ("field text", 4.5, colors.text, colors.field),
-            ("field placeholder", 4.5, colors.muted, colors.field),
-            ("field boundary", 3., colors.box_line, colors.field),
-            ("focused field boundary", 3., colors.accent, colors.field),
-            ("invalid field boundary", 3., colors.error, colors.field),
+            ("grouped actions", 4.5, colors.text, colors.panel),
+            ("field text", 4.5, colors.text, colors.surface),
+            ("field placeholder", 4.5, colors.muted, colors.surface),
+            ("field boundary", 3., colors.box_line, colors.surface),
+            ("focused field boundary", 3., colors.accent, colors.surface),
+            ("invalid field boundary", 3., colors.error, colors.surface),
             ("validation message", 4.5, colors.error, colors.canvas),
             // The message and the Required marker on a surface, such as a dialog.
             (
                 "validation message on a surface",
                 4.5,
                 colors.error,
-                colors.field,
+                colors.surface,
             ),
         ] {
             let shown = ratio(foreground, background);
@@ -375,6 +376,7 @@ fn a_contrast_theme_fills_control_states_from_the_system_colors() {
     assert_eq!(colors.divider, system_color(system.window_text));
     // Menus and pickers stay on the window color, unlike raised controls.
     assert_eq!(colors.popup, system_color(system.window));
+    assert_eq!(colors.tinted_surface(0.46), system_color(system.window));
     // So do dialogs, framed in the text color.
     assert_eq!(colors.dialog, system_color(system.window));
     // Tooltip text on that surface.
@@ -395,7 +397,7 @@ fn a_contrast_theme_fills_control_states_from_the_system_colors() {
         colors.box_fill,
         colors.canvas,
         colors.on_danger,
-        colors.field,
+        colors.surface,
     ] {
         assert_eq!(fill, system_color(system.window));
     }

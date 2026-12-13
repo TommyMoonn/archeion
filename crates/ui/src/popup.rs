@@ -10,7 +10,7 @@
 //! keys reach it first, so Escape closes it before the dialog, and it adds
 //! no backdrop of its own.
 
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     Anchor, Anchored, App, Bounds, BoxShadow, Context, Deferred, Div, Edges, ElementId,
@@ -51,11 +51,18 @@ pub(crate) struct Popup {
     /// One handle per item or option, by position in the full list.
     pub items: Vec<FocusHandle>,
     pub scroll: Scroll,
+    /// A popover's first control, which takes focus once it opens.
+    pub initial: Option<FocusHandle>,
+    /// The frame's place in the latest frame's paint order of popups.
+    order: Rc<Cell<usize>>,
+    /// A press on the trigger is in progress. The press moves focus to the
+    /// trigger, which must not close the popup before the trigger's own
+    /// click closes it; otherwise the click would open it again.
+    trigger_press: bool,
     /// Closes the popup when focus leaves it or its window is deactivated,
     /// while it is open.
     blur: Option<Subscription>,
-    /// When it last opened, for its entry.
-    opened: Instant,
+    entry: motion::Entry,
 }
 
 #[derive(Clone)]
@@ -77,8 +84,11 @@ impl Popup {
             surface: cx.focus_handle(),
             items: Vec::new(),
             scroll: Scroll::default(),
+            initial: None,
+            order: Rc::default(),
+            trigger_press: false,
             blur: None,
-            opened: Instant::now(),
+            entry: motion::Entry::default(),
         }
     }
 
@@ -110,8 +120,11 @@ pub(crate) fn open(
 ) {
     let entity = popup.downgrade();
     popup.update(cx, |popup, cx| {
+        if popup.open.is_none() {
+            popup.entry = motion::Entry::start();
+        }
         popup.open = Some(opening);
-        popup.opened = Instant::now();
+        popup.trigger_press = false;
         popup.scroll.handle.set_offset(point(px(0.), px(0.)));
         // Focus leaving the popup closes it where focus went, so a closed
         // popup never pulls focus back (A11Y-016). Deactivating the window
@@ -124,7 +137,9 @@ pub(crate) fn open(
                 // can.
                 let entity = entity.clone();
                 window.defer(cx, move |window, cx| {
-                    if let Some(popup) = entity.upgrade() {
+                    if let Some(popup) = entity.upgrade()
+                        && !popup.read(cx).trigger_press
+                    {
                         close(&popup, !window.is_window_active(), window, cx);
                     }
                 });
@@ -150,6 +165,7 @@ pub(crate) fn close(popup: &gpui::Entity<Popup>, restore: bool, window: &mut Win
     let Some(opening) = popup.update(cx, |popup, cx| {
         cx.notify();
         popup.blur = None;
+        popup.trigger_press = false;
         popup.open.take()
     }) else {
         return;
@@ -223,10 +239,7 @@ pub(crate) fn list_keys(
         cx.stop_propagation();
         let key = event.keystroke.key.as_str();
         match key {
-            "escape" => {
-                modality.keyboard_input(window);
-                close(&popup, true, window, cx);
-            }
+            "escape" => close(&popup, true, window, cx),
             "tab" => leave(&popup, event, &modality, window, cx),
             _ if event.keystroke.modifiers.modified() => {}
             _ => {
@@ -317,6 +330,7 @@ pub(crate) fn frame(
     let anchor = state.anchor.get();
     let outside = popup.clone();
     let claim = modality.clone();
+    let order = state.order.clone();
     let shadow = if c.contrast {
         Vec::new()
     } else {
@@ -342,19 +356,54 @@ pub(crate) fn frame(
         .bg(c.popup)
         .text_color(c.text)
         .shadow(shadow)
-        .opacity(motion::entry(
-            state.opened,
-            motion::FAST,
-            theme.animate,
-            window,
-        ))
-        .on_mouse_down_out(move |event, window, cx| {
-            // A trigger's own press closes its popup through its click.
-            if trigger && anchor.is_some_and(|anchor| anchor.contains(&event.position)) {
-                return;
+        .opacity(state.entry.shown(motion::FAST, theme.animate, window))
+        .on_mouse_down_out({
+            let outside = outside.clone();
+            move |event, window, cx| {
+                // A trigger's own press closes its popup through its click.
+                if trigger && anchor.is_some_and(|anchor| anchor.contains(&event.position)) {
+                    outside.update(cx, |popup, _| popup.trigger_press = true);
+                    return;
+                }
+                if overlay::in_later_popup(&claim, order.get(), event.position) {
+                    return;
+                }
+                claim.claim_press();
+                close(&outside, false, window, cx);
             }
-            claim.claim_press();
-            close(&outside, false, window, cx);
+        })
+        .on_mouse_up(gpui::MouseButton::Left, {
+            let popup = outside.clone();
+            move |_: &gpui::MouseUpEvent, window: &mut Window, cx: &mut App| {
+                // A trigger press released over the popup is no click
+                // either; focus already left the popup for the trigger.
+                if popup.read(cx).trigger_press {
+                    close(&popup, false, window, cx);
+                }
+            }
+        })
+        .on_mouse_up_out(gpui::MouseButton::Left, {
+            let popup = outside.clone();
+            move |event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut App| {
+                // A press that began on the trigger and ended elsewhere is
+                // no click, so nothing else closes the popup it left open.
+                let off_trigger = !anchor.is_some_and(|anchor| anchor.contains(&event.position));
+                if off_trigger && popup.read(cx).trigger_press {
+                    close(&popup, false, window, cx);
+                }
+            }
+        })
+        .child({
+            let order = state.order.clone();
+            let modality = modality.clone();
+            canvas(
+                move |bounds, _, _| order.set(overlay::paint_popup(&modality, bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
         })
 }
 
@@ -399,13 +448,20 @@ pub(crate) fn place(
         (None, Some(anchor)) => below(anchor, false),
         (None, None) => anchored(),
     };
+    let order = state.order.clone();
     let popup = popup.clone();
+    let modality_for_wheel = modality.clone();
     let wheel = canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let popup = popup.clone();
+            let order = order.clone();
+            let modality = modality_for_wheel.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                if phase.bubble() && !bounds.contains(&event.position) {
+                if phase.bubble()
+                    && !bounds.contains(&event.position)
+                    && !overlay::in_later_popup(&modality, order.get(), event.position)
+                {
                     let inside = popup.read(cx).surface.contains_focused(window, cx);
                     close(&popup, inside, window, cx);
                 }

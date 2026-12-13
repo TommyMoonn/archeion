@@ -46,6 +46,7 @@ pub(crate) struct Geometry {
     fallback: Cell<Option<WindowPlacement>>,
     recover_on_restore: Cell<bool>,
     appearance_changes: async_channel::Sender<()>,
+    destroyed: async_channel::Sender<()>,
 }
 
 impl Geometry {
@@ -60,6 +61,7 @@ impl Geometry {
         maximizable: bool,
         saved: Option<WindowPlacement>,
         appearance_changes: async_channel::Sender<()>,
+        destroyed: async_channel::Sender<()>,
     ) -> io::Result<Rc<Self>> {
         let hwnd = hwnd(window)?;
         let geometry = Rc::new(Self {
@@ -68,6 +70,7 @@ impl Geometry {
             fallback: Cell::new(None),
             recover_on_restore: Cell::new(false),
             appearance_changes,
+            destroyed,
         });
         let reference = Rc::into_raw(Rc::clone(&geometry));
         // SAFETY: GPUI owns the HWND on this thread. The subclass owns one Rc
@@ -186,6 +189,10 @@ unsafe extern "system" fn subclass(
                 RemoveWindowSubclass(hwnd, Some(subclass), id);
                 drop(Rc::from_raw(reference));
             }
+            // SAFETY: Finish native teardown before waking the host's quit check.
+            let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+            geometry.destroyed.close();
+            return result;
         }
         WM_GETMINMAXINFO if geometry.main => {
             if let Some(display) = window_monitor(hwnd, MONITOR_DEFAULTTONEAREST) {

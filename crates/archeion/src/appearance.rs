@@ -526,16 +526,32 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         fill: hsla(derived(fill)),
         line: hsla(derived(line)),
     };
+    // Keep unchecked controls quieter in dark palettes without losing their
+    // identifying edge. Custom palettes that cannot support the softer edge
+    // keep their original role, as do Windows contrast themes.
+    let box_line = role(Role::MutedSoft);
+    let box_line = if theme.base() == BuiltinTheme::Dark && theme.system_contrast_colors().is_none()
+    {
+        let softer = box_line.mix(role(Role::LineStrong), 0.30);
+        let canvas = role(Role::Canvas);
+        if [Role::Canvas, Role::Surface, Role::SurfaceRaised]
+            .into_iter()
+            .all(|surface| {
+                let surface = role(surface).over(canvas);
+                softer.over(surface).contrast_ratio(surface) >= 3.0
+            })
+        {
+            softer
+        } else {
+            box_line
+        }
+    } else {
+        box_line
+    };
     let colors = ui::Palette {
         canvas: hsla(role(Role::Canvas)),
         sidebar: hsla(role(Role::Sidebar)),
-        // A clean plain plane: white in light, a shade below the canvas in
-        // dark, set apart by its divider rather than a grey fill.
-        panel: hsla(if theme.base() == BuiltinTheme::Dark {
-            role(Role::CanvasDeep)
-        } else {
-            role(Role::Surface)
-        }),
+        panel: hsla(role(Role::MainRaised)),
         chrome: hsla(role(Role::Frame)),
         utility_chrome: hsla(deep),
         quiet_divider: hsla(derived(DerivedRole::LineSubtle)),
@@ -562,7 +578,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         danger_strong: hsla(derived(DerivedRole::DangerStrong)),
         danger_pressed: hsla(pressed(derived(DerivedRole::DangerStrong), deep)),
         on_danger: hsla(role(Role::Surface)),
-        field: hsla(role(Role::Surface)),
+        surface: hsla(role(Role::Surface)),
         error: hsla(derived(DerivedRole::ErrorStrong)),
         track: hsla(deep),
         raised: hsla(role(Role::SurfaceRaised)),
@@ -570,7 +586,7 @@ pub fn palette(theme: &ResolvedTheme) -> ui::Palette {
         divider: hsla(role(Role::Line)),
         popup: hsla(role(Role::SurfaceRaised)),
         dialog: hsla(role(Role::Surface)),
-        box_line: hsla(role(Role::MutedSoft)),
+        box_line: hsla(box_line),
         box_fill: hsla(if theme.base() == BuiltinTheme::Dark {
             role(Role::LineStrong)
         } else {

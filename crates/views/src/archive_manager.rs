@@ -27,7 +27,7 @@ mod create;
 mod dialogs;
 mod outcome;
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use crate::library::LibraryProblem;
 
@@ -266,9 +266,7 @@ pub struct ArchiveManager {
     /// is clipped.
     lines: HashMap<ArchiveId, [Extent; 2]>,
     page: Page,
-    /// When the shown page last changed and whether it moved forward, for
-    /// its entry.
-    turned: Option<(Instant, bool)>,
+    transition: ui::PageEntry,
     busy: Option<Busy>,
     feedback: Option<Feedback>,
     /// The archive whose row reports why its last operation failed, such as
@@ -321,10 +319,7 @@ impl ArchiveManager {
                         keyboard.keyboard_input(window);
                         view.save_name(window, cx);
                     }
-                    TextInputEvent::Cancelled => {
-                        keyboard.keyboard_input(window);
-                        view.cancel_rename(window, cx);
-                    }
+                    TextInputEvent::Cancelled => view.cancel_rename(window, cx),
                     TextInputEvent::Changed => {
                         if let Some(renaming) = &mut view.renaming {
                             renaming.error = None;
@@ -341,10 +336,7 @@ impl ArchiveManager {
                     view.create(window, cx);
                 }
                 // Escape in the form returns to the list, as Back does.
-                TextInputEvent::Cancelled => {
-                    keyboard.keyboard_input(window);
-                    view.show_list(window, cx);
-                }
+                TextInputEvent::Cancelled => view.show_list(window, cx),
                 TextInputEvent::Changed => {
                     view.errors.name = None;
                     view.errors.form = None;
@@ -378,7 +370,7 @@ impl ArchiveManager {
             page_scroll: Scroll::default(),
             lines: HashMap::new(),
             page: Page::List,
-            turned: None,
+            transition: ui::PageEntry::default(),
             busy: None,
             feedback: None,
             row_issue: None,
@@ -566,7 +558,7 @@ impl ArchiveManager {
             Page::List => self.render_entry(available, theme, window, cx),
             Page::Create => self.render_form(theme, window, cx),
         };
-        let page = ui::page_entry(div().child(page), self.turned, theme, window);
+        let page = self.transition.render(div().child(page), theme, window);
         let feedback = ui::status_line("archive-feedback", self.feedback.clone(), theme);
         // An archive that is opening is this window's one wait: the
         // indicator stands in the status slot under the action that started
@@ -653,20 +645,23 @@ impl ArchiveManager {
                     view.request(Busy::OpenFolder, ArchiveRequest::OpenFolder, cx)
                 }),
             ))
-            .child(ui::action_row(
-                Control {
-                    id: "create-archive",
-                    label: "Create new archive…".into(),
-                    description: Some("Start with a new, empty folder."),
-                    focus: &self.focus.create,
-                    availability: available,
-                },
-                IconRole::AddFolder,
-                theme,
-                m,
-                window,
-                act(cx, |view, window, cx| view.show_create(window, cx)),
-            ))
+            .child(
+                ui::action_row(
+                    Control {
+                        id: "create-archive",
+                        label: "Create new archive…".into(),
+                        description: Some("Start with a new, empty folder."),
+                        focus: &self.focus.create,
+                        availability: available,
+                    },
+                    IconRole::AddFolder,
+                    theme,
+                    m,
+                    window,
+                    act(cx, |view, window, cx| view.show_create(window, cx)),
+                )
+                .debug_selector(|| "create-archive".into()),
+            )
             .into_any_element()
     }
 }

@@ -1,6 +1,7 @@
 //! A versioned JSON record with a lock scoped to its owning directory.
 
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fmt,
     fs::File,
@@ -12,7 +13,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     archive_storage::{
         open_marked_directory,
-        windows::{OpenMode, discard_staged, open_relative, rename_staged, verify_leaf},
+        windows::{
+            OpenMode, discard_staged, open_relative, read_directory, rename_staged, verify_leaf,
+        },
     },
     durable_commit::{Commit, Revision},
 };
@@ -155,6 +158,20 @@ impl RecordDirectory {
         Ok(())
     }
 
+    /// Enumerate names on a freshly opened store, without opening absent records.
+    /// Names are only a prefilter: each selected record still goes through `read`.
+    pub(crate) fn names(&self) -> io::Result<HashSet<String>> {
+        self.check_current()?;
+        let mut names = HashSet::new();
+        read_directory(&self.directory, |entry| {
+            if let Some(name) = entry.name.to_str() {
+                names.insert(name.to_ascii_lowercase());
+            }
+            true
+        })?;
+        Ok(names)
+    }
+
     pub(crate) fn read<T: RecordData>(
         &self,
         name: &str,
@@ -162,6 +179,19 @@ impl RecordDirectory {
     ) -> io::Result<Option<Record<T, T::Revisions>>> {
         self.check_current()?;
         read_record(&self.directory, name, max_bytes)
+    }
+
+    /// Inspect the current durable record under the same lock as its writers.
+    /// Used to publish derived data tied to a committed revision.
+    pub(crate) fn with_current<T: RecordData, R>(
+        &self,
+        name: &str,
+        max_bytes: usize,
+        inspect: impl FnOnce(Option<Record<T, T::Revisions>>) -> io::Result<R>,
+    ) -> io::Result<R> {
+        self.check_current()?;
+        let _lock = lock(&self.directory)?;
+        inspect(self.read(name, max_bytes)?)
     }
 
     pub(crate) fn edit<T: RecordData>(

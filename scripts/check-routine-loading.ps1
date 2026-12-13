@@ -61,6 +61,9 @@ $owners = @(
         Message = 'the busy state belongs to ui::loading and a running ui::operation; any other owner needs a fixture-backed allowance' }
 )
 
+# Folder disclosure follows expansion through a quarter-turn, never a loading loop.
+$disclosureTurn = [regex]::new('\Grotate\s*\(\s*gpui::radians\s*\(\s*progress\s*\*\s*std::f32::consts::FRAC_PI_2\s*,?\s*\)\s*\)')
+
 $tokenPattern = [regex]::new(@'
 (?<comment>//[^\n]*|/\*[\s\S]*?\*/)
 |(?<raw>b?r(?<hashes>\#*)"[\s\S]*?"\k<hashes>)
@@ -86,13 +89,13 @@ function Get-LiteralText {
 
 function Test-Source {
     <# Returns the violations in one file as "path:line: rule: message". #>
-    param([string] $Relative, [string] $Text)
+    param([string] $Relative, [string] $Source)
 
     $relative = $Relative -replace '\\', '/'
     $crate = if ($relative -match '^crates/([^/]+)/') { $Matches[1] } else { '' }
     $lineStarts = [Collections.Generic.List[int]]::new()
     $lineStarts.Add(0)
-    for ($i = $Text.IndexOf("`n"); $i -ge 0; $i = $Text.IndexOf("`n", $i + 1)) {
+    for ($i = $Source.IndexOf("`n"); $i -ge 0; $i = $Source.IndexOf("`n", $i + 1)) {
         $lineStarts.Add($i + 1)
     }
     $lineOf = {
@@ -108,7 +111,7 @@ function Test-Source {
         $found.Add("${relative}:$(& $lineOf $Offset): ${Rule}: $Message")
     }
 
-    $tokens = @($tokenPattern.Matches($Text) | Where-Object { !$_.Groups['comment'].Success })
+    $tokens = @($tokenPattern.Matches($Source) | Where-Object { !$_.Groups['comment'].Success })
     $stack = [Collections.Generic.List[string]]::new()
     $previous = $null
     $beforePrevious = $null
@@ -187,6 +190,10 @@ function Test-Source {
                 $match = if ($owner.Literal) { $kind -eq 'string' -and $value.Contains($owner.Token) }
                 else { $kind -eq 'ident' -and $value -ceq $owner.Token }
                 if ($match -and $relative -notin $owner.Files) {
+                    if ($owner.Rule -eq 'indicator-turn' -and $relative -eq 'crates/views/src/library/tree.rs' -and
+                        $disclosureTurn.IsMatch($Source, $token.Index)) {
+                        continue
+                    }
                     & $report $token.Index $owner.Rule $owner.Message
                 }
             }

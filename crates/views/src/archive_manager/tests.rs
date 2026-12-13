@@ -73,7 +73,7 @@ fn keyboard_tasks_focus_the_field_or_cancel_and_return_to_the_invoker(cx: &mut T
     let registry = Arc::new(ArchiveRegistry::open(root.path(), Installation::Development).unwrap());
     let id = registry.register(&archive).unwrap().id;
     let window = host(cx, registry);
-    let (_, requests, _subscription) = requests(window, cx);
+    let (manager, requests, _subscription) = requests(window, cx);
 
     let focus = |cx: &mut TestAppContext| {
         window
@@ -101,9 +101,9 @@ fn keyboard_tasks_focus_the_field_or_cancel_and_return_to_the_invoker(cx: &mut T
         assert_eq!(focus(cx), Some(control));
     }
     press(&mut input, "enter");
-    assert_eq!(focus(cx), Some(name));
+    assert_eq!(focus(cx), Some(name.clone()));
     press(&mut input, "escape");
-    assert_eq!(focus(cx), Some(create));
+    assert_eq!(focus(cx), Some(create.clone()));
 
     press(&mut input, "shift-tab shift-tab enter end enter");
     assert_eq!(focus(cx), Some(cancel));
@@ -120,6 +120,26 @@ fn keyboard_tasks_focus_the_field_or_cancel_and_return_to_the_invoker(cx: &mut T
     assert_ne!(focus(cx), Some(row.clone()));
     press(&mut input, "escape");
     assert_eq!(focus(cx), Some(row));
+
+    let indicated = |input: &mut VisualTestContext| {
+        input.update(|window, cx| {
+            let host = window
+                .focused(cx)
+                .expect("focus returns to the invoking control");
+            let manager = manager.read(cx);
+            manager.modality.indicates(&host, window)
+        })
+    };
+    assert!(indicated(&mut input));
+    let create_bounds = input
+        .debug_bounds("create-archive")
+        .expect("the Create new archive action is drawn");
+    input.simulate_click(create_bounds.center(), gpui::Modifiers::none());
+    input.run_until_parked();
+    assert_eq!(focus(cx), Some(name));
+    press(&mut input, "escape");
+    assert_eq!(focus(cx), Some(create));
+    assert!(!indicated(&mut input));
 }
 
 #[gpui::test]

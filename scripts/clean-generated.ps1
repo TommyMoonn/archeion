@@ -21,7 +21,7 @@ Usage: .\scripts\clean-generated.ps1 [options]
 
 Options:
   -p, --project <path>          Project root to clean.
-  --rust                        Remove src-tauri/target.
+  --rust                        Remove target and src-tauri/target.
   --deps                        Remove node_modules.
   --installers                  Remove generated Tauri installers.
   --all                         Enable rust, deps, and installers cleanup.
@@ -170,6 +170,7 @@ if ($Installers) {
 }
 
 if ($Rust) {
+    [void]$targets.Add("target")
     [void]$targets.Add("src-tauri/target")
 }
 
@@ -212,6 +213,9 @@ foreach ($relativePath in ($targets | Sort-Object { $_.Length })) {
 }
 
 $preservedTargets = [System.Collections.Generic.List[string]]::new()
+if (-not $Rust -and (Test-Path -LiteralPath (Join-Path $ProjectRoot "target"))) {
+    $preservedTargets.Add("target (use --rust to remove)")
+}
 if (-not $Rust -and (Test-Path -LiteralPath (Join-Path $ProjectRoot "src-tauri/target"))) {
     $preservedTargets.Add("src-tauri/target (use --rust to remove)")
 }

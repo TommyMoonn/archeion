@@ -1,7 +1,6 @@
 use std::{
     ffi::OsStr,
     fs,
-    io::Read,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -43,10 +42,10 @@ use windows::{
             Variant::VARIANT,
         },
         UI::Accessibility::{
-            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-            IUIAutomationTogglePattern, TreeScope_Descendants, UIA_CONTROLTYPE_ID,
-            UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId,
-            UIA_TogglePatternId,
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+            IUIAutomationInvokePattern, IUIAutomationTogglePattern, TreeScope_Descendants,
+            UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
+            UIA_InvokePatternId, UIA_NamePropertyId, UIA_TogglePatternId,
         },
     },
     core::BSTR,
@@ -153,7 +152,7 @@ fn last_window_closes_after_an_accepted_preference_write() {
         "the write was released {:?} after close, past the close deadline",
         released - closed
     );
-    assert!(process.exit().success());
+    process.expect_success();
     let close_millis = released.elapsed().as_millis();
     let reopened = PreferencesStore::open(root.path(), Installation::Development).unwrap();
     assert!(reopened.read().unwrap().remember_window_placement);
@@ -182,7 +181,7 @@ fn last_window_close_times_out_without_abandoning_the_write() {
         process.windows("Warning").is_empty().then_some(())
     });
     close(settings);
-    assert!(process.exit().success());
+    process.expect_success();
 }
 
 /// Closes Settings, the last window, while its preference write is held, and
@@ -262,15 +261,21 @@ impl Process {
         })
     }
 
-    fn expect_error(&mut self, message: &str) {
+    fn exit_with_diagnostic(&mut self) -> (ExitStatus, String) {
+        // A panic backtrace can fill the pipe before the child exits.
+        let stderr = self.0.stderr.take().unwrap();
+        let diagnostic = thread::spawn(move || io::read_to_string(stderr).unwrap());
         let status = self.exit();
-        let mut diagnostic = String::new();
-        self.0
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut diagnostic)
-            .unwrap();
+        (status, diagnostic.join().unwrap())
+    }
+
+    fn expect_success(&mut self) {
+        let (status, diagnostic) = self.exit_with_diagnostic();
+        assert!(status.success(), "host exited with {status}: {diagnostic}");
+    }
+
+    fn expect_error(&mut self, message: &str) {
+        let (status, diagnostic) = self.exit_with_diagnostic();
         assert_eq!(status.code(), Some(STARTUP_FAILURE), "{diagnostic}");
         assert!(diagnostic.contains(message), "{diagnostic}");
     }
@@ -811,7 +816,7 @@ fn open_library(owner: &Process, root: &Path) -> HWND {
 /// windows. Opening Archive Manager leaves Main's focus on its button.
 fn open_main(owner: &Process, root: &Path) -> (HWND, HWND) {
     let main = open_library(owner, root);
-    invoke_ready_button(main, WindowKind::ArchiveManager.title());
+    invoke_ready_button(main, "Library, open Archive Manager");
     let manager = wait_for("Archive Manager from the Library", || {
         owner
             .windows(WindowKind::ArchiveManager.title())
@@ -990,8 +995,16 @@ fn native_processes_elect_an_owner_close_independently_and_recover() {
     let main = select_archive(owner, manager, root.path());
     assert!(owner.windows(WindowKind::ArchiveManager.title()).is_empty());
     assert_eq!(owner.windows(WindowKind::Main.title()), [main]);
+    find(main, "Collapse sidebar", None, |button| unsafe {
+        let pattern: IUIAutomationExpandCollapsePattern = button
+            .GetCurrentPatternAs(UIA_ExpandCollapsePatternId)
+            .ok()?;
+        pattern.Collapse().unwrap();
+        Some(())
+    });
+    find(main, "Expand sidebar", None, |_| Some(()));
     invoke_ready_button(main, "Settings");
-    let settings_window = wait_for("Settings through the workspace action", || {
+    let settings_window = wait_for("Settings through the collapsed sidebar", || {
         owner.windows(WindowKind::Settings.title()).first().copied()
     });
     // A second request focuses the open Settings instead of adding one.

@@ -509,6 +509,7 @@ impl Gallery {
                 ),
                 section.icon(),
                 self.section == section,
+                true,
                 theme,
                 &m,
                 window,

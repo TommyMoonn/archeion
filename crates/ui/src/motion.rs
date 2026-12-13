@@ -5,6 +5,9 @@
 //! meaningful entry and geometry changes, never delays input, focus or
 //! dismissal, and is never the only sign of a state change.
 
+mod press;
+pub(crate) use press::{Presses, inset, pressed_glyph};
+
 use std::time::{Duration, Instant};
 
 use gpui::{App, Div, ElementId, Styled, Window, px};
@@ -14,11 +17,15 @@ use crate::Theme;
 /// Fast control and surface transitions, such as a popup's entry.
 pub(crate) const FAST: Duration = Duration::from_millis(120);
 /// Control geometry, such as a switch's thumb.
-pub(crate) const STANDARD: Duration = Duration::from_millis(150);
+pub const STANDARD: Duration = Duration::from_millis(150);
 /// Dialog entry, the shared backdrop and tooltips.
-pub(crate) const EMPHASIZED: Duration = Duration::from_millis(180);
+pub const EMPHASIZED: Duration = Duration::from_millis(180);
 /// One page of a task replacing another.
 const PAGE: Duration = Duration::from_millis(160);
+/// A Library collection's entrance.
+const VIEW: Duration = Duration::from_millis(200);
+/// How far a collection rises as it enters.
+const RISE: f32 = 8.;
 
 /// A value moving toward a target over a duration. A new target starts
 /// from the value currently shown, so an interrupted or reversed transition
@@ -85,14 +92,14 @@ impl Tween {
 
 /// The shared standard easing, a cubic ease-out: quick to respond, gentle
 /// to settle.
-fn ease(progress: f32) -> f32 {
+pub(crate) fn ease(progress: f32) -> f32 {
     1. - (1. - progress).powi(3)
 }
 
 /// The shown value of the element `id`'s transition toward `to`, kept in
 /// element state, and a request for the next frame while it moves. Nothing
 /// is kept running once it settles or its element stops drawing.
-pub(crate) fn tween(
+pub fn tween(
     id: impl Into<ElementId>,
     to: f32,
     duration: Duration,
@@ -112,47 +119,137 @@ pub(crate) fn tween(
     value
 }
 
-/// The opacity of a surface that entered at `opened`: rising over
-/// `duration` when motion plays, otherwise fully shown at once. Its exit is
-/// immediate, so a closing surface never holds input or focus.
-pub(crate) fn entry(opened: Instant, duration: Duration, animate: bool, window: &Window) -> f32 {
-    let tween = Tween {
-        from: 0.,
-        to: 1.,
-        start: opened,
-        duration: if animate { duration } else { Duration::ZERO },
-    };
-    let now = Instant::now();
-    if !tween.settled(now) {
-        window.request_animation_frame();
+/// A one-shot entrance. Once a surface has been shown in full, enabling
+/// motion again must not fade it back out.
+#[derive(Default)]
+pub(crate) struct Entry(std::cell::Cell<Option<Instant>>);
+
+impl Entry {
+    pub fn start() -> Self {
+        Self(std::cell::Cell::new(Some(Instant::now())))
     }
-    tween.value(now)
+
+    fn sample(&self, now: Instant, duration: Duration, animate: bool) -> f32 {
+        let Some(start) = self.0.get() else { return 1. };
+        let tween = Tween {
+            from: 0.,
+            to: 1.,
+            start,
+            duration,
+        };
+        if !animate || tween.settled(now) {
+            self.0.set(None);
+            return 1.;
+        }
+        tween.value(now)
+    }
+
+    pub fn shown(&self, duration: Duration, animate: bool, window: &Window) -> f32 {
+        let shown = self.sample(Instant::now(), duration, animate);
+        if shown < 1. {
+            window.request_animation_frame();
+        }
+        shown
+    }
 }
 
-/// A page that replaced another in the same region at `turned`: it fades
-/// in from a small offset on the side it travels from, forward from the
-/// right and back from the left. Without motion, or once settled, it simply
-/// stands in place.
-pub fn page_entry(
-    page: Div,
-    turned: Option<(Instant, bool)>,
-    theme: &Theme,
-    window: &Window,
-) -> Div {
-    const OFFSET: f32 = 6.;
-    let Some((turned, forward)) = turned else {
-        return page;
-    };
-    let shown = entry(turned, PAGE, theme.animate, window);
-    let rest = (1. - shown) * if forward { OFFSET } else { -OFFSET };
-    page.relative().left(px(rest)).opacity(shown)
+/// Replacement pages share one entrance. A second navigation swaps content
+/// immediately and finishes the remaining travel without resetting opacity.
+#[derive(Default)]
+pub struct PageEntry {
+    entry: Entry,
+    forward: bool,
+}
+
+impl PageEntry {
+    pub fn turn(&mut self, forward: bool) {
+        self.turn_at(forward, Instant::now());
+    }
+
+    fn turn_at(&mut self, forward: bool, now: Instant) {
+        if self.entry.sample(now, PAGE, true) == 1. {
+            self.entry.0.set(Some(now));
+            self.forward = forward;
+        }
+    }
+
+    pub fn render(&self, page: Div, theme: &Theme, window: &Window) -> Div {
+        let shown = self.entry.shown(PAGE, theme.animate, window);
+        let rest = (1. - shown) * if self.forward { 6. } else { -6. };
+        page.relative().left(px(rest)).opacity(shown)
+    }
+}
+
+/// A collection that rises and fades in once on intentional entry. Its
+/// owner starts it; data updates, filtering and sorting do not. An entry
+/// during one still running continues it rather than fading the content
+/// out again (INT-025, INT-028).
+#[derive(Default)]
+pub struct ViewEntry(Entry);
+
+impl ViewEntry {
+    pub fn start(&self) {
+        self.start_at(Instant::now());
+    }
+
+    fn start_at(&self, now: Instant) {
+        if self.0.sample(now, VIEW, true) == 1. {
+            self.0.0.set(Some(now));
+        }
+    }
+
+    pub fn render(&self, view: Div, theme: &Theme, window: &Window) -> Div {
+        let shown = self.0.shown(VIEW, theme.animate, window);
+        view.relative().top(px(RISE * (1. - shown))).opacity(shown)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{STANDARD, Tween};
+    use super::{Entry, PAGE, PageEntry, STANDARD, Tween, VIEW, ViewEntry};
+
+    #[test]
+    fn a_second_entry_continues_the_running_entrance() {
+        let entry = ViewEntry::default();
+        let start = Instant::now();
+        entry.start_at(start);
+        let now = start + VIEW / 2;
+        let shown = entry.0.sample(now, VIEW, true);
+        assert!(shown > 0. && shown < 1., "{shown}");
+        entry.start_at(now);
+        assert_eq!(entry.0.sample(now, VIEW, true), shown);
+        assert_eq!(entry.0.sample(start + VIEW, VIEW, true), 1.);
+        // Once settled, the next entry plays again from the start.
+        let later = start + VIEW * 2;
+        entry.start_at(later);
+        assert_eq!(entry.0.sample(later, VIEW, true), 0.);
+    }
+
+    #[test]
+    fn enabling_motion_does_not_replay_a_visible_surface() {
+        let entry = Entry::start();
+        let now = Instant::now();
+        assert_eq!(entry.sample(now, STANDARD, false), 1.);
+        assert_eq!(entry.sample(now, STANDARD, true), 1.);
+    }
+
+    #[test]
+    fn rapid_page_changes_keep_the_visible_offset_and_opacity() {
+        let mut page = PageEntry::default();
+        let start = Instant::now();
+        page.turn_at(true, start);
+        let now = start + PAGE / 2;
+        let shown = page.entry.sample(now, PAGE, true);
+        assert!(shown > 0. && shown < 1.);
+        page.turn_at(false, now);
+        assert!(page.forward);
+        assert_eq!(page.entry.sample(now, PAGE, true), shown);
+        assert_eq!(page.entry.sample(now + PAGE, PAGE, true), 1.);
+        page.turn_at(false, now + PAGE);
+        assert!(!page.forward);
+    }
 
     #[test]
     fn a_reversed_transition_continues_from_the_value_shown() {

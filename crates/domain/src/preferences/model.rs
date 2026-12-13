@@ -81,7 +81,52 @@ pub struct WindowPlacement {
 // Generate the saved fields, their revision counters and reset membership together.
 // This prevents a new writable field from accidentally sharing another field's counter.
 macro_rules! preference_fields {
-    ($($group:ident { $($variant:ident => $field:ident: $ty:ty = $default:expr;)+ })+) => {
+    (Library { $($library:tt)* } $($rest:tt)*) => {
+        preference_fields!(@prior V3Preferences V3Revisions [] Library { $($library)* } $($rest)*);
+        preference_fields!(@prior V4Preferences V4Revisions [shortcut_overrides] Library { $($library)* } $($rest)*);
+        preference_fields!(@current Library {
+            SidebarWidth => sidebar_width: Option<u16> = None;
+            $($library)*
+        } $($rest)*);
+    };
+    (@prior $values:ident $revisions:ident [$($extra:ident)?] $($group:ident { $($variant:ident => $field:ident: $ty:ty = $default:expr;)+ })+) => {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(super) struct $values {
+            $($extra: ShortcutOverrides,)?
+            $($($field: $ty,)+)+
+        }
+
+        impl From<$values> for Preferences {
+            fn from(prior: $values) -> Self {
+                Self {
+                    $($($field: prior.$field,)+)+
+                    $($extra: prior.$extra,)?
+                    ..Self::default()
+                }
+            }
+        }
+
+        #[derive(Default, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(super) struct $revisions {
+            $($extra: ShortcutRevisions,)?
+            $($($field: Revision,)+)+
+        }
+
+        impl From<$revisions> for Revisions {
+            fn from(prior: $revisions) -> Self {
+                Self {
+                    $($($field: prior.$field,)+)+
+                    $($extra: prior.$extra,)?
+                    ..Self::default()
+                }
+            }
+        }
+
+    };
+
+    (@current $($group:ident { $($variant:ident => $field:ident: $ty:ty = $default:expr;)+ })+) => {
         #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
         #[serde(deny_unknown_fields)]
         pub struct Preferences {
@@ -93,21 +138,6 @@ macro_rules! preference_fields {
             fn default() -> Self {
                 Self {
                     $($($field: $default,)+)+
-                    shortcut_overrides: ShortcutOverrides::default(),
-                }
-            }
-        }
-
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        pub(super) struct V3Preferences {
-            $($($field: $ty,)+)+
-        }
-
-        impl From<V3Preferences> for Preferences {
-            fn from(prior: V3Preferences) -> Self {
-                Self {
-                    $($($field: prior.$field,)+)+
                     shortcut_overrides: ShortcutOverrides::default(),
                 }
             }
@@ -130,21 +160,6 @@ macro_rules! preference_fields {
         pub(crate) struct Revisions {
             $($(pub(super) $field: Revision,)+)+
             pub(super) shortcut_overrides: ShortcutRevisions,
-        }
-
-        #[derive(Default, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        pub(super) struct V3Revisions {
-            $($($field: Revision,)+)+
-        }
-
-        impl From<V3Revisions> for Revisions {
-            fn from(prior: V3Revisions) -> Self {
-                Self {
-                    $($($field: prior.$field,)+)+
-                    shortcut_overrides: ShortcutRevisions::default(),
-                }
-            }
         }
 
         impl Preferences {
@@ -191,24 +206,6 @@ macro_rules! preference_fields {
 }
 
 preference_fields! {
-    General {
-        AutomaticUpdateChecks => automatic_update_checks: bool = true;
-        StartupBehavior => startup_behavior: StartupBehavior = StartupBehavior::OpenLastArchive;
-        ConfirmDestructiveActions => confirm_destructive_actions: bool = true;
-        RestoreLastReader => restore_last_reader: bool = false;
-    }
-    Window {
-        RememberWindowPlacement => remember_window_placement: bool = false;
-        WindowPlacement => window_placement: Option<WindowPlacement> = None;
-    }
-    Appearance {
-        Theme => theme: ThemeSelection = ThemeSelection::Builtin(BuiltinTheme::Dark);
-        InterfaceFont => interface_font: InterfaceFont = InterfaceFont::InterVariable;
-        DisplayFont => display_font: DisplayFont = DisplayFont::SourceSerif4;
-        IconFamily => icon_family: IconFamily = IconFamily::Lucide;
-        Density => density: Density = Density::Comfortable;
-        Animations => animations: bool = false;
-    }
     Library {
         BooksView => books_view: BookView = BookView::Grid;
         BooksSort => books_sort: BookSort = BookSort::Title;
@@ -231,6 +228,25 @@ preference_fields! {
         FilterMissingCover => filter_missing_cover: bool = false;
         ShowContinueReading => show_continue_reading: bool = true;
     }
+    General {
+        AutomaticUpdateChecks => automatic_update_checks: bool = true;
+        StartupBehavior => startup_behavior: StartupBehavior = StartupBehavior::OpenLastArchive;
+        ConfirmDestructiveActions => confirm_destructive_actions: bool = true;
+        RestoreLastReader => restore_last_reader: bool = false;
+    }
+    Window {
+        RememberWindowPlacement => remember_window_placement: bool = false;
+        WindowPlacement => window_placement: Option<WindowPlacement> = None;
+    }
+    Appearance {
+        Theme => theme: ThemeSelection = ThemeSelection::Builtin(BuiltinTheme::Dark);
+        InterfaceFont => interface_font: InterfaceFont = InterfaceFont::InterVariable;
+        DisplayFont => display_font: DisplayFont = DisplayFont::SourceSerif4;
+        IconFamily => icon_family: IconFamily = IconFamily::Lucide;
+        Density => density: Density = Density::Comfortable;
+        Animations => animations: bool = false;
+    }
+
     Import {
         ImportMode => import_mode: ImportMode = ImportMode::Copy;
         FilenameConflict => filename_conflict: FilenameConflict = FilenameConflict::KeepBoth;
@@ -296,6 +312,12 @@ impl Preferences {
         }
         if !(14..=20).contains(&self.reader_line_height_tenths) {
             return Err("Reader line height is outside 1.4 to 2.0");
+        }
+        if self
+            .sidebar_width
+            .is_some_and(|width| !(200..=360).contains(&width))
+        {
+            return Err("invalid Library sidebar width");
         }
         if !(280..=480).contains(&self.book_details_width) {
             return Err("book details width is outside 280 to 480");

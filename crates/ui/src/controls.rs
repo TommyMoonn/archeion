@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, App, CursorStyle, Div, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Toggled, Window,
+    AccessibleAction, AnyElement, App, ClickEvent, CursorStyle, Div, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Role, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Toggled, Window,
     accesskit::{self, Live},
     canvas, div, fill,
     prelude::FluentBuilder,
@@ -37,6 +37,10 @@ pub enum Availability {
     /// operation in progress. The control leaves the Tab order; focus it
     /// already holds stays.
     Unavailable(&'static str),
+    /// A transient wait for an action that will become usable again. Buttons
+    /// retain their resting paint (except in contrast themes), but have the
+    /// same disabled semantics, focus exclusion and input guard as Unavailable.
+    Pending(&'static str),
     /// Waiting for a prerequisite the user can resolve. The control stays in
     /// the Tab order and takes focus from the pointer, so every user can
     /// reach the reason.
@@ -47,8 +51,14 @@ impl Availability {
     fn reason(self) -> Option<&'static str> {
         match self {
             Self::Available => None,
-            Self::Unavailable(reason) | Self::Blocked(reason) => Some(reason),
+            Self::Unavailable(reason) | Self::Pending(reason) | Self::Blocked(reason) => {
+                Some(reason)
+            }
         }
+    }
+
+    pub(crate) fn excludes_focus(self) -> bool {
+        matches!(self, Self::Unavailable(_) | Self::Pending(_))
     }
 }
 
@@ -124,7 +134,7 @@ fn labelled(
         hover: Paint::new(c.hover, c.line, c.text_strong),
         pressed: Paint::new(c.pressed, c.line, c.text_strong),
     };
-    let unavailable = control.availability.reason().is_some();
+    let availability = control.availability;
     let look = match variant {
         ButtonVariant::Primary => filled(c.accent, c.accent_strong, c.accent_pressed, c.on_accent),
         ButtonVariant::Destructive => {
@@ -152,7 +162,7 @@ fn labelled(
     .px_3()
     .when(role.is_some(), |button| button.pl_2p5())
     .when_some(role, |button, role| {
-        button.child(glyph(role, look, unavailable, theme))
+        button.child(button_glyph(role, look, availability, theme))
     })
     // A label longer than the available width wraps and the button grows
     // taller instead of clipping it (TYP-015).
@@ -170,25 +180,155 @@ pub fn icon_button(
     window: &Window,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    square(icon_action(
+        control, role, None, theme, modality, window, activate,
+    ))
+}
+
+/// A compact icon action inside a shared utility frame. The surrounding
+/// group owns its outline and surface; each action retains its own focus,
+/// tooltip, availability and activation.
+pub fn grouped_icon_button(
+    control: Control,
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let c = &theme.colors;
     let unavailable = control.availability.reason().is_some();
     let look = Look {
-        rest: Paint::new(transparent(), c.quiet_line, c.muted),
-        hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
-        pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
+        rest: Paint::new(transparent(), c.quiet_line, c.text),
+        hover: Paint::new(c.hover, c.line, c.text_strong),
+        pressed: Paint::new(c.pressed, c.line, c.text_strong),
     };
-    square(interactive(
+    let mut base = base(
         control,
         Role::Button,
+        true,
         Hint::Name,
-        look,
-        Ring::Outside,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    base.face_radius = radius::SMALL;
+    let depth = base.depth;
+    let side = ControlSize::Compact.height();
+    activatable(base, look, Ring::Inside, theme, activate)
+        .flex_none()
+        .justify_center()
+        .size(side)
+        .min_h(side)
+        .rounded(radius::SMALL)
+        .child(motion::pressed_glyph(
+            glyph(role, look, unavailable, theme).size(reference(18.)),
+            depth,
+        ))
+}
+
+/// A quiet inline action with a leading icon and a bounded text label.
+/// Keep the accessible name intact and offer a tooltip only for clipped text
+/// or an unavailable action.
+pub fn compact_icon_label_button(
+    control: Control,
+    label: (SharedString, &crate::Extent),
+    role: IconRole,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    icon_action(
+        control,
+        role,
+        Some(label),
         theme,
         modality,
         window,
         activate,
-    ))
-    .child(glyph(role, look, unavailable, theme))
+    )
+}
+
+fn icon_action(
+    control: Control,
+    role: IconRole,
+    label: Option<(SharedString, &crate::Extent)>,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    activate: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    let availability = control.availability;
+    let labelled = label.is_some();
+    let style = crate::TypeStyle {
+        weight: gpui::FontWeight::MEDIUM,
+        ..TypeRole::Meta.style()
+    };
+    let hint = match &label {
+        None => Hint::Name,
+        Some((text, extent)) if extent.clips(text, style, theme, window) => {
+            Hint::Clipped(vec![text.clone()])
+        }
+        Some(_) => Hint::Reason,
+    };
+    // Labelled shell actions use the quiet archive-switcher treatment.
+    let (hover, pressed, line) = if labelled && !c.contrast {
+        (c.chrome_hover, c.chrome_hover, c.line)
+    } else {
+        (c.hover, c.pressed, c.quiet_line)
+    };
+    let look = Look {
+        rest: Paint::new(
+            transparent(),
+            c.quiet_line,
+            if labelled { c.text } else { c.muted },
+        ),
+        hover: Paint::new(hover, line, c.text_strong),
+        pressed: Paint::new(pressed, line, c.text_strong),
+    };
+    let base = base(
+        control,
+        Role::Button,
+        true,
+        hint,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    let depth = base.depth;
+    let button = activatable(base, look, Ring::Outside, theme, activate);
+    let glyph = button_glyph(role, look, availability, theme);
+    if let Some((label, extent)) = label {
+        button
+            .min_w_0()
+            .gap(reference(7.))
+            .px_2()
+            .typography(style, theme)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(ControlSize::Compact.icon_slot())
+                    .child(glyph.size(ControlSize::Compact.glyph())),
+            )
+            .child(
+                extent.track(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(gpui::Text::new_inaccessible(label)),
+                ),
+            )
+    } else {
+        button.child(motion::pressed_glyph(glyph, depth))
+    }
 }
 
 /// An icon action with an on and off state, such as Favorite or a panel
@@ -214,19 +354,133 @@ pub fn icon_toggle(
             pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
         }
     };
-    square(interactive(
+    let base = base(
         control,
         Role::Button,
+        true,
         Hint::Name,
-        look,
-        Ring::Outside,
         theme,
         modality,
         window,
-        toggle,
-    ))
-    .aria_toggled(Toggled::from(on))
-    .child(glyph(role, look, unavailable, theme))
+        |_| {},
+    );
+    let depth = base.depth;
+    square(activatable(base, look, Ring::Outside, theme, toggle))
+        .aria_toggled(Toggled::from(on))
+        .child(motion::pressed_glyph(
+            glyph(role, look, unavailable, theme),
+            depth,
+        ))
+}
+
+/// The favorite action follows the surface it belongs to, not the generic
+/// selected-toggle treatment. Covers share the overflow button's face;
+/// rows and details keep their quieter legacy treatment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FavoritePlacement {
+    Cover,
+    Row,
+    Details,
+}
+
+pub fn favorite_toggle(
+    control: Control,
+    on: bool,
+    placement: FavoritePlacement,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    let availability = control.availability;
+    let (size, look) = match placement {
+        FavoritePlacement::Cover => {
+            let (fill, line) = overlay_action_colors(theme);
+            let text = if on { c.accent_strong } else { c.text };
+            let face = Paint::new(fill, line, text);
+            (
+                ControlSize::Compact,
+                Look {
+                    rest: face,
+                    hover: face,
+                    pressed: Paint::new(c.pressed, line, if on { text } else { c.text_strong }),
+                },
+            )
+        }
+        FavoritePlacement::Row => {
+            let text = if on { c.accent_strong } else { c.muted };
+            let active_text = if on { text } else { c.text_strong };
+            (
+                ControlSize::Compact,
+                Look {
+                    rest: Paint::new(transparent(), c.quiet_line, text),
+                    hover: Paint::new(c.hover, c.quiet_line, active_text),
+                    pressed: Paint::new(c.pressed, c.quiet_line, active_text),
+                },
+            )
+        }
+        FavoritePlacement::Details => {
+            let (fill, hover, text, active_text) = if on {
+                (
+                    if c.contrast {
+                        c.canvas
+                    } else {
+                        c.accent.opacity(0.08)
+                    },
+                    if c.contrast {
+                        c.canvas
+                    } else {
+                        c.accent.opacity(0.12)
+                    },
+                    c.accent,
+                    c.accent_strong,
+                )
+            } else {
+                (transparent(), c.raised, c.muted, c.text_strong)
+            };
+            (
+                ControlSize::Standard,
+                Look {
+                    rest: Paint::new(fill, c.quiet_line, text),
+                    hover: Paint::new(hover, c.quiet_line, active_text),
+                    pressed: Paint::new(if on { fill } else { c.pressed }, c.quiet_line, text),
+                },
+            )
+        }
+    };
+    let role = if on {
+        IconRole::FavoriteFilled
+    } else {
+        IconRole::Favorite
+    };
+    let base = base(
+        control,
+        Role::Button,
+        true,
+        Hint::Name,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    activatable(base, look, Ring::Outside, theme, toggle)
+        .flex_none()
+        .justify_center()
+        .size(size.height())
+        .min_h(size.height())
+        .aria_toggled(Toggled::from(on))
+        .child(button_glyph(role, look, availability, theme))
+}
+
+/// The shared surface and outline for actions drawn over cover artwork.
+pub(crate) fn overlay_action_colors(theme: &Theme) -> (Hsla, Hsla) {
+    let c = &theme.colors;
+    if c.contrast {
+        (c.canvas, c.line)
+    } else {
+        (c.utility_chrome.opacity(0.88), c.text.opacity(0.11))
+    }
 }
 
 /// A two-state preference that applies immediately. Its name stays constant
@@ -376,6 +630,62 @@ pub fn checkbox(
     .child(div().min_w_0().child(label))
 }
 
+/// A compact pill that names one applied value, such as an active filter,
+/// with an action that removes it. `control` names the remove action; the
+/// label stays visible text. Place each token in its own identified parent
+/// so the remove actions keep separate state.
+pub fn removable_token(
+    label: SharedString,
+    control: Control,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    remove: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let c = &theme.colors;
+    let unavailable = control.availability.reason().is_some();
+    let look = Look {
+        rest: Paint::new(transparent(), c.quiet_line, c.muted),
+        hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
+        pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
+    };
+    let mut base = base(
+        control,
+        Role::Button,
+        true,
+        Hint::Name,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    let side = reference(23.);
+    base.face_radius = side / 2.;
+    let button = activatable(base, look, Ring::Inside, theme, remove)
+        .flex_none()
+        .justify_center()
+        .size(side)
+        .rounded_full()
+        .child(glyph(IconRole::Close, look, unavailable, theme).size(reference(12.)));
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(reference(3.))
+        .min_h(reference(28.))
+        .max_w_full()
+        .pl(reference(9.))
+        .pr(reference(3.))
+        .rounded_full()
+        .border(BORDER)
+        .border_color(c.line)
+        .bg(c.surface)
+        .text_color(c.text)
+        .typography(TypeRole::Caption.style(), theme)
+        .child(div().min_w_0().truncate().child(label))
+        .child(button)
+}
+
 /// A selectable row in a list (CMP-036, CLR-008). Selection fills the whole
 /// row with the neutral raised fill of the current navigation item, distinct
 /// from hover and from the keyboard focus indicator. The caller
@@ -519,32 +829,95 @@ pub fn action_row(
 /// section (CMP-010). The current item keeps a full-item raised fill and is
 /// exposed as the current page; its label and icon never move. Navigation
 /// changes only what is shown, never a preference.
+#[allow(clippy::too_many_arguments)]
 pub fn nav_item(
     control: Control,
     icon: IconRole,
     current: bool,
+    show_label: bool,
     theme: &Theme,
     modality: &FocusModality,
     window: &Window,
     open: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let c = &theme.colors;
+    nav_item_inner(
+        control,
+        icon,
+        current,
+        show_label,
+        None,
+        None,
+        true,
+        theme,
+        modality,
+        window,
+        move |_, window, cx| open(window, cx),
+    )
+}
+
+/// Labelled navigation with a hint only when its measured text is clipped.
+/// The row owns the click event, allowing a leading region to have a distinct
+/// pointer action without creating a nested focus or activation target.
+#[allow(clippy::too_many_arguments)]
+pub fn nav_item_with_extent(
+    control: Control,
+    icon: IconRole,
+    current: bool,
+    extent: &crate::Extent,
+    leading: AnyElement,
+    tab_stop: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    nav_item_inner(
+        control,
+        icon,
+        current,
+        true,
+        Some(extent),
+        Some(leading),
+        tab_stop,
+        theme,
+        modality,
+        window,
+        open,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn nav_item_inner(
+    control: Control,
+    icon: IconRole,
+    current: bool,
+    show_label: bool,
+    extent: Option<&crate::Extent>,
+    leading: Option<AnyElement>,
+    tab_stop: bool,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id = control.id;
     let label = control.label.clone();
     let unavailable = control.availability.reason().is_some();
-    let look = if current {
-        Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
+    let hint = if !show_label {
+        Hint::Name
+    } else if extent
+        .is_some_and(|extent| extent.clips(&label, TypeRole::Body.style(), theme, window))
+    {
+        Hint::Clipped(vec![label.clone()])
     } else {
-        Look {
-            rest: Paint::new(transparent(), transparent(), c.muted),
-            hover: Paint::new(c.hover, transparent(), c.text),
-            pressed: Paint::new(c.pressed, transparent(), c.text),
-        }
+        Hint::Reason
     };
+    let (look, icon_look) = nav_item_looks(current, theme);
     let base = base(
         control,
         Role::Button,
-        true,
-        Hint::Reason,
+        tab_stop,
+        hint,
         theme,
         modality,
         window,
@@ -554,20 +927,114 @@ pub fn nav_item(
             }
         },
     );
-    activatable(base, look, Ring::Inside, theme, open)
-        .w_full()
+    nav_item_content(
+        activatable_with_event(base, look, Ring::Inside, theme, open),
+        id,
+        label,
+        icon,
+        icon_look,
+        unavailable,
+        show_label,
+        extent,
+        leading,
+        theme,
+    )
+}
+
+fn nav_item_looks(current: bool, theme: &Theme) -> (Look, Look) {
+    let c = &theme.colors;
+    let look = if current {
+        Look::fixed(Paint::new(c.raised, transparent(), c.raised_text))
+    } else {
+        Look {
+            rest: Paint::new(transparent(), transparent(), c.muted),
+            hover: Paint::new(c.hover, transparent(), c.text),
+            pressed: Paint::new(c.pressed, transparent(), c.text),
+        }
+    };
+    // Selection remains a neutral full row; only its glyph takes the
+    // interactive accent, as in the Library's reference navigation.
+    let icon_look = if current && !c.contrast {
+        Look::fixed(Paint::new(c.raised, transparent(), c.accent))
+    } else {
+        look
+    };
+    (look, icon_look)
+}
+
+/// Paint a leaving navigation row using the same layout and rest colors as
+/// the live control, but without focus, hit targets, or accessible actions.
+/// Its caller owns the short exit clip and removes it when that settles.
+pub fn nav_item_leaving(
+    label: SharedString,
+    icon: IconRole,
+    current: bool,
+    leading: AnyElement,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (look, icon_look) = nav_item_looks(current, theme);
+    let row = div()
+        .id("leaving-navigation-item")
+        .role(Role::Group)
+        .a11y_synthetic_children(|tree| tree.parent_node().set_hidden())
+        .flex()
+        .items_center()
+        .min_h(ControlSize::Standard.height())
+        .rounded(radius::CONTROL)
+        .border(BORDER)
+        .border_color(look.rest.line)
+        .bg(look.rest.fill)
+        .text_color(look.rest.text);
+    nav_item_content(
+        row,
+        "leaving-navigation-item",
+        label,
+        icon,
+        icon_look,
+        false,
+        true,
+        None,
+        Some(leading),
+        theme,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn nav_item_content(
+    row: Stateful<Div>,
+    id: &'static str,
+    label: SharedString,
+    icon: IconRole,
+    icon_look: Look,
+    unavailable: bool,
+    show_label: bool,
+    extent: Option<&crate::Extent>,
+    leading: Option<AnyElement>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    row.w_full()
         .gap(theme.density.control_gap())
-        .px_3()
+        .px(reference(11.))
         .typography(TypeRole::Body.style(), theme)
+        .children(leading)
         .child(
             div()
+                .debug_selector(move || format!("{id}-icon"))
                 .flex()
                 .flex_none()
+                .items_center()
                 .justify_center()
-                .size(reference(18.))
-                .child(glyph(icon, look, unavailable, theme)),
+                .size(ControlSize::Standard.icon_slot())
+                .child(glyph(icon, icon_look, unavailable, theme)),
         )
-        .child(div().min_w_0().child(label))
+        .when(show_label, |row| {
+            let text = div().min_w_0().truncate().child(label);
+            if let Some(extent) = extent {
+                row.child(extent.track(text.flex_1()))
+            } else {
+                row.child(text)
+            }
+        })
 }
 
 /// A preference: its label, an optional description and its control
@@ -748,6 +1215,20 @@ pub(crate) fn glyph(role: IconRole, look: Look, unavailable: bool, theme: &Theme
         .group_hover(GROUP, |style| style.text_color(look.hover.text))
 }
 
+/// A pending button retains its resting glyph without gaining a hover state.
+fn button_glyph(
+    role: IconRole,
+    look: Look,
+    availability: Availability,
+    theme: &Theme,
+) -> gpui::Svg {
+    if matches!(availability, Availability::Pending(_)) && !theme.colors.contrast {
+        icon(role, theme).text_color(look.rest.text)
+    } else {
+        glyph(role, look, availability.reason().is_some(), theme)
+    }
+}
+
 /// The square box of a checkbox or selection mark. It sits in the compact
 /// icon slot, so it aligns with neighboring glyphs (CMP-004).
 fn mark(state: CheckState, unavailable: bool, theme: &Theme) -> Div {
@@ -818,9 +1299,12 @@ fn contrast_disabled(rest: Paint, c: &Palette) -> Paint {
 /// A control's identity, accessible text, focus and availability, which every
 /// control shares whatever its look and input.
 pub(crate) struct Base {
+    pub(crate) depth: f32,
+    pub(crate) face_radius: gpui::Rems,
     pub element: Stateful<Div>,
     /// Why the control cannot be used now, if it cannot.
     pub unavailable: Option<&'static str>,
+    pending: bool,
     /// Whether the keyboard focus indicator must show.
     pub indicated: bool,
     /// The window's owner and the control's focus, which decide whether a
@@ -870,13 +1354,21 @@ pub(crate) fn base(
         (description, reason) => description.or(reason).map(SharedString::from),
     };
     let disabled = unavailable.is_some();
-    let excluded = matches!(availability, Availability::Unavailable(_));
+    let excluded = availability.excludes_focus();
     // An unavailable control takes no focus from any input method, including
     // assistive technology; focus it already holds stays (A11Y-002).
     let tracked = !excluded || focus.is_focused(window);
+    let button = matches!(role, Role::Button | Role::RadioButton);
+    let pressable = (button || role == Role::ListItem) && theme.animate && !disabled;
+    let depth = if button {
+        modality.presses.depth(focus, pressable, window)
+    } else {
+        0.
+    };
     let element = div()
         .id(id)
         .relative()
+        .when(pressable, |element| modality.presses.track(element, focus))
         .when(tracked, |element| {
             element.track_focus(&focus.clone().tab_stop(tab_stop && !excluded))
         })
@@ -909,15 +1401,19 @@ pub(crate) fn base(
     // release, and could activate on a later release elsewhere (CMP-036).
     // GPUI runs this after the control's own press and click bookkeeping but
     // before its focus transfer, so the control moves focus itself.
+    let presses = modality.presses.clone();
     let element = element.on_mouse_down(MouseButton::Left, move |_, window, cx| {
         cx.stop_propagation();
+        if pressable {
+            presses.down(&press_focus, window);
+        }
         if !excluded {
             window.focus(&press_focus, cx);
         }
         window.prevent_default();
     });
     let element = match availability {
-        Availability::Unavailable(_) => element
+        Availability::Unavailable(_) | Availability::Pending(_) => element
             // Preventing every press keeps GPUI and any focusable ancestor
             // from moving focus onto it (A11Y-002).
             .on_any_mouse_down(|_, window, _| window.prevent_default()),
@@ -939,8 +1435,11 @@ pub(crate) fn base(
         None => element,
     };
     Base {
+        depth,
+        face_radius: radius::CONTROL,
         element,
         unavailable,
+        pending: matches!(availability, Availability::Pending(_)),
         indicated,
         modality: owner,
         focus: own_focus,
@@ -972,16 +1471,32 @@ pub(crate) fn activatable(
     theme: &Theme,
     activate: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    activatable_with_event(base, look, ring, theme, move |_, window, cx| {
+        activate(window, cx)
+    })
+}
+
+fn activatable_with_event(
+    base: Base,
+    look: Look,
+    ring: Ring,
+    theme: &Theme,
+    activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let c = &theme.colors;
     let Base {
+        depth,
+        face_radius,
         element,
         unavailable,
+        pending,
         indicated,
         modality,
         focus,
     } = base;
     let rest = match unavailable {
         Some(_) if c.contrast => contrast_disabled(look.rest, c),
+        Some(_) if pending => look.rest,
         // Content the caller adds inherits the faded text color.
         Some(_) => Paint::new(
             faded(look.rest.fill),
@@ -996,6 +1511,9 @@ pub(crate) fn activatable(
         Ring::Inside if rest.fill == c.focus => rest.text,
         _ => c.focus,
     };
+    let moving = depth != 0.;
+    let held = modality.presses.held();
+    let surface = move |color| if moving { transparent() } else { color };
     let element = element
         .group(GROUP)
         .flex()
@@ -1006,8 +1524,40 @@ pub(crate) fn activatable(
         // Every state keeps the same border width, so no state moves the
         // control or its neighbors (INT-007).
         .border(BORDER)
-        .border_color(rest.line)
-        .bg(rest.fill)
+        .border_color(surface(rest.line))
+        .bg(surface(rest.fill))
+        .when(moving, |element| {
+            element.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let mut face = bounds.dilate(BORDER);
+                        let delta = motion::inset(face.size, depth);
+                        let paint = if !face.contains(&window.mouse_position()) {
+                            rest
+                        } else if held {
+                            look.pressed
+                        } else {
+                            look.hover
+                        };
+                        face.origin.x += delta.width;
+                        face.origin.y += delta.height;
+                        face.size.width -= delta.width * 2.;
+                        face.size.height -= delta.height * 2.;
+                        window.paint_quad(gpui::quad(
+                            face,
+                            face_radius.to_pixels(window.rem_size()),
+                            paint.fill,
+                            BORDER,
+                            paint.line,
+                            gpui::BorderStyle::Solid,
+                        ));
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+        })
         .text_color(rest.text)
         .when(indicated, |element| {
             element.child(focus_ring(ring, ring_color))
@@ -1024,24 +1574,26 @@ pub(crate) fn activatable(
         .cursor_pointer()
         .hover(move |style| {
             style
-                .bg(hover.fill)
-                .border_color(hover.line)
+                .bg(surface(hover.fill))
+                .border_color(surface(hover.line))
                 .text_color(hover.text)
         })
         .active(move |style| {
             style
-                .bg(pressed.fill)
-                .border_color(pressed.line)
+                .bg(surface(pressed.fill))
+                .border_color(surface(pressed.line))
                 .text_color(pressed.text)
         })
-        .on_click(move |_, window, cx| {
+        .on_click(move |event, window, cx| {
             // A nested control's activation is its own, never its row's.
             cx.stop_propagation();
-            click(window, cx)
+            click(event, window, cx)
         })
         .on_a11y_action(
             AccessibleAction::Click,
-            modality.guard(&focus, move |_, window, cx| activate(window, cx)),
+            modality.guard(&focus, move |_, window, cx| {
+                activate(&ClickEvent::default(), window, cx)
+            }),
         )
 }
 

@@ -17,6 +17,7 @@ fn settings(cx: &mut TestAppContext) -> gpui::WindowHandle<HostWindow> {
             WindowContent::Settings(SettingsContent {
                 startup: StartupBehavior::OpenLastArchive,
                 remember_placement: false,
+                animations: false,
                 busy: false,
                 error: None,
                 change: |change, cx| cx.global_mut::<Requests>().0.push(change),
@@ -32,12 +33,13 @@ fn settings(cx: &mut TestAppContext) -> gpui::WindowHandle<HostWindow> {
 /// Settings commits each supported preference through the host's one write,
 /// from the keyboard as from the pointer (SET-003, A11Y-008).
 #[gpui::test]
-fn settings_request_the_startup_and_window_changes_their_controls_show(cx: &mut TestAppContext) {
+fn settings_request_the_changes_their_controls_show(cx: &mut TestAppContext) {
     let window = settings(cx);
     let mut input = VisualTestContext::from_window(window.into(), cx);
     // Tab enters the startup choice at its current value; an arrow chooses
     // the other value, then Tab leaves the group for the next preference.
     press(&mut input, "tab right tab space");
+    press(&mut input, "tab tab space");
     let reset = input.debug_bounds("reset-placement").unwrap();
     input.simulate_click(reset.center(), Modifiers::none());
     input.run_until_parked();
@@ -47,6 +49,7 @@ fn settings_request_the_startup_and_window_changes_their_controls_show(cx: &mut 
             [
                 Setting::Startup(StartupBehavior::ShowArchiveManager),
                 Setting::ToggleRememberPlacement,
+                Setting::ToggleAnimations,
                 Setting::ResetWindow,
             ]
         );
@@ -83,7 +86,14 @@ fn a_pending_window_setting_keeps_focus_and_refuses_keyboard_and_pointer_activat
     let set_placement = |cx: &mut TestAppContext, remember, busy| {
         window
             .update(cx, |view, _, cx| {
-                view.set_settings(StartupBehavior::OpenLastArchive, remember, busy, None, cx)
+                view.set_settings(
+                    StartupBehavior::OpenLastArchive,
+                    remember,
+                    false,
+                    busy,
+                    None,
+                    cx,
+                )
             })
             .unwrap();
         cx.refresh().unwrap();
@@ -97,7 +107,7 @@ fn a_pending_window_setting_keeps_focus_and_refuses_keyboard_and_pointer_activat
     expect_focus(cx);
     expect_toggles(cx, 1);
     // Pointer presses on the unavailable controls neither act nor take focus.
-    for selector in ["remember-placement", "reset-placement"] {
+    for selector in ["remember-placement", "reset-placement", "animations"] {
         let bounds = input.debug_bounds(selector).unwrap();
         input.simulate_click(bounds.center(), Modifiers::none());
         input.run_until_parked();
@@ -202,7 +212,7 @@ fn leading_title_bar_content_shrinks_before_the_drag_region_or_caption_targets(
                 .into_any_element();
             div().size_full().child(ui::title_bar(
                 &crate::tests::UTILITY,
-                Some(leading),
+                Some(ui::TitleBarLeading::Content(leading)),
                 &theme,
                 &ui::FocusModality::default(),
                 window,

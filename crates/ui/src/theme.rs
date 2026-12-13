@@ -28,6 +28,18 @@ pub struct Theme {
 
 impl Global for Theme {}
 
+impl Theme {
+    /// Ordinary outlined controls use the quiet structural line in dark
+    /// themes. Keep the stronger line for identifying marks and contrast mode.
+    pub(crate) fn control_line(&self) -> Hsla {
+        if self.dark && !self.colors.contrast {
+            self.colors.divider
+        } else {
+            self.colors.line
+        }
+    }
+}
+
 /// The interface color roles that shared controls paint (CLR-005, CLR-011).
 ///
 /// Under a Windows contrast theme the host fills every role from the system
@@ -84,8 +96,8 @@ pub struct Palette {
     pub danger_strong: Hsla,
     pub danger_pressed: Hsla,
     pub on_danger: Hsla,
-    /// The fill of a text field.
-    pub field: Hsla,
+    /// Shared surface for controls, book covers and collection toolbars.
+    pub surface: Hsla,
     /// Validation messages and the boundary of a field holding invalid text.
     pub error: Hsla,
     /// A recessed well: a switch track that is off and the inside of a
@@ -105,8 +117,8 @@ pub struct Palette {
     /// The surface of a blocking dialog: the main surface, plain under a
     /// contrast theme.
     pub dialog: Hsla,
-    /// The boundary of an unchecked box or a text field, which identifies
-    /// the input at 3:1 or more (A11Y-024), and the fill of an unchecked box.
+    /// The identifying boundary of an unchecked box (A11Y-024), and its fill.
+    /// Contrast-mode text fields also use this boundary.
     pub box_line: Hsla,
     pub box_fill: Hsla,
     /// Text and boundaries of unavailable controls under a contrast theme.
@@ -130,4 +142,15 @@ pub struct ToneColors {
     pub text: Hsla,
     pub fill: Hsla,
     pub line: Hsla,
+}
+
+impl Palette {
+    /// Keep the system window opaque when Windows supplies the contrast colors.
+    pub fn tinted_surface(&self, opacity: f32) -> Hsla {
+        if self.contrast {
+            self.surface
+        } else {
+            self.surface.opacity(opacity)
+        }
+    }
 }

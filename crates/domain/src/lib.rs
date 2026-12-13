@@ -13,6 +13,10 @@ pub mod book_catalog;
 #[cfg(windows)]
 pub mod book_covers;
 #[cfg(windows)]
+pub mod book_query;
+#[cfg(any(windows, test))]
+mod cover_thumbnail;
+#[cfg(windows)]
 mod derived_cache;
 #[cfg(windows)]
 pub mod durable_commit;

@@ -320,6 +320,12 @@
       "phosphor": "hash",
       "iconoir": "hashtag"
     },
+    "favorite-filled": {
+      "lucide": "heart",
+      "tabler": "heart",
+      "phosphor": "heart",
+      "iconoir": "heart"
+    },
     "favorite": {
       "lucide": "heart",
       "tabler": "heart",
@@ -548,5 +554,8 @@
       "phosphor": "magnifying-glass-minus",
       "iconoir": "zoom-out"
     }
+  },
+  "derived": {
+    "favorite-filled": "Each family uses its bundled favorite glyph with the interior filled; Phosphor uses the original outer silhouette without its cutout."
   }
 }

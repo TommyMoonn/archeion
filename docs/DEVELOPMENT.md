@@ -44,8 +44,8 @@ files, and build output directories. Use the commands below for GPUI work.
 | Command                 | Purpose                                                                                |
 | ----------------------- | -------------------------------------------------------------------------------------- |
 | `just` or `just --list` | List recipes.                                                                          |
-| `just run`              | Build and launch the native application in development mode.                           |
-| `just gallery`          | Open the shared `ui` component gallery with mock data.                                 |
+| `just run`              | Build and launch the native application with optimized interactive rendering.                           |
+| `just gallery`          | Open the optimized shared `ui` component gallery with mock data.                                 |
 | `just build`            | Build the native workspace.                                                            |
 | `just build-release`    | Build the optimized Windows x64 executable.                                            |
 | `just fmt`              | Format the native workspace.                                                           |
@@ -58,9 +58,31 @@ files, and build output directories. Use the commands below for GPUI work.
 | `just smoke`            | Run the real-window process, activation and shutdown smoke. Needs an isolated session. |
 | `just test-native`      | Run the real-window native integration suite. Needs an isolated session.               |
 
+Interactive runs use Cargo's `interactive` profile (optimization level 2,
+debug assertions, and line-table debug information), with output under
+`target/interactive/`. The first build is longer than a normal debug build;
+subsequent runs reuse its artifacts. Ordinary checks and tests keep the dev
+profile. For representative performance measurements, use release builds.
+
 The equivalent direct command is `pwsh -NoProfile -File scripts/verify-native.ps1`.
 Both use the root toolchain and the Windows x64 target with the same Cargo
 features and locked dependency resolution.
+
+### Workspace utilities
+
+| Command | Purpose |
+| --- | --- |
+| `just zip` | Export the filtered workspace, including local plans and reference assets. |
+| `just zip-repo` | Export committed source only. |
+| `just apply --dry-run` | Preview a changed-files ZIP import; omit `--dry-run` to apply. |
+| `just review --files` | Review working-tree changes and list individual paths. |
+| `just package task-name` | Package current changes; the name defaults to `changes`. |
+| `just restore --dry-run` | Preview restoring an import backup. |
+| `just clean --dry-run` | Preview generated-output cleanup. Add `--rust` to include native and legacy Rust build caches. |
+
+These recipes forward arguments to the existing [project scripts](../scripts/README.md).
+Offline preparation remains separate from the recipes; `just verify-offline` uses
+already prepared inputs.
 
 ### Routine and interactive verification
 
@@ -134,7 +156,7 @@ To run one scope, append it to the direct command, such as
 | `Native`      | The real-window integration suite behind `just test-native`: every `host::tests` case except the smoke cases. It lists the selected tests first and fails if none are selected, any is ignored, or any does not report a pass.                                                               |
 
 To exercise the native launch arguments from a development shell, run
-`cargo run --locked -p archeion -- --open-epub "C:\Books\A book.epub"`.
+`cargo run --locked -p archeion --profile interactive -- --open-epub "C:\Books\A book.epub"`.
 The native host also accepts a single EPUB path or a local `file:` URL. Until
 the native Reader exists, it checks the file and reports either the file's
 problem or that it cannot show EPUB files on their own yet; no window opens.
@@ -143,7 +165,7 @@ checks separately when they apply.
 
 ### Component gallery
 
-`just gallery` (or `cargo run --locked -p archeion --example gallery`) opens one
+`just gallery` (or `cargo run --locked -p archeion --profile interactive --example gallery`) opens one
 window that composes every shared `ui` control, asset, state and motion with
 mock data, for review before they reach a feature view. Its toolbar switches the
 theme (including a simulated High Contrast Black), icon family, density, text
@@ -176,7 +198,9 @@ other line must pass. Pass `-Path <file>` to check one file.
 - `indicator-glyph`, `indicator-turn`, `indicator-role` and `indicator-busy`
   keep the routine glyph, turning, `Role::ProgressIndicator` and the busy state
   in `crates/ui/src/loading.rs`. Only `crates/ui/src/feedback.rs` also exposes a
-  running operation's progress role and busy state.
+  running operation's progress role and busy state. The folder tree's disclosure
+  chevron may turn a quarter circle with expansion progress. The check still
+  rejects other rotations in the same file.
 - `indicator-embed` rejects a call to `ui::loading` from another `ui` module.
   The region that owns the wait wraps itself. No compact action spinner exists
   until its first owner adds one (CMP-005).
@@ -645,6 +669,17 @@ Measure time to usable data (open to accepted reconciliation) for 50, 500 and
 
 ```powershell
 cargo test --locked --release -p domain --test book_catalog measures_time_to_usable_data -- --ignored --nocapture
+```
+
+The Library indexes an accepted snapshot once, off the UI thread, and derives
+each Books query from that index (`domain::book_query`): search, filters, sort,
+count and the reason for an empty result. Only the latest query publishes, and
+the previous result stays shown until it does. Measure index creation and
+queries for 50, 500, 2,000 and 10,000 books with the fixture and query of the
+Tauri `libraryPerformanceEvidence` test:
+
+```powershell
+cargo test --locked --release -p domain --lib measures_library_query_workloads -- --ignored --nocapture
 ```
 
 In host tests, `ARCHEION_HOST_TEST_ROOT` scripts the Windows picker for

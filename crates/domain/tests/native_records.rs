@@ -407,6 +407,47 @@ fn reading_status_uses_measured_progress_and_independent_manual_completion() {
 }
 
 #[test]
+fn favorite_intent_does_not_commit_an_already_satisfied_record() {
+    let fixture = tempdir().unwrap();
+    let store = ReadingRecords::open(fixture.path()).unwrap();
+    let book = "book";
+    assert!(
+        store
+            .set_favorite_if_changed(book, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read(book).unwrap().is_none());
+    assert!(store.set_favorite_if_changed(book, true).unwrap().is_some());
+    let path = reading_file(fixture.path());
+    let favorite_bytes = fs::read(&path).unwrap();
+    let reopened = ReadingRecords::open(fixture.path()).unwrap();
+    assert!(reopened.read(book).unwrap().unwrap().is_favorite);
+    assert!(
+        reopened
+            .set_favorite_if_changed(book, true)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(fs::read(&path).unwrap(), favorite_bytes);
+    assert!(
+        store
+            .set_favorite_if_changed(book, false)
+            .unwrap()
+            .is_some()
+    );
+    let removed_bytes = fs::read(&path).unwrap();
+    assert!(
+        reopened
+            .set_favorite_if_changed(book, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!reopened.read(book).unwrap().unwrap().is_favorite);
+    assert_eq!(fs::read(path).unwrap(), removed_bytes);
+}
+
+#[test]
 fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() {
     const ROOT: &str = "ARCHEION_TEST_EXPLICIT_READING_ROOT";
     const ACTION: &str = "ARCHEION_TEST_EXPLICIT_READING_ACTION";
@@ -479,6 +520,10 @@ fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() 
     assert_eq!(complete.position.as_ref(), Some(original.location()));
     assert_eq!(complete.progress, Some(progress));
     assert_eq!(complete.status(complete.progress), ReadingStatus::Completed);
+    assert_eq!(
+        complete.status(complete.progress).whole_percent(),
+        Some(100)
+    );
 
     let queued = reader.accept_position(&later, Some(full_progress)).unwrap();
     reopened.set_manual_completion(BOOK, false).unwrap();
@@ -489,6 +534,8 @@ fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() 
         undone.status(undone.progress),
         ReadingStatus::InProgress(progress)
     );
+
+    assert_eq!(undone.status(undone.progress).whole_percent(), Some(99));
 
     reopened.set_manual_completion(BOOK, true).unwrap();
     let current = reader.accept_position(&later, Some(full_progress)).unwrap();
@@ -519,6 +566,7 @@ fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() 
     assert!(cleared.position.is_none());
     assert!(cleared.progress.is_none());
     assert_eq!(cleared.status(None), ReadingStatus::Unread);
+    assert_eq!(cleared.status(None).whole_percent(), None);
     assert_eq!(cleared.last_opened_at_ms, Some(42));
     assert_eq!(cleared.layout, BookLayout::Publisher);
     assert!(restarted.read("another book").unwrap().unwrap().is_favorite);
@@ -865,9 +913,14 @@ fn unsupported_and_corrupt_records_are_preserved() {
     let file = preferences_dir(fixture.path()).join("preferences.json");
     for (bytes, kind, expected_version) in [
         (
-            br#"{"version":5,"future_payload":[1,2]}"#.as_slice(),
+            br#"{"version":6,"future_payload":[1,2]}"#.as_slice(),
             ErrorKind::Unsupported,
-            Some(5),
+            Some(6),
+        ),
+        (
+            br#"{"version":5,"future_payload":[1,2]}"#,
+            ErrorKind::InvalidData,
+            None,
         ),
         (
             br#"{"version":0,"old_payload":true}"#,
@@ -898,7 +951,7 @@ fn unsupported_and_corrupt_records_are_preserved() {
             .and_then(|err| err.downcast_ref::<UnsupportedSchemaVersion>());
         assert_eq!(
             version.map(|version| (version.stored, version.supported)),
-            expected_version.map(|stored| (stored, 4))
+            expected_version.map(|stored| (stored, 5))
         );
         assert_eq!(
             store
@@ -1231,4 +1284,63 @@ fn refuses_redirected_and_unowned_app_data() {
 fn preferences_dir(root: &Path) -> PathBuf {
     root.join(Installation::Installed.identity())
         .join("data/records")
+}
+
+#[test]
+fn book_details_reading_facts_follow_current_source() {
+    let fixture = tempdir().unwrap();
+    let root = fixture.path();
+    let mut publication = fixture_book(root);
+    let records = ReadingRecords::open(root).unwrap();
+    let id = "details book";
+    let path = Path::new("book.epub");
+    assert_eq!(
+        records.details(id, Some(path)).unwrap().status,
+        Some(ReadingStatus::Unread)
+    );
+    let reader = ready(&records, id);
+    reader.record_opened(123).unwrap();
+    reader
+        .accept_position(
+            &point(&mut publication, id, 9),
+            Some(BookProgress::try_from(3400).unwrap()),
+        )
+        .unwrap()
+        .commit()
+        .unwrap();
+    drop((reader, publication));
+    let saved = records.details(id, Some(path)).unwrap();
+    assert_eq!(
+        saved.status,
+        Some(ReadingStatus::InProgress(
+            BookProgress::try_from(3400).unwrap()
+        ))
+    );
+    assert_eq!(saved.last_opened_at_ms, Some(123));
+    assert!(saved.has_current_position);
+    assert!(saved.can_clear_progress);
+    assert!(!saved.is_favorite);
+    assert!(!saved.manually_marked_read);
+    fs::write(root.join(path), REPLACEMENT).unwrap();
+    let replaced = records.details(id, Some(path)).unwrap();
+    assert_eq!(replaced.status, None);
+    assert!(replaced.position_unverified);
+    assert!(!replaced.has_current_position);
+    assert_eq!(records.details(id, None).unwrap(), replaced);
+    records.set_favorite(id, true).unwrap();
+    records.set_manual_completion(id, true).unwrap();
+    let completed = records.details(id, None).unwrap();
+    assert_eq!(completed.status, Some(ReadingStatus::Completed));
+    assert!(completed.is_favorite);
+    assert!(completed.manually_marked_read);
+    assert!(completed.can_clear_progress);
+    records.clear_progress(id).unwrap();
+    let cleared = records.details(id, None).unwrap();
+    assert_eq!(cleared.status, Some(ReadingStatus::Unread));
+    assert!(cleared.is_favorite);
+    assert!(!cleared.manually_marked_read);
+    assert!(!cleared.can_clear_progress);
+    assert_eq!(cleared.last_opened_at_ms, Some(123));
+    fs::write(reading_file(root), b"invalid record").unwrap();
+    assert!(records.details(id, Some(path)).is_err());
 }

@@ -16,11 +16,12 @@
 //! the origin is gone. An action that moved focus elsewhere when it closed
 //! the dialog keeps that destination.
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, Div, FocusHandle, InteractiveElement, ParentElement, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, accesskit::ActionData, canvas,
+    App, Bounds, Div, FocusHandle, InteractiveElement, ParentElement, Pixels, Point, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, accesskit::ActionData,
+    canvas,
 };
 
 use crate::FocusModality;
@@ -56,12 +57,16 @@ pub(crate) struct Overlays {
     modals: Vec<(u64, Modal)>,
     /// Navigation regions by the frame that drew them, in reading order.
     regions: Vec<(u64, FocusHandle)>,
+    /// Popup frames by the frame that drew them, in paint order. A popup
+    /// opened from inside another paints after it.
+    popups: Vec<(u64, Bounds<Pixels>)>,
     open: Vec<Open>,
     /// The window root's focus, which contains everything the window draws.
     root: Option<FocusHandle>,
     /// When the shared backdrop of the current blocking stack appeared. A
     /// dialog replaced by another in the same frame keeps it (INT-016).
-    backdrop: Option<Instant>,
+    backdrop: Option<crate::motion::Entry>,
+    retiring: Option<FocusHandle>,
     settling: bool,
     /// Whether the press under way closed a popup, which is all it does: a
     /// backdrop beneath does not also dismiss its dialog (topmost first).
@@ -74,9 +79,11 @@ impl Overlays {
     /// Starts a frame; called while the window's root renders.
     pub(crate) fn frame(&mut self) {
         self.frame += 1;
+        self.retiring = None;
         let previous = self.frame - 1;
         self.modals.retain(|(frame, _)| *frame >= previous);
         self.regions.retain(|(frame, _)| *frame >= previous);
+        self.popups.retain(|(frame, _)| *frame >= previous);
     }
 
     /// The blocking surfaces of the latest complete frame, bottom first.
@@ -100,10 +107,15 @@ impl FocusModality {
     /// backdrop and keyboard focus stays in the surface; this keeps
     /// assistive-technology actions from reaching it too.
     pub(crate) fn blocks(&self, focus: &FocusHandle, window: &Window) -> bool {
-        self.overlays()
-            .borrow()
-            .top()
-            .is_some_and(|top| !top.focus.contains(focus, window))
+        let owner = self.overlays();
+        let overlays = owner.borrow();
+        overlays
+            .retiring
+            .as_ref()
+            .is_some_and(|panel| panel.contains(focus, window))
+            || overlays
+                .top()
+                .is_some_and(|top| !top.focus.contains(focus, window))
     }
 
     /// The blocking surfaces of the latest frame, bottom first. While a
@@ -135,7 +147,7 @@ impl FocusModality {
     /// Wraps an assistive-technology action listener of the control that
     /// `focus` focuses so it does nothing while a blocking surface excludes
     /// the control.
-    pub(crate) fn guard(
+    pub fn guard(
         &self,
         focus: &FocusHandle,
         listener: impl Fn(Option<&ActionData>, &mut Window, &mut App) + 'static,
@@ -150,23 +162,67 @@ impl FocusModality {
     }
 }
 
-/// Registers a blocking surface drawn in this frame and returns whether it
-/// is the bottom of the stack, which draws the one shared backdrop, and when
-/// that backdrop appeared. Called while the surface prepaints.
+/// Records the bounds of a popup frame as it paints and returns its place
+/// in the frame's paint order.
+pub(crate) fn paint_popup(modality: &FocusModality, bounds: Bounds<Pixels>) -> usize {
+    let owner = modality.overlays();
+    let mut overlays = owner.borrow_mut();
+    let frame = overlays.frame;
+    let order = overlays
+        .popups
+        .iter()
+        .filter(|(drawn, _)| *drawn == frame)
+        .count();
+    overlays.popups.push((frame, bounds));
+    order
+}
+
+/// Whether `position` lies in a popup painted after the one at `order` in
+/// the latest frame. Only a popup opened from inside it can be open then,
+/// such as a select in a popover, so the press is not outside it.
+pub(crate) fn in_later_popup(
+    modality: &FocusModality,
+    order: usize,
+    position: Point<Pixels>,
+) -> bool {
+    let owner = modality.overlays();
+    let overlays = owner.borrow();
+    let frame = overlays.frame;
+    overlays
+        .popups
+        .iter()
+        .filter(|(drawn, _)| *drawn == frame)
+        .skip(order + 1)
+        .any(|(_, bounds)| bounds.contains(&position))
+}
+
+/// Keep the departing drawer out of keyboard and accessibility navigation
+/// while its contents are still drawn.
+pub(crate) fn retire(modality: &FocusModality, focus: FocusHandle) {
+    modality.overlays().borrow_mut().retiring = Some(focus);
+}
+
+/// Only the bottom of the blocking stack draws the shared backdrop.
 pub(crate) fn register(
     modality: &FocusModality,
     modal: Modal,
+    progress: Option<f32>,
+    animate: bool,
     window: &Window,
     cx: &mut App,
-) -> (bool, Instant) {
+) -> Option<f32> {
     let owner = modality.overlays();
     let mut overlays = owner.borrow_mut();
     let frame = overlays.frame;
     let bottom = !overlays.modals.iter().any(|(drawn, _)| *drawn == frame);
     overlays.modals.push((frame, modal));
-    let backdrop = *overlays.backdrop.get_or_insert_with(Instant::now);
     schedule(&owner, &mut overlays, window, cx);
-    (bottom, backdrop)
+    bottom.then(|| {
+        let backdrop = overlays
+            .backdrop
+            .get_or_insert_with(crate::motion::Entry::start);
+        progress.unwrap_or_else(|| backdrop.shown(crate::motion::EMPHASIZED, animate, window))
+    })
 }
 
 /// Settles focus once the frame being drawn is complete and the blocking
@@ -185,7 +241,7 @@ fn schedule(owner: &Owner, overlays: &mut Overlays, window: &Window, cx: &mut Ap
 /// Moves focus into a dialog that opened, keeps it inside the topmost one,
 /// and returns it from dialogs that closed.
 fn settle(owner: &Owner, window: &mut Window, cx: &mut App) {
-    let (latest, open, root) = {
+    let (latest, open, root, retiring) = {
         let mut overlays = owner.borrow_mut();
         overlays.settling = false;
         let latest: Vec<Modal> = overlays.latest().cloned().collect();
@@ -193,12 +249,20 @@ fn settle(owner: &Owner, window: &mut Window, cx: &mut App) {
             overlays.backdrop = None;
         }
         let open = std::mem::take(&mut overlays.open);
-        (latest, open, overlays.root.clone())
+        (
+            latest,
+            open,
+            overlays.root.clone(),
+            overlays.retiring.clone(),
+        )
     };
     // Whether the latest frame drew `focus`.
     let drawn = |focus: &FocusHandle, window: &Window| {
         root.as_ref()
             .is_some_and(|root| root.contains(focus, window))
+            && !retiring
+                .as_ref()
+                .is_some_and(|panel| panel.contains(focus, window))
     };
     let (mut open, closed): (Vec<Open>, Vec<Open>) = open
         .into_iter()
@@ -229,12 +293,23 @@ fn settle(owner: &Owner, window: &mut Window, cx: &mut App) {
         if open.iter().any(|open| open.modal.focus == modal.focus) {
             continue;
         }
-        let origin = window.focused(cx);
-        let initial = if modal.focus.contains(&modal.initial, window) {
-            modal.initial.clone()
-        } else {
-            modal.focus.clone()
-        };
+        // A nonmodal panel becoming modal can already own focus. Preserve
+        // that control instead of restarting its focus lifecycle.
+        let focused = window.focused(cx);
+        let inside = focused
+            .as_ref()
+            .filter(|focus| modal.focus.contains(focus, window));
+        let origin = focused
+            .as_ref()
+            .filter(|focus| !modal.focus.contains(focus, window))
+            .cloned();
+        let initial = inside.cloned().unwrap_or_else(|| {
+            if modal.focus.contains(&modal.initial, window) {
+                modal.initial.clone()
+            } else {
+                modal.focus.clone()
+            }
+        });
         window.focus(&initial, cx);
         open.push(Open {
             modal: modal.clone(),
@@ -414,6 +489,12 @@ pub(crate) fn track(
     root.child(watch).on_key_down(move |event, window, cx| {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
+        if keystroke.key == "tab" && keys.overlays().borrow().retiring.is_some() && !keys.blocking()
+        {
+            step(&keys, !modifiers.shift, None, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if keystroke.key != "f6" || modifiers.control || modifiers.alt || modifiers.platform {
             return;
         }

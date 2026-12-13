@@ -18,7 +18,7 @@ use crate::{
 mod model;
 mod shortcuts;
 pub use model::*;
-use model::{Revisions, V3Preferences, V3Revisions};
+use model::{Revisions, V3Preferences, V3Revisions, V4Preferences, V4Revisions};
 pub use shortcuts::{
     ShortcutBinding, ShortcutChange, ShortcutCommand, ShortcutContext, ShortcutOverride,
     ShortcutOverrides, ShortcutScope, ShortcutValidationError,
@@ -59,7 +59,7 @@ struct PriorRevisions {
 
 impl RecordData for Preferences {
     type Revisions = Revisions;
-    const VERSION: u64 = 4;
+    const VERSION: u64 = 5;
 
     fn decode(bytes: &[u8]) -> io::Result<Record<Self, Revisions>> {
         let record: Record<Self, Revisions> = match version(bytes)? {
@@ -81,6 +81,14 @@ impl RecordData for Preferences {
             }
             3 => {
                 let prior: Record<V3Preferences, V3Revisions> = decode_record(bytes, 3)?;
+                Record {
+                    version: prior.version,
+                    data: prior.data.into(),
+                    revisions: prior.revisions.into(),
+                }
+            }
+            4 => {
+                let prior: Record<V4Preferences, V4Revisions> = decode_record(bytes, 4)?;
                 Record {
                     version: prior.version,
                     data: prior.data.into(),

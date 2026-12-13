@@ -1,6 +1,6 @@
 //! Archive-owned reading history and revision-bound position commits.
 
-use std::{io, path::Path, sync::Arc};
+use std::{collections::HashSet, io, path::Path, sync::Arc};
 
 use epub::{
     Publication,
@@ -73,6 +73,15 @@ pub enum ReadingStatus {
 }
 
 impl ReadingStatus {
+    /// Whole-percent presentation, without rounding an in-progress book to completion.
+    pub fn whole_percent(self) -> Option<u16> {
+        match self {
+            Self::Unread | Self::InProgress(BookProgress(0)) => None,
+            Self::InProgress(progress) => Some(((progress.basis_points() + 50) / 100).clamp(1, 99)),
+            Self::Completed => Some(100),
+        }
+    }
+
     pub fn displayed_progress(self) -> Option<BookProgress> {
         match self {
             Self::Unread => None,
@@ -80,6 +89,19 @@ impl ReadingStatus {
             Self::Completed => Some(BookProgress(10_000)),
         }
     }
+}
+
+/// Reading facts for the details of one book. Saved progress is only
+/// current when its position belongs to the present source.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReadingDetails {
+    pub is_favorite: bool,
+    pub manually_marked_read: bool,
+    pub can_clear_progress: bool,
+    pub status: Option<ReadingStatus>,
+    pub last_opened_at_ms: Option<u64>,
+    pub position_unverified: bool,
+    pub has_current_position: bool,
 }
 
 impl ReadingRecord {
@@ -281,6 +303,73 @@ impl ReadingRecords {
             .transpose()
     }
 
+    /// Resolve the selected book's reading facts without opening a reader
+    /// session or changing any durable record. No file is opened for an
+    /// absent or otherwise unavailable book.
+    pub fn details(&self, book_id: &str, path: Option<&Path>) -> io::Result<ReadingDetails> {
+        let record = self.read(book_id)?.unwrap_or_default();
+        let position_unverified = match (&record.position, path) {
+            (Some(position), Some(path)) => {
+                !self.matches_source(path, position.source_revision())?
+            }
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        let status = if position_unverified && !record.manually_marked_read {
+            None
+        } else {
+            Some(record.status(if position_unverified {
+                None
+            } else {
+                record.progress
+            }))
+        };
+        Ok(ReadingDetails {
+            is_favorite: record.is_favorite,
+            manually_marked_read: record.manually_marked_read,
+            can_clear_progress: record.position.is_some()
+                || record.progress.is_some()
+                || record.manually_marked_read
+                || record.has_unsettled_position(),
+            status,
+            last_opened_at_ms: record.last_opened_at_ms,
+            position_unverified,
+            has_current_position: record.position.is_some() && !position_unverified,
+        })
+    }
+
+    /// On a newly opened store, identify which catalog identities have record files.
+    /// Record contents and identity are still validated through `read`.
+    pub(crate) fn existing_ids<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> io::Result<HashSet<&'a str>> {
+        let names = self.directory.names()?;
+        let mut present = HashSet::new();
+        if !names
+            .iter()
+            .any(|name| name.starts_with("reading-") && name.ends_with(".json"))
+        {
+            return Ok(present);
+        }
+        for id in ids {
+            if names.contains(&record_name(id)?) {
+                present.insert(id);
+            }
+        }
+        Ok(present)
+    }
+
+    /// Compare a saved point with the exact, authorized current EPUB bytes.
+    pub(crate) fn matches_source(&self, path: &Path, revision: SourceRevision) -> io::Result<bool> {
+        let (target, _source) = match self.archive.reading_epub(path) {
+            Ok(source) => source,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(target.source_revision() == Some(revision))
+    }
+
     /// Update the archive identity owner's tracked book.
     pub fn set_favorite(&self, book_id: &str, is_favorite: bool) -> io::Result<Commit> {
         self.edit(book_id, |data, revisions| {
@@ -288,6 +377,29 @@ impl ReadingRecords {
             data.is_favorite = is_favorite;
             Ok(revisions.favorite)
         })
+    }
+
+    /// Change membership only if the current durable value differs. The check
+    /// and edit share the record lock, so a concurrent writer cannot turn an
+    /// already-satisfied request into a reported new commit.
+    pub fn set_favorite_if_changed(
+        &self,
+        book_id: &str,
+        is_favorite: bool,
+    ) -> io::Result<Option<Commit>> {
+        edit_record_if_changed(
+            &self.directory,
+            &record_name(book_id)?,
+            book_id,
+            |data, revisions| {
+                if data.is_favorite == is_favorite {
+                    return Ok(None);
+                }
+                revisions.favorite = revisions.favorite.advance(None)?;
+                data.is_favorite = is_favorite;
+                Ok(Some(revisions.favorite))
+            },
+        )
     }
 
     /// Set or undo explicit completion without changing the last saved point
@@ -432,7 +544,19 @@ fn edit_record(
     book_id: &str,
     change: impl FnOnce(&mut ReadingData, &mut Revisions) -> io::Result<Revision>,
 ) -> io::Result<Commit> {
-    directory.edit(
+    edit_record_if_changed(directory, name, book_id, |data, revisions| {
+        change(data, revisions).map(Some)
+    })?
+    .ok_or_else(|| io::Error::other("reading edit did not commit"))
+}
+
+fn edit_record_if_changed(
+    directory: &RecordDirectory,
+    name: &str,
+    book_id: &str,
+    change: impl FnOnce(&mut ReadingData, &mut Revisions) -> io::Result<Option<Revision>>,
+) -> io::Result<Option<Commit>> {
+    directory.edit_if_changed(
         name,
         MAX_READING_BYTES,
         |current: Option<Record<ReadingData, Revisions>>| {
@@ -454,8 +578,7 @@ fn edit_record(
                     Revisions::default(),
                 ),
             };
-            let revision = change(&mut data, &mut revisions)?;
-            Ok((data, revisions, revision))
+            Ok(change(&mut data, &mut revisions)?.map(|revision| (data, revisions, revision)))
         },
     )
 }
@@ -514,4 +637,31 @@ fn check_position(book_id: &str, location: &Location) -> io::Result<()> {
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+
+    #[test]
+    fn reading_progress_does_not_round_in_progress_to_completion() {
+        let record = ReadingRecord::default();
+        for (basis_points, expected) in [
+            (0, None),
+            (20, Some(1)),
+            (4950, Some(50)),
+            (5000, Some(50)),
+            (9901, Some(99)),
+            (9949, Some(99)),
+            (9950, Some(100)),
+            (10_000, Some(100)),
+        ] {
+            let progress = BookProgress::try_from(basis_points).unwrap();
+            assert_eq!(
+                record.status(Some(progress)).whole_percent(),
+                expected,
+                "{basis_points} basis points"
+            );
+        }
+    }
 }

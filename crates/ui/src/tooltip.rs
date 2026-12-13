@@ -11,10 +11,10 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, BoxShadow, Div, FocusHandle,
-    InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
-    Role, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription,
-    Task, Window, canvas, div, point, prelude::FluentBuilder, px,
+    AnyElement, App, Bounds, BoxShadow, Div, FocusHandle, InteractiveElement, IntoElement,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Role, ScrollEvent, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, point,
+    prelude::FluentBuilder, px,
 };
 
 use crate::{
@@ -29,6 +29,9 @@ pub(crate) const KEYBOARD_DELAY: Duration = Duration::from_millis(250);
 /// How long the pointer may take to cross from a trigger to its tooltip
 /// before an abandoned tooltip closes (INT-014).
 pub(crate) const TRAVEL: Duration = Duration::from_millis(300);
+/// Allow a short move across the gutter to a neighboring control.
+const HANDOFF: Duration = Duration::from_millis(300);
+const NEARBY: Pixels = px(48.);
 /// The reference Emphasized motion role of a tooltip's entry.
 const ENTRY: Duration = crate::motion::EMPHASIZED;
 /// The widest a tooltip grows before its text wraps.
@@ -48,6 +51,7 @@ pub(crate) enum Place {
     Over,
     /// In the gap between them, on the way from one to the other.
     Crossing,
+    Nearby,
     Away,
 }
 
@@ -84,6 +88,11 @@ enum State<K> {
         trigger: K,
         input: Input,
         leaving: bool,
+        instant: bool,
+    },
+    /// Hidden, but keep the previous bounds briefly for a nearby handoff.
+    Recent {
+        trigger: K,
     },
 }
 
@@ -108,6 +117,7 @@ impl<K: Clone + PartialEq> Timing<K> {
                     trigger: shown,
                     input,
                     leaving,
+                    ..
                 },
                 true,
             ) if *shown == trigger => {
@@ -122,6 +132,15 @@ impl<K: Clone + PartialEq> Timing<K> {
                 },
                 true,
             ) if over_tooltip => None,
+            (State::Recent { trigger: previous }, true) if *previous != trigger => {
+                self.state = State::Shown {
+                    trigger,
+                    input: Input::Pointer,
+                    leaving: false,
+                    instant: true,
+                };
+                None
+            }
             (_, true) => self.wait(trigger, Input::Pointer),
             (
                 State::Waiting {
@@ -164,9 +183,13 @@ impl<K: Clone + PartialEq> Timing<K> {
     /// The pointer moved while a pointer tooltip is shown. Crossing the gap
     /// keeps it for at most [`TRAVEL`]; anywhere else it closes.
     pub fn pointer(&mut self, place: Place) -> Option<Timer> {
+        if matches!(self.state, State::Recent { .. }) && place == Place::Away {
+            self.dismiss();
+        }
         let State::Shown {
             input: Input::Pointer,
             leaving,
+            trigger,
             ..
         } = &mut self.state
         else {
@@ -184,6 +207,16 @@ impl<K: Clone + PartialEq> Timing<K> {
                 Some(Timer {
                     id: self.timer,
                     delay: TRAVEL,
+                })
+            }
+            Place::Nearby => {
+                self.state = State::Recent {
+                    trigger: trigger.clone(),
+                };
+                self.timer += 1;
+                Some(Timer {
+                    id: self.timer,
+                    delay: HANDOFF,
                 })
             }
             Place::Away => {
@@ -204,8 +237,9 @@ impl<K: Clone + PartialEq> Timing<K> {
                 trigger: trigger.clone(),
                 input: *input,
                 leaving: false,
+                instant: false,
             },
-            State::Shown { leaving: true, .. } => State::Idle,
+            State::Shown { leaving: true, .. } | State::Recent { .. } => State::Idle,
             state => state.clone(),
         };
     }
@@ -223,17 +257,23 @@ impl<K: Clone + PartialEq> Timing<K> {
         }
     }
 
-    /// The trigger whose tooltip is shown or waiting to open.
+    fn instant(&self) -> bool {
+        matches!(self.state, State::Shown { instant: true, .. })
+    }
+
+    /// The trigger whose bounds and input listeners we still need.
     pub fn target(&self) -> Option<&K> {
         match &self.state {
             State::Idle => None,
-            State::Waiting { trigger, .. } | State::Shown { trigger, .. } => Some(trigger),
+            State::Waiting { trigger, .. }
+            | State::Shown { trigger, .. }
+            | State::Recent { trigger } => Some(trigger),
         }
     }
 
     fn input(&self) -> Option<Input> {
         match &self.state {
-            State::Idle => None,
+            State::Idle | State::Recent { .. } => None,
             State::Waiting { input, .. } | State::Shown { input, .. } => Some(*input),
         }
     }
@@ -256,6 +296,7 @@ impl<K: Clone + PartialEq> Timing<K> {
 #[derive(Default)]
 pub(crate) struct Tooltips {
     timing: Timing<FocusHandle>,
+    entry: crate::motion::Entry,
     task: Option<Task<()>>,
     /// Dismisses the tooltip on any key, before key bindings can consume
     /// the key, as a text field's Escape would.
@@ -295,6 +336,7 @@ impl Tooltips {
 
     fn forget(&mut self) {
         self.timing.dismiss();
+        self.opened_in = None;
         self.task = None;
         self.trigger = None;
         self.tooltip = None;
@@ -307,9 +349,13 @@ impl Tooltips {
         if trigger.contains(&at) {
             return Place::Over;
         }
-        // Until the tooltip is first drawn, only its trigger counts.
+        let outside = if trigger.dilate(NEARBY).contains(&at) {
+            Place::Nearby
+        } else {
+            Place::Away
+        };
         let Some(tooltip) = self.tooltip else {
-            return Place::Away;
+            return outside;
         };
         if tooltip.contains(&at) {
             return Place::Over;
@@ -325,7 +371,7 @@ impl Tooltips {
         if (left..=right).contains(&at.x) && (top..=bottom).contains(&at.y) {
             Place::Crossing
         } else {
-            Place::Away
+            outside
         }
     }
 }
@@ -354,8 +400,9 @@ fn update(
         tooltips.task = None;
     }
     if tooltips.timing.target() != target.as_ref() {
-        // A new trigger measures itself in the next frame, before its delay
-        // ends, even if nothing else would draw one.
+        // A new trigger measures itself in the next frame, even if nothing
+        // else would draw one.
+        tooltips.opened_in = None;
         tooltips.trigger = None;
         tooltips.seen = tooltips.frame;
         redraw(drawing, window);
@@ -393,9 +440,10 @@ fn update(
     }
     if before != after {
         tooltips.tooltip = None;
-        tooltips.opened_in = after
-            .is_some()
-            .then(|| (window.viewport_size(), window.is_window_active()));
+        if after.is_some() {
+            tooltips.entry = crate::motion::Entry::start();
+            tooltips.opened_in = Some((window.viewport_size(), window.is_window_active()));
+        }
         redraw(drawing, window);
     }
 }
@@ -457,7 +505,11 @@ pub(crate) fn attach(
         let own = tooltips.timing.target() == Some(focus);
         // Built before the root counts this frame, the check lags by one
         // frame; the trigger's prepaint enforces retirement exactly.
-        if tooltips.retired(true) || (held && own) {
+        let resized = own
+            && tooltips.opened_in.is_some_and(|(size, active)| {
+                size != window.viewport_size() || (active && !window.is_window_active())
+            });
+        if tooltips.retired(true) || (own && held) || resized {
             tooltips.forget();
         }
     }
@@ -540,16 +592,16 @@ fn visible(owner: &Owner, focus: &FocusHandle, window: &Window) -> Option<Bounds
     if trigger != focus {
         return None;
     }
-    let resized = tooltips.opened_in.is_some_and(|(size, active)| {
-        size != window.viewport_size() || (active && !window.is_window_active())
-    });
     let current = match input {
         Input::Keyboard => focus.is_focused(window),
-        Input::Pointer => tooltips.place(window.mouse_position()) != Place::Away,
+        Input::Pointer => matches!(
+            tooltips.place(window.mouse_position()),
+            Place::Over | Place::Crossing
+        ),
     };
     // The trigger has not been measured yet: it will be in this frame.
     tooltips.trigger?;
-    if resized || !current {
+    if !current {
         // Closed as it is drawn, so nothing else needs this frame.
         tooltips.forget();
         return None;
@@ -580,7 +632,7 @@ fn listen(owner: &Owner, window: &mut Window) {
     });
     let moved = owner.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-        if phase.capture() {
+        if phase.capture() && moved.borrow().trigger.is_some() {
             let place = moved.borrow().place(event.position);
             update(&moved, false, window, cx, &mut |timing| {
                 timing.pointer(place)
@@ -642,14 +694,14 @@ fn tip(lines: Vec<SharedString>, owner: &Owner, theme: &Theme, window: &Window) 
             .left_0()
             .size_full(),
         );
-    if theme.animate {
-        tip.with_animation("entry", Animation::new(ENTRY), |tip, delta| {
-            tip.opacity(delta)
-        })
+    let owner = owner.borrow();
+    let shown = owner
+        .entry
+        .shown(ENTRY, theme.animate && !owner.timing.instant(), window);
+    tip.relative()
+        .top(px(-2. * (1. - shown)))
+        .opacity(shown)
         .into_any_element()
-    } else {
-        tip.into_any_element()
-    }
 }
 
 #[cfg(test)]
@@ -686,6 +738,37 @@ mod tests {
         // Focus leaving ends a keyboard tooltip.
         assert_eq!(timing.focus(3, false, true), None);
         assert_eq!(timing.shown(), None);
+    }
+
+    #[test]
+    fn only_a_recent_neighbor_skips_both_delay_and_animation() {
+        let mut timing = Timing::default();
+        timing.hover(1, true, false);
+        timing.elapsed(1);
+        assert!(!timing.instant());
+        assert_eq!(timing.pointer(Place::Nearby), timer(2, super::HANDOFF));
+        assert_eq!(timing.shown(), None);
+        assert_eq!(timing.hover(2, true, false), None);
+        timing.elapsed(2);
+        assert_eq!(timing.shown(), Some((&2, Input::Pointer)));
+        assert!(timing.instant());
+        timing.pointer(Place::Nearby);
+        timing.hover(3, true, false);
+        assert_eq!(timing.shown(), Some((&3, Input::Pointer)));
+        assert!(timing.instant());
+
+        timing.pointer(Place::Nearby);
+        timing.elapsed(4);
+        assert_eq!(timing.hover(4, true, false), timer(5, POINTER_DELAY));
+        timing.elapsed(5);
+        assert!(!timing.instant());
+        timing.pointer(Place::Nearby);
+        timing.pointer(Place::Away);
+        assert_eq!(timing.hover(5, true, false), timer(7, POINTER_DELAY));
+        timing.elapsed(7);
+        timing.pointer(Place::Nearby);
+        timing.dismiss();
+        assert_eq!(timing.hover(6, true, false), timer(9, POINTER_DELAY));
     }
 
     #[test]
