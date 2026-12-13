@@ -375,6 +375,8 @@ struct Item {
     title: Extent,
     detail: Extent,
     file: Extent,
+    /// Pointer hover on the stationary collection item, not its moving cover.
+    hovered: Rc<Cell<bool>>,
     /// The last frame that drew the book.
     drawn: u64,
 }
@@ -770,6 +772,7 @@ impl LibraryView {
             title: Extent::default(),
             detail: Extent::default(),
             file: Extent::default(),
+            hovered: Rc::default(),
             drawn: frame,
         });
         item.drawn = frame;

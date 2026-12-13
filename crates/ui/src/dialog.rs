@@ -365,7 +365,7 @@ fn surface(
             let keystroke = &event.keystroke;
             match keystroke.key.as_str() {
                 "escape" if !keystroke.modifiers.modified() => {
-                    modality.keyboard_input(window);
+                    // Dismissal restores focus without changing input modality.
                     if let Some(cancel) = &cancel {
                         cancel(window, cx);
                     }

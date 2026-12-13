@@ -3,7 +3,10 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{Div, FocusHandle, InteractiveElement, Pixels, Size, Stateful, Window, size};
+use gpui::{
+    Div, FocusHandle, InteractiveElement, MouseDownEvent, ParentElement, Pixels, Size, Stateful,
+    Styled, Window, canvas, size,
+};
 
 use crate::{loading, overlay, scroll, tooltip::Tooltips};
 
@@ -28,8 +31,6 @@ use crate::{loading, overlay, scroll, tooltip::Tooltips};
 pub struct FocusModality {
     pub(crate) presses: crate::motion::Presses,
     keyboard: Rc<Cell<bool>>,
-    /// Whether the indicator showed before the latest pointer press.
-    before_press: Rc<Cell<bool>>,
     tooltips: Rc<RefCell<Tooltips>>,
     overlays: overlay::Owner,
     reveals: scroll::Owner,
@@ -71,14 +72,30 @@ impl FocusModality {
                 cx.stop_propagation();
             }
         })
-        .capture_any_mouse_down(move |_, window, _| {
-            pointer.before_press.set(pointer.keyboard());
-            pointer.set(false, window);
-        })
+        // A popup or modal backdrop can occlude the root's hitbox. Observe
+        // pointer input at the window boundary, before any surface consumes
+        // it, without taking a hitbox or interfering with its own handler.
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    let pointer = pointer.clone();
+                    window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _| {
+                        if phase.capture() {
+                            pointer.set(false, window);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0(),
+        )
     }
 
     /// Records keyboard input that a handler other than Tab, Enter or Space
     /// consumed, such as a command shortcut, so focus it moves stays visible.
+    /// Dismissal (Escape) and programmatic focus restoration do not change
+    /// modality; a pointer-origin control must not acquire a keyboard ring.
     pub fn keyboard_input(&self, window: &mut Window) {
         self.set(true, window);
     }
@@ -92,12 +109,6 @@ impl FocusModality {
     /// input.
     pub(crate) fn keyboard(&self) -> bool {
         self.keyboard.get()
-    }
-
-    /// Undoes the latest pointer press's effect on the indicator, for a
-    /// press that does not move focus, such as one on a scrollbar.
-    pub(crate) fn ignore_press(&self, window: &mut Window) {
-        self.set(self.before_press.get(), window);
     }
 
     pub(crate) fn tooltips(&self) -> Rc<RefCell<Tooltips>> {

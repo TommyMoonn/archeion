@@ -190,7 +190,6 @@ pub fn popover(
             match event.keystroke.key.as_str() {
                 "escape" if !modifiers.modified() => {
                     cx.stop_propagation();
-                    modality.keyboard_input(window);
                     popup::close(&popup, true, window, cx);
                 }
                 "tab" if !modifiers.control && !modifiers.alt && !modifiers.platform => {

@@ -239,10 +239,7 @@ pub(crate) fn list_keys(
         cx.stop_propagation();
         let key = event.keystroke.key.as_str();
         match key {
-            "escape" => {
-                modality.keyboard_input(window);
-                close(&popup, true, window, cx);
-            }
+            "escape" => close(&popup, true, window, cx),
             "tab" => leave(&popup, event, &modality, window, cx),
             _ if event.keystroke.modifiers.modified() => {}
             _ => {

@@ -319,10 +319,7 @@ impl ArchiveManager {
                         keyboard.keyboard_input(window);
                         view.save_name(window, cx);
                     }
-                    TextInputEvent::Cancelled => {
-                        keyboard.keyboard_input(window);
-                        view.cancel_rename(window, cx);
-                    }
+                    TextInputEvent::Cancelled => view.cancel_rename(window, cx),
                     TextInputEvent::Changed => {
                         if let Some(renaming) = &mut view.renaming {
                             renaming.error = None;
@@ -339,10 +336,7 @@ impl ArchiveManager {
                     view.create(window, cx);
                 }
                 // Escape in the form returns to the list, as Back does.
-                TextInputEvent::Cancelled => {
-                    keyboard.keyboard_input(window);
-                    view.show_list(window, cx);
-                }
+                TextInputEvent::Cancelled => view.show_list(window, cx),
                 TextInputEvent::Changed => {
                     view.errors.name = None;
                     view.errors.form = None;

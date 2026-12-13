@@ -315,10 +315,7 @@ pub fn search_picker<T: Clone + PartialEq + 'static>(
                 return;
             }
             match key {
-                "escape" => {
-                    modality.keyboard_input(window);
-                    popup::close(&popup, true, window, cx);
-                }
+                "escape" => popup::close(&popup, true, window, cx),
                 // Space commits the focused option through its own
                 // activation, as Enter does, rather than typing.
                 "space" => {}
@@ -436,17 +433,13 @@ impl Search {
         let popup = popup.clone();
         let modality = modality.clone();
         // The field reports Escape and Enter only outside an IME composition,
-        // which keeps those keys. Its key bindings consume them before the
-        // window's modality tracking sees them, so focus they return to the
-        // trigger is recorded as keyboard focus here.
+        // which keeps those keys. Submission is keyboard activation;
+        // dismissal preserves the existing input modality.
         let events = cx.subscribe_in(
             &input,
             window,
             move |search: &mut Self, _, event, window, cx| match event {
-                TextInputEvent::Cancelled => {
-                    modality.keyboard_input(window);
-                    popup::close(&popup, true, window, cx);
-                }
+                TextInputEvent::Cancelled => popup::close(&popup, true, window, cx),
                 TextInputEvent::Submitted => {
                     modality.keyboard_input(window);
                     if let Some(submit) = search.submit.clone() {

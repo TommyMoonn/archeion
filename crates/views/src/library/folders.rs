@@ -787,6 +787,15 @@ fn folder_item(
             .border(ui::layout::BORDER)
             .border_color(card_line)
             .bg(card_fill)
+            .hover({
+                let fill = c.hover;
+                let line = c.line;
+                move |style| style.bg(fill).border_color(line)
+            })
+            .active({
+                let fill = c.pressed;
+                move |style| style.bg(fill)
+            })
             .child(
                 div()
                     .flex()
@@ -804,6 +813,14 @@ fn folder_item(
             .px(rems(10. / 16.))
             .border_b(ui::layout::BORDER)
             .border_color(c.line)
+            .hover({
+                let fill = c.hover;
+                move |style| style.bg(fill)
+            })
+            .active({
+                let fill = c.pressed;
+                move |style| style.bg(fill)
+            })
             .child(icon)
             .child(copy)
             .child(count_label)

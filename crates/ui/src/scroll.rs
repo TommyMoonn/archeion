@@ -308,7 +308,7 @@ fn scrollable(
     let sync = scroll.clone();
     let leave = (scroll.clone(), modality.reveals());
     let measured = scroll.clone();
-    let painted = (scroll.clone(), modality.clone());
+    let painted = scroll.clone();
     element
         .overflow_y_scroll()
         .track_scroll(&scroll.handle)
@@ -380,9 +380,8 @@ fn scrollable(
                     shown.then(|| (window.insert_hitbox(bar, HitboxBehavior::Normal), bar))
                 },
                 move |_, shown, window, _| {
-                    let (scroll, modality) = &painted;
                     if let Some((hitbox, bar)) = shown {
-                        paint(scroll, modality, hitbox, bar, [rest, active], window);
+                        paint(&painted, hitbox, bar, [rest, active], window);
                     }
                 },
             )
@@ -524,7 +523,6 @@ fn scroll_wheel(scroll: &Scroll, event: &ScrollEvent, window: &mut Window, cx: &
 /// it.
 fn paint(
     scroll: &Scroll,
-    modality: &FocusModality,
     bar_hitbox: Hitbox,
     bar: Bounds<Pixels>,
     [rest, active]: [gpui::Hsla; 2],
@@ -555,7 +553,6 @@ fn paint(
     }
 
     let pressed = scroll.clone();
-    let modality = modality.clone();
     let hitbox = bar_hitbox.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         // Every press starts without a drag, even when a drag ended where
@@ -571,7 +568,6 @@ fn paint(
         // selection or activation beneath it.
         cx.stop_propagation();
         window.prevent_default();
-        modality.ignore_press(window);
         pressed.bar.motion.set(None);
         let Some((top, length)) = geometry else {
             return;

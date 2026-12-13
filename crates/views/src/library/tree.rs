@@ -527,7 +527,7 @@ impl LibraryView {
             } else {
                 IconRole::Folder
             };
-            let indentation = depth.min(5) as f32 * 11.;
+            let indentation = 8. + depth.min(5) as f32 * 11.;
             let mut disclosure = div()
                 .debug_selector({
                     let path = folder.display_path.clone();

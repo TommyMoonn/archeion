@@ -421,6 +421,7 @@ impl LibraryView {
                         title: ui::Extent::default(),
                         detail: ui::Extent::default(),
                         file: ui::Extent::default(),
+                        hovered: Default::default(),
                         drawn: 0,
                     });
                 let title_style = TypeStyle {
@@ -960,9 +961,15 @@ impl LibraryView {
                 BookView::List => self.row(position, book, layout, window_width, theme, window, cx),
             }
         };
+        let hovered = self.items[&book.id].hovered.clone();
         let target = div()
             .id(SharedString::from(format!("book:{}", book.id.as_str())))
             .flex_none()
+            .on_hover(move |over, window, _| {
+                if hovered.replace(*over) != *over {
+                    window.refresh();
+                }
+            })
             .child(item);
         self.book_menu(
             target,
@@ -1024,6 +1031,9 @@ impl LibraryView {
     fn retain_items(&mut self, window: &Window) {
         let frame = self.item_frame;
         self.items.retain(|_, item| {
+            if item.drawn != frame {
+                item.hovered.set(false);
+            }
             item.drawn == frame
                 || item.focus.is_focused(window)
                 || item.menu.is_focused(window)
@@ -1100,6 +1110,23 @@ impl LibraryView {
         let (label, description) = self.identity(book);
         let width = layout.item.width;
         let cover_height = width * 1.5;
+        let hover = ui::tween(
+            SharedString::from(format!("book-cover-hover:{}", book.id.as_str())),
+            if item.hovered.get() && !selection_mode && !inspected {
+                1.
+            } else {
+                0.
+            },
+            ui::STANDARD,
+            theme.animate,
+            window,
+            cx,
+        );
+        let lift = if theme.animate {
+            px(hover)
+        } else {
+            Pixels::ZERO
+        };
         let available = book.presence == Presence::Available;
         let line = |pixels: f32, style: TypeStyle| style.size.to_pixels(rem) * pixels;
         let title = item.title.track(
@@ -1147,17 +1174,49 @@ impl LibraryView {
         })
         .child({
             let bounds = size(width, cover_height);
-            cover(
-                shown,
-                bounds,
-                self.modality.card_inset(&item.focus, theme, window, bounds),
-                ui::layout::radius::MENU,
-                reference(30., rem),
-                progress_percent(book),
-                inspected,
-                theme,
-            )
-            .debug_selector(move || format!("book-cover-{position}"))
+            // Reserve the original cover geometry: only the artwork moves,
+            // while the card, text, hit target and overlay controls stay put.
+            div()
+                .relative()
+                .flex_none()
+                .w(bounds.width)
+                .h(bounds.height)
+                .debug_selector(move || format!("book-cover-{position}"))
+                .child(
+                    cover(
+                        shown,
+                        bounds,
+                        self.modality.card_inset(&item.focus, theme, window, bounds),
+                        ui::layout::radius::MENU,
+                        reference(30., rem),
+                        progress_percent(book),
+                        inspected,
+                        theme,
+                    )
+                    .absolute()
+                    .left_0()
+                    .top(-lift)
+                    .rounded(ui::layout::radius::MENU)
+                    .when(hover > 0. && !c.contrast, |cover| {
+                        cover.shadow(vec![BoxShadow {
+                            color: c.text.opacity(0.18 * hover),
+                            offset: point(px(0.), px(1.)),
+                            blur_radius: px(8.),
+                            spread_radius: Pixels::ZERO,
+                            inset: false,
+                        }])
+                    })
+                    .when(hover > 0. && c.contrast, |cover| {
+                        cover.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(ui::layout::radius::MENU)
+                                .border(ui::layout::BORDER)
+                                .border_color(c.text),
+                        )
+                    }),
+                )
         })
         .when(selection_mode, |card| {
             card.child(

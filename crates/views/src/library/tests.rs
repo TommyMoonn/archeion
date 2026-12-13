@@ -1562,6 +1562,9 @@ fn items_keep_one_geometry_whatever_their_content_or_selection(cx: &mut TestAppC
                 .iter()
                 .all(|item| item.size.width == before[0].size.width)
         );
+        input.simulate_mouse_move(before[0].center(), None, gpui::Modifiers::none());
+        input.run_until_parked();
+        assert_eq!(items(&mut input), before, "hover: {presentation:?}");
         let first_id = input.update(|_, cx| {
             let books = view.read(cx).shown_books().unwrap();
             books.index.books()[books.result.books[0]].id.clone()
@@ -2934,6 +2937,12 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
         ("book-1", "book-0")
     };
     let before = bounds(&mut input, first);
+    let origin = input.update(|_, cx| {
+        let library = view.read(cx);
+        let books = library.shown_books().unwrap();
+        let id = &books.index.books()[books.result.books[first_position]].id;
+        library.items[id].focus.clone()
+    });
     click(&mut input, first);
     assert_eq!(bounds(&mut input, first), before);
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
@@ -2942,8 +2951,30 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
     assert!(tree.contains("first.epub"));
     crate::tests::press(&mut input, "escape");
     assert!(input.debug_bounds("book-details").is_none());
+    input.update(|window, cx| {
+        assert!(origin.is_focused(window));
+        assert!(!view.read(cx).modality.indicates(&origin, window));
+    });
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
     assert_eq!(tree.matches("\"selected\": true").count(), 0, "{tree}");
+    // Keyboard activation from the restored item must still work, and its
+    // focus indicator must return after the keyboard-opened drawer closes.
+    crate::tests::press(&mut input, "enter");
+    assert!(input.debug_bounds("book-details").is_some());
+    crate::tests::press(&mut input, "escape");
+    input.update(|window, cx| {
+        assert!(origin.is_focused(window));
+        assert!(view.read(cx).modality.indicates(&origin, window));
+    });
+    // A pointer click inside the occluding drawer also switches modality.
+    // Closing it by mouse must not leave the restored card ring visible.
+    crate::tests::press(&mut input, "enter");
+    click(&mut input, "drawer-close");
+    assert!(input.debug_bounds("book-details").is_none());
+    input.update(|window, cx| {
+        assert!(origin.is_focused(window));
+        assert!(!view.read(cx).modality.indicates(&origin, window));
+    });
     click(&mut input, second);
     let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
     assert_eq!(tree.matches("\"selected\": true").count(), 1, "{tree}");
@@ -3358,6 +3389,13 @@ fn filters_narrow_results_count_and_selection_together(cx: &mut TestAppContext) 
     present_filters(window, &mut input, completed);
     crate::tests::press(&mut input, "escape");
     assert!(input.debug_bounds("filter-series").is_none());
+    let view = library_view(window, &mut input);
+    input.update(|window, cx| {
+        let library = view.read(cx);
+        let trigger = &library.filter_focus.trigger;
+        assert!(trigger.is_focused(window));
+        assert!(!library.modality.indicates(trigger, window));
+    });
 
     // The controls row keeps its place; tokens follow below it.
     assert_eq!(bounds(&mut input, "library-sort"), sort);
@@ -3371,7 +3409,6 @@ fn filters_narrow_results_count_and_selection_together(cx: &mut TestAppContext) 
 
     // Select-all covers the filtered result, and clearing filters keeps the
     // selected identities.
-    let view = library_view(window, &mut input);
     click(&mut input, "select-books");
     click(&mut input, "selection-all");
     assert_eq!(input.update(|_, cx| view.read(cx).selected.len()), 1);
