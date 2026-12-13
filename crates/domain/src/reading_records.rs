@@ -73,6 +73,15 @@ pub enum ReadingStatus {
 }
 
 impl ReadingStatus {
+    /// Whole-percent presentation, without rounding an in-progress book to completion.
+    pub fn whole_percent(self) -> Option<u16> {
+        match self {
+            Self::Unread | Self::InProgress(BookProgress(0)) => None,
+            Self::InProgress(progress) => Some(((progress.basis_points() + 50) / 100).clamp(1, 99)),
+            Self::Completed => Some(100),
+        }
+    }
+
     pub fn displayed_progress(self) -> Option<BookProgress> {
         match self {
             Self::Unread => None,
@@ -370,6 +379,29 @@ impl ReadingRecords {
         })
     }
 
+    /// Change membership only if the current durable value differs. The check
+    /// and edit share the record lock, so a concurrent writer cannot turn an
+    /// already-satisfied request into a reported new commit.
+    pub fn set_favorite_if_changed(
+        &self,
+        book_id: &str,
+        is_favorite: bool,
+    ) -> io::Result<Option<Commit>> {
+        edit_record_if_changed(
+            &self.directory,
+            &record_name(book_id)?,
+            book_id,
+            |data, revisions| {
+                if data.is_favorite == is_favorite {
+                    return Ok(None);
+                }
+                revisions.favorite = revisions.favorite.advance(None)?;
+                data.is_favorite = is_favorite;
+                Ok(Some(revisions.favorite))
+            },
+        )
+    }
+
     /// Set or undo explicit completion without changing the last saved point
     /// or measurement. The edit is accepted when it publishes under the lock.
     pub fn set_manual_completion(&self, book_id: &str, completed: bool) -> io::Result<Commit> {
@@ -512,7 +544,19 @@ fn edit_record(
     book_id: &str,
     change: impl FnOnce(&mut ReadingData, &mut Revisions) -> io::Result<Revision>,
 ) -> io::Result<Commit> {
-    directory.edit(
+    edit_record_if_changed(directory, name, book_id, |data, revisions| {
+        change(data, revisions).map(Some)
+    })?
+    .ok_or_else(|| io::Error::other("reading edit did not commit"))
+}
+
+fn edit_record_if_changed(
+    directory: &RecordDirectory,
+    name: &str,
+    book_id: &str,
+    change: impl FnOnce(&mut ReadingData, &mut Revisions) -> io::Result<Option<Revision>>,
+) -> io::Result<Option<Commit>> {
+    directory.edit_if_changed(
         name,
         MAX_READING_BYTES,
         |current: Option<Record<ReadingData, Revisions>>| {
@@ -534,8 +578,7 @@ fn edit_record(
                     Revisions::default(),
                 ),
             };
-            let revision = change(&mut data, &mut revisions)?;
-            Ok((data, revisions, revision))
+            Ok(change(&mut data, &mut revisions)?.map(|revision| (data, revisions, revision)))
         },
     )
 }
@@ -594,4 +637,31 @@ fn check_position(book_id: &str, location: &Location) -> io::Result<()> {
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+
+    #[test]
+    fn reading_progress_does_not_round_in_progress_to_completion() {
+        let record = ReadingRecord::default();
+        for (basis_points, expected) in [
+            (0, None),
+            (20, Some(1)),
+            (4950, Some(50)),
+            (5000, Some(50)),
+            (9901, Some(99)),
+            (9949, Some(99)),
+            (9950, Some(100)),
+            (10_000, Some(100)),
+        ] {
+            let progress = BookProgress::try_from(basis_points).unwrap();
+            assert_eq!(
+                record.status(Some(progress)).whole_percent(),
+                expected,
+                "{basis_points} basis points"
+            );
+        }
+    }
 }

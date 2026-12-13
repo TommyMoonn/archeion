@@ -1848,11 +1848,25 @@ fn bulk_favorites_retry_only_failed_records_and_include_missing_books(cx: &mut T
         "present.epub",
         Some("other-publication.epub"),
     );
+    add(&archive.root, "already.epub", Some("series-moon.epub"));
     reconcile(&archive.root);
     fs::remove_file(archive.root.join("gone.epub")).unwrap();
     let snapshot = reconcile(&archive.root);
     let missing = snapshot.absent[0].book.id.clone();
-    let present = snapshot.present[0].id.clone();
+    let identity = |path: &str| {
+        snapshot
+            .scan
+            .books
+            .iter()
+            .zip(&snapshot.present)
+            .find(|(book, _)| book.path == Path::new(path))
+            .unwrap()
+            .1
+            .id
+            .clone()
+    };
+    let present = identity("present.epub");
+    let already = identity("already.epub");
     let records = ReadingRecords::open(&archive.root).unwrap();
     records.set_favorite(present.as_str(), false).unwrap();
     let record = fs::read_dir(archive.root.join(".archeion-native/records"))
@@ -1867,6 +1881,7 @@ fn bulk_favorites_retry_only_failed_records_and_include_missing_books(cx: &mut T
         .unwrap();
     let original = fs::read(&record).unwrap();
     fs::write(&record, b"damaged").unwrap();
+    records.set_favorite(already.as_str(), true).unwrap();
     let (window, mut input) =
         presented_library(cx, Some((archive, Library::Ready(snapshot))), grid());
     input.run_until_parked();
@@ -1874,19 +1889,23 @@ fn bulk_favorites_retry_only_failed_records_and_include_missing_books(cx: &mut T
     click(&mut input, "selection-all");
     click(&mut input, "add-favorites");
     assert_eq!(selected_titles(window, &mut input), ["Replacement"]);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("1 saved · 1 failed · 1 skipped"), "{tree}");
     assert!(records.read(missing.as_str()).unwrap().unwrap().is_favorite);
     assert_eq!(fs::read(&record).unwrap(), b"damaged");
     fs::write(record, original).unwrap();
     click(&mut input, "add-favorites");
     assert!(input.debug_bounds("select-books").is_some());
     click(&mut input, "nav-favorites");
-    assert_eq!(titles_shown(window, &mut input).len(), 2);
+    assert_eq!(titles_shown(window, &mut input).len(), 3);
     click(&mut input, "select-books");
     click(&mut input, "selection-all");
+    click(&mut input, "add-favorites");
+    assert_eq!(selected_titles(window, &mut input).len(), 3);
     click(&mut input, "selection-more");
     crate::tests::press(&mut input, "home enter");
     assert_eq!(shown(window, &mut input), Some(0));
-    for id in [missing, present] {
+    for id in [missing, present, already] {
         assert!(!records.read(id.as_str()).unwrap().unwrap().is_favorite);
     }
 }
@@ -2399,6 +2418,39 @@ fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut
         .unwrap();
     input.run_until_parked();
     assert!(input.debug_bounds("continue-reading").is_some());
+
+    // The pinned panel's idle preview is independent of the header preference.
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_presentation(
+                Presentation {
+                    details_pinned: true,
+                    show_continue_reading: false,
+                    ..grid()
+                },
+                cx,
+            )
+        })
+        .unwrap();
+    input.simulate_resize(size(px(1440.), px(800.)));
+    input.run_until_parked();
+    assert!(input.debug_bounds("continue-reading").is_none());
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Last read"), "{tree}");
+    assert!(tree.contains("34% read"), "{tree}");
+    click(&mut input, "details-preview-inspect");
+    assert!(input.debug_bounds("details-completion").is_some());
+    click(&mut input, "select-books");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("No books selected"), "{tree}");
+    assert!(input.debug_bounds("details-completion").is_none());
+    click(&mut input, "selection-all");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Reading · 34%"), "{tree}");
+    assert!(input.debug_bounds("details-completion").is_some());
+    click(&mut input, "selection-done");
+    assert!(input.debug_bounds("details-preview-inspect").is_some());
+
     records.clear_progress(id.as_str()).unwrap();
     let next = reconcile(&archive.root);
     window
@@ -2413,6 +2465,7 @@ fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut
         .unwrap();
     input.run_until_parked();
     assert!(input.debug_bounds("continue-reading").is_none());
+    assert!(input.debug_bounds("details-preview-inspect").is_none());
     assert_count(&mut input, "1 book shown");
 }
 
@@ -2991,6 +3044,36 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
     assert!(tree.contains("Unread"));
     assert!(!tree.contains("Reading · 34%"));
     crate::tests::press(&mut input, "escape");
+    window
+        .update(&mut input, |host, _, cx| {
+            host.set_presentation(
+                Presentation {
+                    details_pinned: true,
+                    ..grid()
+                },
+                cx,
+            )
+        })
+        .unwrap();
+    input.simulate_resize(size(px(1440.), px(800.)));
+    input.run_until_parked();
+    click(&mut input, "select-books");
+    click(&mut input, "selection-all");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("2 books selected"), "{tree}");
+    assert!(input.debug_bounds("details-completion").is_none());
+    click(&mut input, second);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Reading · 34%"), "{tree}");
+    assert!(tree.contains("first.epub"), "{tree}");
+    assert_eq!(selected_titles(window, &mut input), ["Original"]);
+    click(&mut input, "selection-done");
+    assert!(input.debug_bounds("details-preview-inspect").is_some());
+    window
+        .update(&mut input, |host, _, cx| host.set_presentation(grid(), cx))
+        .unwrap();
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.run_until_parked();
     fs::remove_file(archive.root.join("second.epub")).unwrap();
     window
         .update(&mut input, |host, window, cx| {

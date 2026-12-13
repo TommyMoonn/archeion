@@ -407,6 +407,47 @@ fn reading_status_uses_measured_progress_and_independent_manual_completion() {
 }
 
 #[test]
+fn favorite_intent_does_not_commit_an_already_satisfied_record() {
+    let fixture = tempdir().unwrap();
+    let store = ReadingRecords::open(fixture.path()).unwrap();
+    let book = "book";
+    assert!(
+        store
+            .set_favorite_if_changed(book, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read(book).unwrap().is_none());
+    assert!(store.set_favorite_if_changed(book, true).unwrap().is_some());
+    let path = reading_file(fixture.path());
+    let favorite_bytes = fs::read(&path).unwrap();
+    let reopened = ReadingRecords::open(fixture.path()).unwrap();
+    assert!(reopened.read(book).unwrap().unwrap().is_favorite);
+    assert!(
+        reopened
+            .set_favorite_if_changed(book, true)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(fs::read(&path).unwrap(), favorite_bytes);
+    assert!(
+        store
+            .set_favorite_if_changed(book, false)
+            .unwrap()
+            .is_some()
+    );
+    let removed_bytes = fs::read(&path).unwrap();
+    assert!(
+        reopened
+            .set_favorite_if_changed(book, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!reopened.read(book).unwrap().unwrap().is_favorite);
+    assert_eq!(fs::read(path).unwrap(), removed_bytes);
+}
+
+#[test]
 fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() {
     const ROOT: &str = "ARCHEION_TEST_EXPLICIT_READING_ROOT";
     const ACTION: &str = "ARCHEION_TEST_EXPLICIT_READING_ACTION";
@@ -479,6 +520,10 @@ fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() 
     assert_eq!(complete.position.as_ref(), Some(original.location()));
     assert_eq!(complete.progress, Some(progress));
     assert_eq!(complete.status(complete.progress), ReadingStatus::Completed);
+    assert_eq!(
+        complete.status(complete.progress).whole_percent(),
+        Some(100)
+    );
 
     let queued = reader.accept_position(&later, Some(full_progress)).unwrap();
     reopened.set_manual_completion(BOOK, false).unwrap();
@@ -489,6 +534,8 @@ fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() 
         undone.status(undone.progress),
         ReadingStatus::InProgress(progress)
     );
+
+    assert_eq!(undone.status(undone.progress).whole_percent(), Some(99));
 
     reopened.set_manual_completion(BOOK, true).unwrap();
     let current = reader.accept_position(&later, Some(full_progress)).unwrap();
@@ -519,6 +566,7 @@ fn explicit_reading_edits_survive_process_exit_and_supersede_queued_positions() 
     assert!(cleared.position.is_none());
     assert!(cleared.progress.is_none());
     assert_eq!(cleared.status(None), ReadingStatus::Unread);
+    assert_eq!(cleared.status(None).whole_percent(), None);
     assert_eq!(cleared.last_opened_at_ms, Some(42));
     assert_eq!(cleared.layout, BookLayout::Publisher);
     assert!(restarted.read("another book").unwrap().unwrap().is_favorite);

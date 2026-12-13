@@ -1,6 +1,9 @@
 //! The selected book's details. Catalog facts are already inspected by the
 //! accepted snapshot, including the accepted reading projection.
-use std::{rc::Rc, sync::Arc};
+use std::{
+    rc::Rc,
+    sync::{Arc, atomic::Ordering},
+};
 
 use domain::{
     book_catalog::BookId,
@@ -8,9 +11,9 @@ use domain::{
     reading_records::ReadingStatus,
 };
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role, StatefulInteractiveElement, Styled,
-    Window, canvas, div, px, rems, size,
+    AnyElement, App, AppContext, Context, Div, FocusHandle, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role,
+    StatefulInteractiveElement, Styled, Window, canvas, div, px, rems, size,
 };
 use ui::{Availability, ButtonVariant, Control, IconRole, Theme, TypeRole, Typography};
 
@@ -41,6 +44,7 @@ struct Resize {
     pending: bool,
 }
 
+#[derive(Clone)]
 struct Focus {
     panel: FocusHandle,
     close: FocusHandle,
@@ -52,6 +56,9 @@ struct Focus {
     completion: FocusHandle,
     read: FocusHandle,
     rescan: FocusHandle,
+    preview_read: FocusHandle,
+    preview_inspect: FocusHandle,
+    preview_items: [FocusHandle; 3],
 }
 
 impl LibraryView {
@@ -105,6 +112,9 @@ impl LibraryView {
             completion: cx.focus_handle().tab_stop(true),
             read: cx.focus_handle(),
             rescan: cx.focus_handle().tab_stop(true),
+            preview_read: cx.focus_handle(),
+            preview_inspect: cx.focus_handle().tab_stop(true),
+            preview_items: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         });
     }
 
@@ -232,6 +242,65 @@ impl LibraryView {
         .into_any_element()
     }
 
+    pub(super) fn clear_details_inspection(&mut self) {
+        self.details.selected = None;
+        self.details.index = None;
+        self.details.at = None;
+        self.details.origin = None;
+        self.details.drag = None;
+        self.details.closing = false;
+        self.details.scroll.scroll_to(px(0.));
+    }
+
+    /// The pinned idle panel uses the same accepted archive-wide projection as
+    /// Continue Reading, independent of the header preview preference/search.
+    pub(super) fn request_details_preview(&self, cx: &mut Context<Self>) {
+        if !self.presentation.details_pinned {
+            return;
+        }
+        let Some(presented) = &self.presented else {
+            return;
+        };
+        let Library::Ready(snapshot) = &presented.library else {
+            return;
+        };
+        let index = presented.index.clone();
+        if index.continuation.get().is_some()
+            || index.details_preview_requested.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let snapshot = snapshot.clone();
+        let root = presented.archive.root.clone();
+        let work = cx.background_spawn(async move {
+            let books = index.books.get_or_init(|| {
+                Arc::new(BookIndex::read_snapshot(&snapshot, &root, &index.retired))
+            });
+            if !index.retired.load(Ordering::Acquire) {
+                index.continuation.get_or_init(|| {
+                    books
+                        .cached_continuation()
+                        .map(Arc::<[domain::book_query::ContinueBook]>::from)
+                        .map_err(Arc::new)
+                });
+            }
+            index
+        });
+        cx.spawn(async move |view, cx| {
+            let index = work.await;
+            let _ = view.update(cx, |view, cx| {
+                if view
+                    .presented
+                    .as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(&p.index, &index))
+                {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn set_details_book(&mut self, index: Arc<BookIndex>, at: Option<usize>) {
         self.details.index = Some(index);
         self.details.at = at;
@@ -240,6 +309,17 @@ impl LibraryView {
     /// Resolve selection against a replacement index exactly once. While a
     /// replacement is preparing, old identity and reading data stay hidden.
     fn sync_details(&mut self) {
+        if self.selected.mode {
+            let selected = if self.presentation.details_pinned && self.selected.len() == 1 {
+                self.selected.ids.iter().next().cloned()
+            } else {
+                None
+            };
+            if selected != self.details.selected {
+                self.clear_details_inspection();
+                self.details.selected = selected;
+            }
+        }
         let Some(id) = self.details.selected.clone() else {
             return;
         };
@@ -265,6 +345,284 @@ impl LibraryView {
         } else if self.details.index.take().is_some() {
             self.details.at = None;
         }
+    }
+
+    fn idle_details(
+        &mut self,
+        panel_width: Pixels,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let index = self.presented.as_ref()?.index.clone();
+        let (Some(books), Some(entries)) = (index.books.get(), index.continuation.get()) else {
+            if matches!(self.presented.as_ref()?.library, Library::Ready(_)) {
+                return Some(
+                    ui::loading(
+                        div().id("details-preview-pending").min_h(rems(160. / 16.)),
+                        &self.details.focus.as_ref()?.reading,
+                        true,
+                        "Book details",
+                        theme,
+                        &self.modality,
+                    )
+                    .into_any_element(),
+                );
+            }
+            return None;
+        };
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(_) => {
+                return Some(
+                    div()
+                        .id("details-preview-error")
+                        .text_color(theme.colors.muted)
+                        .child(gpui::text!("Reading information could not be loaded."))
+                        .into_any_element(),
+                );
+            }
+        };
+        let (first, rest) = entries.split_first()?;
+        let rest = &rest[..rest.len().min(3)];
+        let book = &books.books()[first.at];
+        let progress = super::collection::progress_percent(book)?;
+        let focus = self.details.focus.as_ref()?.clone();
+        let width = rems(164. / 16.)
+            .to_pixels(window.rem_size())
+            .min((panel_width - rems(60. / 16.).to_pixels(window.rem_size())).max(px(1.)));
+        let picture = cover(
+            self.covers.show(book),
+            size(width, width * 1.5),
+            gpui::Size::default(),
+            ui::layout::radius::MENU,
+            px(30.),
+            None,
+            None,
+            theme,
+        );
+        let mut body = div()
+            .id("details-last-read")
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap(rems(14. / 16.))
+            .child(div().flex().justify_center().child(picture))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .text_center()
+                    .gap(rems(5. / 16.))
+                    .child(
+                        div()
+                            .id("details-preview-title")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .typography(TypeRole::SectionTitle.style(), theme)
+                            .text_color(theme.colors.text_strong)
+                            .aria_label(book.title.clone())
+                            .child(gpui::text!(book.title.clone())),
+                    )
+                    .children(book.author.clone().map(|author| {
+                        div()
+                            .text_color(theme.colors.muted)
+                            .child(gpui::text!(author))
+                    }))
+                    .child(
+                        div()
+                            .text_color(theme.colors.muted)
+                            .child(gpui::text!(format!("Last read · {progress}% read"))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rems(8. / 16.))
+                    .child(
+                        ui::icon_label_button(
+                            Control {
+                                id: "details-preview-read",
+                                label: "Continue reading".into(),
+                                description: None,
+                                focus: &focus.preview_read,
+                                availability: Availability::Unavailable(
+                                    "Reading is not available in the native Library yet.",
+                                ),
+                            },
+                            ButtonVariant::Primary,
+                            IconRole::Book,
+                            theme,
+                            &self.modality,
+                            window,
+                            |_, _| {},
+                        )
+                        .w_full(),
+                    )
+                    .child(
+                        ui::icon_label_button(
+                            Control {
+                                id: "details-preview-inspect",
+                                label: "View book details".into(),
+                                description: None,
+                                focus: &focus.preview_inspect,
+                                availability: Availability::Available,
+                            },
+                            ButtonVariant::Secondary,
+                            IconRole::Info,
+                            theme,
+                            &self.modality,
+                            window,
+                            Self::details_action(book.id.clone(), cx),
+                        )
+                        .w_full()
+                        .debug_selector(|| "details-preview-inspect".into()),
+                    ),
+            );
+        if let Some(description) = book
+            .metadata
+            .description
+            .as_ref()
+            .filter(|text| !text.trim().is_empty())
+        {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rems(8. / 16.))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(gpui::text!("Description")),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.colors.muted)
+                            .child(gpui::text!(description.clone())),
+                    ),
+            );
+        }
+        if let Some(date) = book.facts.last_opened_at_ms.and_then(local_date) {
+            body = body.child(
+                div()
+                    .text_center()
+                    .text_color(theme.colors.muted)
+                    .child(gpui::text!(format!("Last opened {date}"))),
+            );
+        }
+        if !rest.is_empty() {
+            let mut list = div()
+                .id("details-also-in-progress")
+                .role(Role::Group)
+                .aria_label("Also in progress")
+                .flex()
+                .flex_col()
+                .gap(rems(8. / 16.))
+                .child(
+                    div()
+                        .id("details-also-heading")
+                        .role(Role::Heading)
+                        .aria_level(3)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(gpui::text!("Also in progress")),
+                );
+            for (entry, focus) in rest.iter().zip(&focus.preview_items) {
+                let book = &books.books()[entry.at];
+                let Some(percent) = super::collection::progress_percent(book) else {
+                    continue;
+                };
+                let bounds = size(
+                    rems(42. / 16.).to_pixels(window.rem_size()),
+                    rems(63. / 16.).to_pixels(window.rem_size()),
+                );
+                let picture = cover(
+                    self.covers.show(book),
+                    bounds,
+                    gpui::Size::default(),
+                    ui::layout::radius::SMALL,
+                    px(16.),
+                    None,
+                    None,
+                    theme,
+                );
+                let card = ui::collection_activation(
+                    ui::collection_item(
+                        Control {
+                            id: "details-preview-book",
+                            label: book.title.clone().into(),
+                            description: None,
+                            focus,
+                            availability: Availability::Available,
+                        },
+                        Some(format!("Reading progress {percent} percent").into()),
+                        false,
+                        Vec::new(),
+                        rems(6. / 16.).to_pixels(window.rem_size()),
+                        theme,
+                        &self.modality,
+                        window,
+                    ),
+                    focus,
+                    &self.modality,
+                    Self::details_action(book.id.clone(), cx),
+                )
+                .flex()
+                .items_center()
+                .gap(rems(10. / 16.))
+                .p(rems(8. / 16.))
+                .w_full()
+                .rounded(ui::layout::radius::CONTROL)
+                .border(ui::layout::BORDER)
+                .border_color(theme.colors.divider)
+                .bg(theme.colors.tinted_surface(0.46))
+                .child(picture)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(rems(3. / 16.))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(book.title.clone()),
+                        )
+                        .children(book.author.clone().map(|author| {
+                            div()
+                                .truncate()
+                                .text_color(theme.colors.muted)
+                                .child(gpui::text!(author))
+                        }))
+                        .child(
+                            div()
+                                .text_color(theme.colors.accent)
+                                .child(format!("{percent}%")),
+                        ),
+                );
+                list = list.child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "details-resume:{}",
+                            book.id.as_str()
+                        )))
+                        .child(card),
+                );
+            }
+            body = body.child(list);
+        }
+        Some(
+            body.child(
+                div()
+                    .text_center()
+                    .text_color(theme.colors.muted)
+                    .child(gpui::text!("Select another book to view its details.")),
+            )
+            .into_any_element(),
+        )
     }
 
     pub(super) fn render_details(
@@ -302,57 +660,65 @@ impl LibraryView {
             return None;
         }
         self.ensure_details_focus(cx);
-        let focus = self.details.focus.as_ref()?;
-        let book = self
-            .details
-            .index
+        let focus = self.details.focus.as_ref()?.clone();
+        let details_index = self.details.index.clone();
+        let book = details_index
             .as_ref()
             .zip(self.details.at)
             .map(|(index, at)| &index.books()[at]);
-        let body = if self.selected.mode || self.details.selected.is_none() {
-            let (heading, description) = if self.selected.mode {
-                (
-                    if self.selected.len() == 1 {
-                        "1 book selected".to_owned()
-                    } else {
-                        format!("{} books selected", self.selected.len())
-                    },
-                    "Use the selection bar to manage your selection.",
-                )
+        let body = if (self.selected.mode && self.selected.len() != 1)
+            || self.details.selected.is_none()
+        {
+            if docked
+                && !self.selected.mode
+                && let Some(preview) = self.idle_details(panel_width, theme, window, cx)
+            {
+                preview
             } else {
-                (
-                    "Book details".to_owned(),
-                    if self
-                        .presented
-                        .as_ref()
-                        .and_then(|p| p.index.books.get())
-                        .is_some_and(|index| index.books().is_empty())
-                    {
-                        "Book details appear here after you add and select a book."
-                    } else {
-                        "Select a book to see its description, reading progress, and metadata."
-                    },
-                )
-            };
-            div()
-                .id("details-empty")
-                .flex()
-                .flex_col()
-                .items_center()
-                .text_center()
-                .gap(rems(8. / 16.))
-                .pt(rems(54. / 16.))
-                .child(
-                    div()
-                        .typography(TypeRole::DialogTitle.style(), theme)
-                        .child(gpui::text!(heading)),
-                )
-                .child(
-                    div()
-                        .text_color(theme.colors.muted)
-                        .child(gpui::text!(description)),
-                )
-                .into_any_element()
+                let (heading, description) = if self.selected.mode {
+                    (
+                        if self.selected.len() == 0 {
+                            "No books selected".to_owned()
+                        } else {
+                            format!("{} books selected", self.selected.len())
+                        },
+                        "Use the selection bar to manage your selection.",
+                    )
+                } else {
+                    (
+                        "Book details".to_owned(),
+                        if self
+                            .presented
+                            .as_ref()
+                            .and_then(|p| p.index.books.get())
+                            .is_some_and(|index| index.books().is_empty())
+                        {
+                            "Book details appear here after you add and select a book."
+                        } else {
+                            "Select a book to see its description, reading progress, and metadata."
+                        },
+                    )
+                };
+                div()
+                    .id("details-empty")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_center()
+                    .gap(rems(8. / 16.))
+                    .pt(rems(54. / 16.))
+                    .child(
+                        div()
+                            .typography(TypeRole::DialogTitle.style(), theme)
+                            .child(gpui::text!(heading)),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.colors.muted)
+                            .child(gpui::text!(description)),
+                    )
+                    .into_any_element()
+            }
         } else if let Some(book) = book {
             let shown = self.covers.show(book);
             let reading = book.facts;
@@ -378,10 +744,11 @@ impl LibraryView {
                 match reading.status {
                     ReadingStatus::Unread => "Unread".to_owned(),
                     ReadingStatus::Completed => "Completed · 100%".to_owned(),
-                    ReadingStatus::InProgress(progress) => format!(
-                        "Reading · {}%",
-                        ((progress.basis_points() + 50) / 100).clamp(1, 99)
-                    ),
+                    ReadingStatus::InProgress(_) => super::collection::progress_percent(book)
+                        .map_or_else(
+                            || "Reading".to_owned(),
+                            |percent| format!("Reading · {percent}%"),
+                        ),
                 }
             };
             let reading_region = div()
@@ -423,7 +790,7 @@ impl LibraryView {
                         theme,
                         &self.modality,
                         window,
-                        self.reading_action(book.id.clone(), ReadingAction::Reset, cx),
+                        self.reading_action_for(book.id.clone(), ReadingAction::Reset, true, cx),
                     )
                     .size(ui::ControlSize::Compact.height())
                     .min_h(ui::ControlSize::Compact.height())
@@ -526,7 +893,7 @@ impl LibraryView {
                                 theme,
                                 &self.modality,
                                 window,
-                                self.reading_action(book.id.clone(), action, cx),
+                                self.reading_action_for(book.id.clone(), action, true, cx),
                             )
                             .w_full()
                             .debug_selector(|| "details-completion".into())
@@ -645,7 +1012,8 @@ impl LibraryView {
                 let _ = pin_view.update(cx, |view, cx| {
                     view.cancel_details_resize(cx);
                     view.presentation.details_pinned = !pinned;
-                    if pinned && view.details.selected.is_none() {
+                    view.request_details_preview(cx);
+                    if pinned && (view.details.selected.is_none() || view.selected.mode) {
                         window.focus(&view.focus.owner, cx);
                     }
                     let save = view.actions.pin_details;
@@ -657,7 +1025,7 @@ impl LibraryView {
         .aria_toggled(gpui::Toggled::from(pinned))
         .debug_selector(|| "pin-details".into());
         let favorite = book
-            .filter(|_| !self.selected.mode && !self.details.closing)
+            .filter(|_| !self.details.closing && (!self.selected.mode || self.selected.len() == 1))
             .map(|book| {
                 self.favorite_button(
                     ui::FavoritePlacement::Details,

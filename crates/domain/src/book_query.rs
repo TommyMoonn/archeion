@@ -517,7 +517,10 @@ impl BookIndex {
             .enumerate()
             .filter_map(|(at, book)| match book.facts.status {
                 ReadingStatus::InProgress(progress)
-                    if book.presence == Presence::Available && book.facts.has_current_position =>
+                    if book.presence == Presence::Available
+                        && book.facts.reading_ready
+                        && book.facts.status_known
+                        && book.facts.has_current_position =>
                 {
                     Some(ContinueBook { at, progress })
                 }

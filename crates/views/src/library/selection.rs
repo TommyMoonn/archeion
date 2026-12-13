@@ -1,10 +1,14 @@
 //! Selection belongs to the accepted archive, not to drawn rows or a query.
 use std::{
+    cell::RefCell,
     collections::HashSet,
     sync::{Arc, Weak},
 };
 
-use domain::book_catalog::{BookId, Reconciliation};
+use domain::{
+    book_catalog::{BookId, Reconciliation},
+    book_query::BookIndex,
+};
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, Modifiers,
     ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, rems,
@@ -19,6 +23,9 @@ pub(super) struct Selection {
     pub(super) saving: bool,
     pub(super) feedback: Option<gpui::SharedString>,
     pub(super) failed: HashSet<BookId>,
+    pub(super) favorite_retry: Option<bool>,
+    // Cached by accepted index and invalidated when selected identities change.
+    favorite_eligibility: RefCell<Option<(Weak<BookIndex>, [bool; 2])>>,
     anchor: Option<BookId>,
     pub mode: bool,
     origin: Option<FocusHandle>,
@@ -31,7 +38,32 @@ impl Selection {
     pub(super) fn invalidate_count(&mut self) {
         self.visible = None;
         self.anchor = None;
+        self.favorite_eligibility.get_mut().take();
     }
+
+    pub(super) fn favorite_eligible(&self, index: &Arc<BookIndex>, value: bool) -> bool {
+        let mut cache = self.favorite_eligibility.borrow_mut();
+        if cache
+            .as_ref()
+            .is_none_or(|(old, _)| !std::ptr::eq(old.as_ptr(), Arc::as_ptr(index)))
+        {
+            let mut eligible = [false; 2];
+            for book in index.books() {
+                if self.ids.contains(&book.id) && book.facts.reading_ready {
+                    eligible[usize::from(!book.facts.favorite)] = true;
+                    if eligible == [true, true] {
+                        break;
+                    }
+                }
+            }
+            *cache = Some((Arc::downgrade(index), eligible));
+        }
+        cache
+            .as_ref()
+            .is_some_and(|(_, eligible)| eligible[usize::from(value)])
+            || (self.favorite_retry == Some(value) && !self.failed.is_empty())
+    }
+
     pub fn busy(&self) -> bool {
         self.saving
     }
@@ -44,6 +76,8 @@ impl Selection {
     pub fn clear(&mut self) {
         self.feedback = None;
         self.failed.clear();
+        self.favorite_retry = None;
+        self.favorite_eligibility.get_mut().take();
         self.ids.clear();
         self.anchor = None;
         self.visible = None;
@@ -63,6 +97,7 @@ impl Selection {
             .collect();
         self.ids.retain(|id| retained.contains(id));
         self.failed.retain(|id| retained.contains(id));
+        self.favorite_eligibility.get_mut().take();
         self.visible = None;
         if self
             .anchor
@@ -82,6 +117,8 @@ impl Selection {
         }
         self.feedback = None;
         self.failed.clear();
+        self.favorite_retry = None;
+        self.favorite_eligibility.get_mut().take();
         self.mode = true;
         let mut visible = self.sync_visible(books);
         if range && let Some(&anchor) = self.anchor.as_ref().and_then(|id| books.positions.get(id))
@@ -137,6 +174,8 @@ impl Selection {
         }
         self.feedback = None;
         self.failed.clear();
+        self.favorite_retry = None;
+        self.favorite_eligibility.get_mut().take();
         self.mode = true;
         if deselect {
             self.ids.retain(|id| !books.positions.contains_key(id));
@@ -182,6 +221,7 @@ impl LibraryView {
     pub(super) fn begin_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.selected.mode {
             self.selected.origin = window.focused(cx);
+            self.clear_details_inspection();
             self.selected.mode = true;
         }
     }
@@ -189,6 +229,7 @@ impl LibraryView {
     pub(super) fn finish_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let origin = self.selected.origin.take();
         self.selected = Selection::default();
+        self.clear_details_inspection();
         if let Some(origin) = origin.filter(|origin| {
             (*origin == self.focus.select_books && !self.folder_overview())
                 || self.items.values().any(|item| item.focus == *origin)

@@ -215,6 +215,7 @@ struct SnapshotIndex {
     /// The archive's filter choices (LIB-008).
     options: OnceLock<Arc<FilterOptions>>,
     continuation: OnceLock<Result<Arc<[ContinueBook]>, Arc<io::Error>>>,
+    details_preview_requested: AtomicBool,
     retired: AtomicBool,
 }
 
@@ -744,6 +745,7 @@ impl LibraryView {
                 self.pruning = None;
             }
             self.presentation = presentation;
+            self.request_details_preview(cx);
             if series_sort_changed && self.destination == Collection::Series {
                 self.request_series(cx);
             }
@@ -998,6 +1000,7 @@ impl LibraryView {
     /// Requests the current destination. Both destinations share the index
     /// but retain their own results; a late result cannot cross destinations.
     fn request_books(&mut self, cx: &mut Context<Self>) {
+        self.request_details_preview(cx);
         // The sidebar uses the same prepared folder index as the overview.
         self.request_folders(cx);
         if self.destination == Collection::Series {

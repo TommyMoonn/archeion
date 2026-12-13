@@ -331,8 +331,7 @@ pub(super) fn progress_percent(book: &IndexedBook) -> Option<u16> {
     if !book.facts.reading_ready || !book.facts.status_known {
         return None;
     }
-    let basis_points = book.facts.status.displayed_progress()?.basis_points();
-    Some(basis_points.div_ceil(100).clamp(1, 100))
+    book.facts.status.whole_percent()
 }
 
 /// Reference Continue Reading cards use 220–260px columns, a 42px cover,
@@ -438,7 +437,9 @@ impl LibraryView {
                 {
                     clipped.push(author.clone().into());
                 }
-                let progress = ((entry.progress.basis_points() + 50) / 100).clamp(1, 99);
+                let Some(progress) = progress_percent(book) else {
+                    continue;
+                };
                 let description = format!(
                     "{}Reading progress {progress} percent",
                     book.author
@@ -1284,9 +1285,10 @@ impl LibraryView {
         } else {
             match volume.status {
                 ReadingStatus::Unread => "Unread".to_owned(),
-                ReadingStatus::InProgress(progress) => {
-                    format!("{:.1}% read", f32::from(progress.basis_points()) / 100.)
-                }
+                ReadingStatus::InProgress(_) => progress_percent(book).map_or_else(
+                    || "Reading information unavailable".to_owned(),
+                    |percent| format!("{percent}% read"),
+                ),
                 ReadingStatus::Completed => "Completed".to_owned(),
             }
         };

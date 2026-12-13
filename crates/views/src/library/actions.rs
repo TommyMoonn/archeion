@@ -31,11 +31,11 @@ impl ReadingAction {
         self,
         records: &ReadingRecords,
         id: &BookId,
-    ) -> io::Result<domain::durable_commit::Commit> {
+    ) -> io::Result<Option<domain::durable_commit::Commit>> {
         match self {
-            Self::Favorite(value) => records.set_favorite(id.as_str(), value),
-            Self::Complete(value) => records.set_manual_completion(id.as_str(), value),
-            Self::Reset => records.clear_progress(id.as_str()),
+            Self::Favorite(value) => records.set_favorite_if_changed(id.as_str(), value),
+            Self::Complete(value) => records.set_manual_completion(id.as_str(), value).map(Some),
+            Self::Reset => records.clear_progress(id.as_str()).map(Some),
         }
     }
 }
@@ -334,7 +334,7 @@ impl LibraryView {
         }
     }
 
-    fn favorites_availability(&self) -> Availability {
+    fn favorites_availability(&self, value: bool) -> Availability {
         if self.favorite_write {
             Availability::Unavailable("Saving reading changes.")
         } else if self.selected.len() == 0 {
@@ -348,8 +348,15 @@ impl LibraryView {
             )
         {
             Availability::Unavailable("Wait for the current library.")
-        } else {
+        } else if self
+            .presented
+            .as_ref()
+            .and_then(|presented| presented.index.books.get())
+            .is_some_and(|index| self.selected.favorite_eligible(index, value))
+        {
             Availability::Available
+        } else {
+            Availability::Unavailable("No selected books eligible for this action.")
         }
     }
 
@@ -359,7 +366,8 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let availability = self.favorites_availability();
+        let add_availability = self.favorites_availability(true);
+        let remove_availability = self.favorites_availability(false);
         let action = |intent| {
             let view = cx.weak_entity();
             move |window: &mut Window, cx: &mut App| {
@@ -373,7 +381,7 @@ impl LibraryView {
                 label: "Add selected books to favorites".into(),
                 description: None,
                 focus: &self.focus.selection_add,
-                availability,
+                availability: add_availability,
             },
             IconRole::Favorite,
             theme,
@@ -390,7 +398,11 @@ impl LibraryView {
                 label: "More bulk actions".into(),
                 description: None,
                 focus: &self.focus.selection_more,
-                availability,
+                availability: if add_availability == Availability::Available {
+                    add_availability
+                } else {
+                    remove_availability
+                },
             },
             IconRole::More,
             Menu {
@@ -401,7 +413,8 @@ impl LibraryView {
                         "Remove favorites",
                         action(ReadingAction::Favorite(false)),
                     )
-                    .icon(IconRole::Favorite),
+                    .icon(IconRole::Favorite)
+                    .availability(remove_availability),
                 ]],
             },
             theme,
@@ -443,7 +456,14 @@ impl LibraryView {
                 Availability::Unavailable(reason)
             }
         };
-        if self.selected.mode || self.confirming_rescan || self.freshness == Freshness::Refreshing {
+        let single_details = details
+            && self.presentation.details_pinned
+            && self.selected.len() == 1
+            && self.selected.contains(&book.id);
+        if (self.selected.mode && !single_details)
+            || self.confirming_rescan
+            || self.freshness == Freshness::Refreshing
+        {
             Availability::Unavailable("Wait for the current library.")
         } else if !book.facts.reading_ready {
             Availability::Unavailable("Reading information could not be loaded.")
@@ -485,16 +505,20 @@ impl LibraryView {
                 label: format!("Favorite {}", book.title).into(),
                 description: None,
                 focus,
-                availability: self.reading_availability(book),
+                availability: self.reading_control_availability(
+                    book,
+                    placement == ui::FavoritePlacement::Details,
+                ),
             },
             book.facts.favorite,
             placement,
             theme,
             &self.modality,
             window,
-            self.reading_action(
+            self.reading_action_for(
                 book.id.clone(),
                 ReadingAction::Favorite(!book.facts.favorite),
+                placement == ui::FavoritePlacement::Details,
                 cx,
             ),
         )
@@ -505,6 +529,16 @@ impl LibraryView {
         &self,
         id: BookId,
         action: ReadingAction,
+        cx: &Context<Self>,
+    ) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+        self.reading_action_for(id, action, false, cx)
+    }
+
+    pub(super) fn reading_action_for(
+        &self,
+        id: BookId,
+        action: ReadingAction,
+        details: bool,
         cx: &Context<Self>,
     ) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
         let view = cx.weak_entity();
@@ -527,7 +561,7 @@ impl LibraryView {
                 else {
                     return;
                 };
-                if view.reading_availability(book) != Availability::Available
+                if view.reading_control_availability(book, details) != Availability::Available
                     || !action.allowed(book)
                 {
                     return;
@@ -577,7 +611,7 @@ impl LibraryView {
                             .and_then(|p| p.index.books.get())
                             .and_then(|books| books.books().iter().find(|book| book.id == id))
                             .is_some_and(|book| {
-                                view.reading_availability(book) == Availability::Available
+                                view.details_reading_availability(book) == Availability::Available
                                     && ReadingAction::Reset.allowed(book)
                             })
                     {
@@ -625,7 +659,9 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.favorites_availability() == Availability::Available {
+        if let ReadingAction::Favorite(value) = intent
+            && self.favorites_availability(value) == Availability::Available
+        {
             self.save_reading(intent, self.selected.ids.clone(), true, window, cx);
         }
     }
@@ -657,34 +693,48 @@ impl LibraryView {
         let requested = ids.clone();
         let previous = index.clone();
         cx.spawn_in(window, async move |view, cx| {
-            let (saved, failed, skipped, updated, series) = cx
+            let (saved, failed, satisfied, skipped, updated, series) = cx
                 .background_spawn(async move {
                     let records = ReadingRecords::open(&root);
                     let mut saved = HashSet::new();
                     let mut failed = HashSet::new();
+                    let mut satisfied = HashSet::new();
                     let mut skipped = 0;
+                    // Stable catalog identity is independent of the filtered query.
+                    let valid: HashSet<_> = index
+                        .books
+                        .get()
+                        .into_iter()
+                        .flat_map(|books| books.books().iter().map(|book| &book.id))
+                        .filter(|id| ids.contains(*id))
+                        .cloned()
+                        .collect();
                     for id in ids {
-                        if index.retired.load(Ordering::Acquire) {
+                        if index.retired.load(Ordering::Acquire) || !valid.contains(&id) {
                             skipped += 1;
                             continue;
                         }
-                        if records
-                            .as_ref()
-                            .is_ok_and(|records| intent.save(records, &id).is_ok())
-                        {
-                            saved.insert(id);
-                        } else {
-                            failed.insert(id);
+                        match records.as_ref().map(|records| intent.save(records, &id)) {
+                            Ok(Ok(Some(_))) => {
+                                saved.insert(id);
+                            }
+                            Ok(Ok(None)) => {
+                                satisfied.insert(id);
+                            }
+                            _ => {
+                                failed.insert(id);
+                            }
                         }
                     }
-                    let updated = if saved.is_empty() {
+                    let settled: HashSet<_> = saved.union(&satisfied).cloned().collect();
+                    let updated = if settled.is_empty() {
                         None
                     } else {
                         records.as_ref().ok().and_then(|records| {
                             index
                                 .books
                                 .get()
-                                .map(|books| Arc::new(books.refresh_reading(records, &saved)))
+                                .map(|books| Arc::new(books.refresh_reading(records, &settled)))
                         })
                     };
                     let series = updated.as_ref().and_then(|books| {
@@ -692,9 +742,9 @@ impl LibraryView {
                             .series
                             .get()
                             .and_then(|previous| previous.as_ref().ok())
-                            .map(|series| Arc::new(series.refresh_reading(books, &saved)))
+                            .map(|series| Arc::new(series.refresh_reading(books, &settled)))
                     });
-                    (saved, failed, skipped, updated, series)
+                    (saved, failed, satisfied, skipped, updated, series)
                 })
                 .await;
             let _ = cx.update(|window, cx| {
@@ -707,7 +757,7 @@ impl LibraryView {
                         }) else {
                             return;
                         };
-                        if !saved.is_empty() {
+                        if !saved.is_empty() || !satisfied.is_empty() {
                             // A new accepted scan may have arrived during the write; never publish an old catalog over it.
                             let next = SnapshotIndex::default();
                             if Arc::ptr_eq(&current.index, &previous) {
@@ -726,7 +776,7 @@ impl LibraryView {
                             if matches!(intent, ReadingAction::Favorite(_)) {
                                 if let Some(Ok(membership)) = current.favorites.get() {
                                     let mut membership = membership.clone();
-                                    for id in &saved {
+                                    for id in saved.union(&satisfied) {
                                         if matches!(intent, ReadingAction::Favorite(true)) {
                                             membership.insert(id.clone());
                                         } else {
@@ -751,8 +801,11 @@ impl LibraryView {
                         if !std::mem::take(&mut view.selected.saving) {
                             return;
                         }
-                        view.selected.ids.retain(|id| !saved.contains(id));
+                        view.selected
+                            .ids
+                            .retain(|id| !saved.contains(id) && !satisfied.contains(id));
                         view.selected.invalidate_count();
+                        let skipped = skipped + satisfied.len();
                         if view.selected.len() == 0 && failed.is_empty() && skipped == 0 {
                             view.finish_selection(window, cx);
                         } else {
@@ -764,6 +817,10 @@ impl LibraryView {
                                 )
                                 .into(),
                             );
+                            view.selected.favorite_retry = match intent {
+                                ReadingAction::Favorite(value) if !failed.is_empty() => Some(value),
+                                _ => None,
+                            };
                             view.selected.failed = failed;
                             window.focus(&view.focus.selection_done, cx);
                             cx.notify();
