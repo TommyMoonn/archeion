@@ -1,8 +1,8 @@
-name: Release
+name: release
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [ci]
     types: [completed]
     branches: [main]
 
@@ -18,7 +18,7 @@ env:
 
 jobs:
   detect-candidate:
-    name: Detect release candidate
+    name: detect release candidate
     if: >-
       ${{ github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.event == 'push' &&
@@ -56,7 +56,7 @@ jobs:
         run: node scripts/detect-release-candidate.mjs --commit "$CI_HEAD_SHA" --repo "$GH_REPO"
 
   build-windows:
-    name: Build Windows x64 release candidate
+    name: build windows x64 release candidate
     needs: detect-candidate
     if: needs.detect-candidate.outputs.candidate == 'true'
     runs-on: windows-latest
@@ -157,7 +157,7 @@ jobs:
           retention-days: 7
 
   verify-candidate:
-    name: Verify release candidate artifact
+    name: verify release candidate artifact
     needs: [detect-candidate, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -191,7 +191,7 @@ jobs:
           ./scripts/verify-windows-release.ps1 --artifacts-dir artifacts/windows
 
   publish-release:
-    name: Publish verified release
+    name: publish verified release
     needs: [detect-candidate, verify-candidate]
     if: needs.detect-candidate.outputs.candidate == 'true'
     runs-on: ubuntu-latest

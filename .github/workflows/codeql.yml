@@ -1,4 +1,4 @@
-name: CodeQL
+name: codeql
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   analyze:
-    name: CodeQL (${{ matrix.language }})
+    name: codeql (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:

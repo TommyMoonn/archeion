@@ -1,0 +1,77 @@
+name: native dependency cache
+
+on:
+  push:
+    branches: [feat/gpui-port]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - crates/**/Cargo.toml
+      - rust-toolchain.toml
+      - .cargo/**
+      - .github/workflows/ci.yml
+      - .github/workflows/native-cache.yml
+      - scripts/verify-native.ps1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+# Match CI job IDs and compiler settings so PRs can restore base-branch caches.
+jobs:
+  native-checks:
+    name: cache rust checks
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env: &dev
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - &cache
+        id: cache
+        uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - name: Prepare workspace dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          ./scripts/verify-native.ps1 -Scope Static
+          ./scripts/verify-native.ps1 -Scope Tests
+
+  native-independent:
+    name: cache domain and epub
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env: *dev
+    steps:
+      - *checkout
+      - *cache
+      - name: Prepare independent dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./scripts/verify-native.ps1 -Scope Independent
+
+  native-windows-smoke:
+    name: cache windows build and integration
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+    steps:
+      - *checkout
+      - *cache
+      - name: Prepare release dependencies without opening windows
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          ./scripts/verify-native.ps1 -Scope Release
+          ./scripts/verify-native.ps1 -Scope NativeBuild

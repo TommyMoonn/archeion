@@ -299,7 +299,7 @@ The local Windows Vitest suite includes these tests.
 ## Generate diagnostic coverage reports
 
 Coverage reports show which code ran. They are diagnostic and do not set a
-merge threshold. The normal `CI Gate` does not depend on coverage percentages.
+merge threshold. The normal `ci gate` does not depend on coverage percentages.
 
 Generate the frontend report after `pnpm install --frozen-lockfile`:
 
@@ -335,7 +335,7 @@ branch.
 
 CodeQL does not run on ordinary pull requests or `main` pushes. Rust analysis
 runs on Windows with the pinned project toolchain. Both language scans are
-informational and remain outside `CI Gate`. Keep `CI Gate` as a required status
+informational and remain outside `ci gate`. Keep `ci gate` as a required status
 check. Do not enable `Require code scanning results` in the `Protect main`
 ruleset while the workflow uses this schedule.
 
@@ -354,7 +354,7 @@ Add CodeQL through `Require code scanning results` only after both languages
 scan successfully on representative pull requests and the alert baseline is
 clean or has justified dismissals. Choose alert and security-alert thresholds
 based on that baseline.
-Keep `CI Gate` under required status checks. Requiring CodeQL job names as
+Keep `ci gate` under required status checks. Requiring CodeQL job names as
 status checks does not replace code-scanning merge protection because a
 successful job can still report alerts. Dependency Review remains the separate
 pull-request gate for newly introduced dependency vulnerabilities.

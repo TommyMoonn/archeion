@@ -14,7 +14,7 @@ export function checkGate(needs) {
     Object.keys(needs).length !== requiredJobs.length ||
     requiredJobs.some((job) => !Object.hasOwn(needs, job))
   )
-    throw new Error("CI Gate is missing validation jobs or has unknown jobs");
+    throw new Error("ci gate is missing validation jobs or has unknown jobs");
 
   for (const job of requiredJobs) {
     const result = needs[job]?.result;
