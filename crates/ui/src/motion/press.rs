@@ -12,11 +12,7 @@ use gpui::{
 use crate::{FocusModality, Theme};
 
 /// How far a control's face shrinks at full press, before the reach cap.
-pub(crate) const CONTROL_PRESS: f32 = 0.04;
-/// How far a card's artwork shrinks at full press. Covers are drawn on
-/// whole device pixels, so a shallower press shows as a one-pixel blink
-/// rather than travel.
-const CARD_PRESS: f32 = 0.05;
+const CONTROL_PRESS: f32 = 0.04;
 
 /// A lone glyph shrinks with the face it sits on. GPUI 0.3 can transform
 /// an SVG but not a control's subtree, so text stays put and only
@@ -179,9 +175,9 @@ impl Presses {
     }
 }
 
-pub(crate) fn inset(bounds: Size<Pixels>, depth: f32, shrink: f32) -> Size<Pixels> {
+pub(crate) fn inset(bounds: Size<Pixels>, depth: f32) -> Size<Pixels> {
     let longest = bounds.width.max(bounds.height).max(px(120.));
-    bounds.map(|edge| edge * (depth * shrink * 0.5 * (px(120.) / longest)))
+    bounds.map(|edge| edge * (depth * CONTROL_PRESS * 0.5 * (px(120.) / longest)))
 }
 
 impl FocusModality {
@@ -193,11 +189,7 @@ impl FocusModality {
         window: &Window,
         bounds: Size<Pixels>,
     ) -> Size<Pixels> {
-        inset(
-            bounds,
-            self.presses.depth(focus, theme.animate, window),
-            CARD_PRESS,
-        )
+        inset(bounds, self.presses.depth(focus, theme.animate, window))
     }
 }
 
@@ -245,10 +237,11 @@ mod tests {
 
     #[test]
     fn wide_tabs_and_tall_cards_cap_edge_travel_without_distortion() {
-        let tab = inset(gpui::size(px(240.), px(40.)), 1., 0.04);
+        let tab = inset(gpui::size(px(240.), px(40.)), 1.);
         assert!((tab.width - px(2.4)).abs() < px(0.001));
         assert!((tab.height - px(0.4)).abs() < px(0.001));
-        let cover = inset(gpui::size(px(160.), px(240.)), 1., 0.025);
-        assert_eq!(cover, gpui::size(px(1.), px(1.5)));
+        let cover = inset(gpui::size(px(160.), px(240.)), 1.);
+        assert!((cover.height - tab.width).abs() < px(0.001));
+        assert!((cover.width * 1.5 - cover.height).abs() < px(0.001));
     }
 }

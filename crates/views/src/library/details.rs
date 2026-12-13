@@ -391,7 +391,25 @@ impl LibraryView {
                 .justify_center()
                 .gap(rems(6. / 16.))
                 .min_h(rems(32. / 16.))
-                .child(gpui::text!(reading_label))
+                .child(
+                    div()
+                        .id("details-progress-pill")
+                        .role(Role::Label)
+                        .aria_label(reading_label.clone())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .min_h(rems(24. / 16.))
+                        .px(rems(10. / 16.))
+                        .rounded_full()
+                        .border(ui::layout::BORDER)
+                        .border_color(theme.colors.accent_border)
+                        .bg(theme.colors.accent_soft)
+                        .typography(TypeRole::Meta.style(), theme)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.colors.text)
+                        .child(gpui::Text::new_inaccessible(reading_label.into())),
+                )
                 .children(reading.can_clear_progress.then(|| {
                     ui::icon_button(
                         Control {
@@ -508,13 +526,7 @@ impl LibraryView {
                         )
                         .w_full()
                         .debug_selector(|| "details-completion".into())
-                    }))
-                    .child(
-                        div()
-                            .text_color(theme.colors.muted)
-                            .typography(TypeRole::Caption.style(), theme)
-                            .child(gpui::text!(reason)),
-                    );
+                    }));
             } else {
                 let message = match book.presence {
                     Presence::Missing => "Book file missing",
@@ -694,20 +706,31 @@ impl LibraryView {
     }
 }
 
-fn field(label: &'static str, value: String, theme: &Theme) -> Div {
+fn field(
+    id: &'static str,
+    label: &'static str,
+    icon: IconRole,
+    value: Div,
+    theme: &Theme,
+) -> gpui::Stateful<Div> {
     div()
+        .id(id)
         .flex()
+        .items_start()
         .min_w_0()
-        .gap(rems(12. / 16.))
+        .gap(rems(18. / 16.))
         .border_t(ui::layout::BORDER)
         .border_color(theme.colors.divider)
-        .py(rems(12. / 16.))
+        .py(rems(13. / 16.))
         .typography(TypeRole::Meta.style(), theme)
         .child(
             div()
                 .flex_none()
-                .w(rems(88. / 16.))
+                .flex()
+                .items_start()
+                .gap(rems(8. / 16.))
                 .text_color(theme.colors.muted)
+                .child(ui::icon(icon, theme).text_color(theme.colors.muted))
                 .child(gpui::text!(label)),
         )
         .child(
@@ -718,14 +741,14 @@ fn field(label: &'static str, value: String, theme: &Theme) -> Div {
                 .overflow_hidden()
                 .text_right()
                 .text_color(theme.colors.text)
-                .child(gpui::text!(value)),
+                .child(value),
         )
 }
 
 fn metadata(book: &IndexedBook, theme: &Theme) -> Div {
-    let data = &book.metadata;
     let mut content = div().flex().flex_col().min_w_0();
-    if let Some(description) = data
+    if let Some(description) = book
+        .metadata
         .description
         .as_ref()
         .filter(|text| !text.trim().is_empty())
@@ -735,13 +758,14 @@ fn metadata(book: &IndexedBook, theme: &Theme) -> Div {
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .gap(rems(6. / 16.))
-                .mb(rems(1.))
+                .gap(rems(8. / 16.))
+                .mb(rems(20. / 16.))
                 .child(
                     div()
                         .id("details-description")
                         .role(Role::Heading)
                         .aria_level(3)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(gpui::text!("Description")),
                 )
                 .child(
@@ -754,49 +778,40 @@ fn metadata(book: &IndexedBook, theme: &Theme) -> Div {
                 ),
         );
     }
-    for (label, value) in [
-        ("Series", &data.series),
-        ("Volume", &data.volume),
-        ("Publisher", &data.publisher),
-        ("Language", &data.language),
-        ("Published", &data.date),
-        ("Identifier", &data.identifier),
-    ] {
-        if let Some(value) = value.as_ref().filter(|text| !text.trim().is_empty()) {
-            content = content.child(div().id(label).child(field(label, value.clone(), theme)));
-        }
-    }
-    if !data.subjects.is_empty() {
-        content = content.child(div().id("subjects").child(field(
-            "Subjects",
-            data.subjects.join(", "),
-            theme,
-        )));
-    }
-    content = content.child(div().id("file").child(field(
-        "File",
-        book.path.to_string_lossy().into_owned(),
-        theme,
-    )));
+    // As in the legacy drawer, the path and file size share a single File
+    // row. Other EPUB fields belong to the metadata editor (Branch J).
+    let mut file = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap(rems(5. / 16.))
+        .child(gpui::text!(book.path.to_string_lossy().into_owned()));
     if let Some(source) = book.source {
-        let bytes = source.bytes;
-        // Preserve the exact byte count for small files.
-        content = content.child(div().id("file-size").child(field(
-            "Size",
-            file_size(bytes),
-            theme,
-        )));
+        file = file.child(
+            div()
+                .text_color(theme.colors.muted)
+                .child(gpui::text!(file_size(source.bytes))),
+        );
     }
+    let mut facts = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .border_b(ui::layout::BORDER)
+        .border_color(theme.colors.divider)
+        .child(field("details-file", "File", IconRole::File, file, theme));
     if book.facts.reading_ready
         && let Some(date) = book.facts.last_opened_at_ms.and_then(local_date)
     {
-        content = content.child(
-            div()
-                .id("last-opened")
-                .child(field("Last opened", date, theme)),
-        );
+        facts = facts.child(field(
+            "details-last-opened",
+            "Last opened",
+            IconRole::Time,
+            div().child(gpui::text!(date)),
+            theme,
+        ));
     }
-    content
+    content.child(facts)
 }
 
 fn file_size(bytes: u64) -> String {

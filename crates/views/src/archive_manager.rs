@@ -645,20 +645,23 @@ impl ArchiveManager {
                     view.request(Busy::OpenFolder, ArchiveRequest::OpenFolder, cx)
                 }),
             ))
-            .child(ui::action_row(
-                Control {
-                    id: "create-archive",
-                    label: "Create new archive…".into(),
-                    description: Some("Start with a new, empty folder."),
-                    focus: &self.focus.create,
-                    availability: available,
-                },
-                IconRole::AddFolder,
-                theme,
-                m,
-                window,
-                act(cx, |view, window, cx| view.show_create(window, cx)),
-            ))
+            .child(
+                ui::action_row(
+                    Control {
+                        id: "create-archive",
+                        label: "Create new archive…".into(),
+                        description: Some("Start with a new, empty folder."),
+                        focus: &self.focus.create,
+                        availability: available,
+                    },
+                    IconRole::AddFolder,
+                    theme,
+                    m,
+                    window,
+                    act(cx, |view, window, cx| view.show_create(window, cx)),
+                )
+                .debug_selector(|| "create-archive".into()),
+            )
             .into_any_element()
     }
 }

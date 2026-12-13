@@ -101,7 +101,7 @@ fn keyboard_tasks_focus_the_field_or_cancel_and_return_to_the_invoker(cx: &mut T
         assert_eq!(focus(cx), Some(control));
     }
     press(&mut input, "enter");
-    assert_eq!(focus(cx), Some(name));
+    assert_eq!(focus(cx), Some(name.clone()));
     press(&mut input, "escape");
     assert_eq!(focus(cx), Some(create.clone()));
 
@@ -131,9 +131,12 @@ fn keyboard_tasks_focus_the_field_or_cancel_and_return_to_the_invoker(cx: &mut T
         })
     };
     assert!(indicated(&mut input));
-    let create_bounds = input.debug_bounds("create-archive").unwrap();
+    let create_bounds = input
+        .debug_bounds("create-archive")
+        .expect("the Create new archive action is drawn");
     input.simulate_click(create_bounds.center(), gpui::Modifiers::none());
     input.run_until_parked();
+    assert_eq!(focus(cx), Some(name));
     press(&mut input, "escape");
     assert_eq!(focus(cx), Some(create));
     assert!(!indicated(&mut input));

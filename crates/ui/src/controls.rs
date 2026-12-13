@@ -1504,7 +1504,7 @@ fn activatable_with_event(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         let mut face = bounds.dilate(BORDER);
-                        let delta = motion::inset(face.size, depth, motion::CONTROL_PRESS);
+                        let delta = motion::inset(face.size, depth);
                         let paint = if !face.contains(&window.mouse_position()) {
                             rest
                         } else if held {

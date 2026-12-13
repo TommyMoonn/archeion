@@ -6,7 +6,7 @@
 //! dismissal, and is never the only sign of a state change.
 
 mod press;
-pub(crate) use press::{CONTROL_PRESS, Presses, inset, pressed_glyph};
+pub(crate) use press::{Presses, inset, pressed_glyph};
 
 use std::time::{Duration, Instant};
 

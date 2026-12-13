@@ -2949,6 +2949,12 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
     assert_eq!(tree.matches("\"selected\": true").count(), 2, "{tree}");
     assert!(tree.contains("Reading · 34%"), "{tree}");
     assert!(tree.contains("first.epub"));
+    assert!(tree.contains("\"value\": \"File\""), "{tree}");
+    assert!(tree.contains("\"value\": \"Last opened\""), "{tree}");
+    // The real EPUB has an identifier and language. Advanced metadata
+    // belongs in the editor, not the ordinary Book Details surface.
+    assert!(!tree.contains("urn:archeion:c6"), "{tree}");
+    assert!(!tree.contains("\"label\": \"Language\""), "{tree}");
     crate::tests::press(&mut input, "escape");
     assert!(input.debug_bounds("book-details").is_none());
     input.update(|window, cx| {
