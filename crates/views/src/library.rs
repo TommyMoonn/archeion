@@ -342,7 +342,6 @@ pub struct LibraryView {
     page_scroll: Scroll,
     /// Measured page header height, included in the virtual collection coordinates.
     header_height: Rc<Cell<Pixels>>,
-    primary_header_height: Rc<Cell<Pixels>>,
     child_section_height: Pixels,
     covers: covers::Covers,
     cover_redraw_pending: bool,
@@ -574,7 +573,6 @@ impl LibraryView {
             _folder_search: folder_subscription,
             page_scroll: Scroll::default(),
             header_height: Rc::new(Cell::new(Pixels::ZERO)),
-            primary_header_height: Rc::new(Cell::new(Pixels::ZERO)),
             child_section_height: Pixels::ZERO,
             covers: covers::Covers::default(),
             cover_redraw_pending: false,
@@ -2028,10 +2026,45 @@ impl LibraryView {
         // The actions take up to their share of the window beside the
         // title and move below it in a window or header too narrow for
         // both, at the reference's thresholds.
-        let actions_width = (window_width * HEADER_ACTIONS_SHARE).min(HEADER_ACTIONS);
-        let (inset, content_width) = collection_geometry(width, window_width, window.rem_size());
+        let rem = window.rem_size();
+        let scale = f32::from(rem) / 16.;
+        let (inset, content_width) = collection_geometry(width, window_width, rem);
         let (top, _) = page_padding(window, theme.density);
-        let stacked = window_width <= STACKED_WINDOW || content_width <= STACKED_HEADER;
+        let title_min = HEADER_TITLE_MIN * scale;
+        let header_gap = HEADER_GAP * scale;
+        let stacked =
+            window_width <= STACKED_WINDOW * scale || content_width <= STACKED_HEADER * scale;
+        let actions_width = (window_width * HEADER_ACTIONS_SHARE)
+            .min(HEADER_ACTIONS * scale)
+            .min((content_width - title_min - header_gap).max(Pixels::ZERO));
+        let title_style = DisplayRole::Compact.style(window_width);
+        // Both modes reserve the current ordinary row, not the height of
+        // a row last drawn at a different width or text scale. A genuinely
+        // taller selection bar can still grow in the same page scroll area.
+        let line_height =
+            |style: ui::TypeStyle| window.pixel_snap(style.size.to_pixels(rem) * style.line_height);
+        let title_height = line_height(TypeRole::Caption.style())
+            + rems(2. / 16.).to_pixels(rem)
+            + line_height(title_style)
+            + if series_detail {
+                rems(20. / 16.)
+                    .to_pixels(rem)
+                    .max(line_height(TypeRole::Meta.style()))
+            } else {
+                Pixels::ZERO
+            };
+        let actions_height = ui::ControlSize::Standard.height().to_pixels(rem).max(
+            if grouped_utilities && !series_detail {
+                ui::ControlSize::Compact.height().to_pixels(rem) + px(4.)
+            } else {
+                Pixels::ZERO
+            },
+        );
+        let primary_height = rems(52. / 16.).to_pixels(rem).max(if stacked {
+            title_height + rems(12. / 16.).to_pixels(rem) + actions_height
+        } else {
+            title_height.max(actions_height)
+        });
         let actions = div()
             .id("library-actions")
             .flex()
@@ -2085,10 +2118,12 @@ impl LibraryView {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(HEADER_TITLE_MIN)
+            .min_w_0()
+            .when(!stacked, |title| title.min_w(title_min))
             .child(
                 div()
                     .typography(TypeRole::Caption.style(), theme)
+                    .truncate()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(c.muted)
                     .child(gpui::Text::new_inaccessible(
@@ -2116,7 +2151,7 @@ impl LibraryView {
                     ))
                     .truncate()
                     .mt(rems(2. / 16.))
-                    .typography(DisplayRole::Compact.style(window_width), theme)
+                    .typography(title_style, theme)
                     .text_color(c.text_strong)
                     .child(detail.map_or_else(
                         || self.heading(),
@@ -2130,6 +2165,7 @@ impl LibraryView {
                         .typography(TypeRole::Meta.style(), theme)
                         .text_color(c.muted)
                         .min_h(rems(20. / 16.))
+                        .truncate()
                         .when_some(detail, |summary, entry| {
                             let volumes = if entry.volumes == 1 {
                                 "1 volume".into()
@@ -2167,25 +2203,19 @@ impl LibraryView {
             .ml(inset)
             .pt(top)
             .children(series_back)
-            .child(if self.selected.mode {
+            .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .min_h(
-                        self.primary_header_height
-                            .get()
-                            .max(rems(52. / 16.).to_pixels(window.rem_size())),
-                    )
-                    .child(self.render_selection(theme, window, cx))
-            } else {
-                let measured = Rc::clone(&self.primary_header_height);
-                div()
-                    .min_h(rems(52. / 16.))
-                    .child(
+                    .min_h(primary_height)
+                    .when(self.selected.mode, |row| row.flex().items_center())
+                    .w_full()
+                    .child(if self.selected.mode {
+                        self.render_selection(content_width, theme, window, cx)
+                    } else {
                         div()
                             .flex()
+                            .w_full()
                             .when(stacked, |row| row.flex_col().gap_3())
-                            .when(!stacked, |row| row.items_end().gap(HEADER_GAP))
+                            .when(!stacked, |row| row.items_end().gap(header_gap))
                             .child(title)
                             .child(if series_detail {
                                 div()
@@ -2197,19 +2227,10 @@ impl LibraryView {
                                     .into_any_element()
                             } else {
                                 actions.into_any_element()
-                            }),
-                    )
-                    .on_children_prepainted(move |children, window, _| {
-                        if let Some(child) = children.first() {
-                            measured.set(
-                                child
-                                    .size
-                                    .height
-                                    .max(rems(52. / 16.).to_pixels(window.rem_size())),
-                            );
-                        }
-                    })
-            })
+                            })
+                            .into_any_element()
+                    }),
+            )
             .child(ui::loading(
                 ui::status_line(
                     "library-status",

@@ -11,7 +11,8 @@ use domain::{
 };
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, Modifiers,
-    ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, rems,
+    ParentElement, Pixels, Role, StatefulInteractiveElement, Styled, TextRun, Window, div,
+    prelude::FluentBuilder, px, rems,
 };
 use ui::{Availability, ButtonVariant, Control, IconRole, Readiness, Theme, TypeRole, Typography};
 
@@ -349,6 +350,7 @@ impl LibraryView {
 
     pub(super) fn render_selection(
         &self,
+        width: Pixels,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -360,19 +362,87 @@ impl LibraryView {
         });
         let count = self.selected.len();
         let c = &theme.colors;
-        let status = match visible {
-            Some(visible) if count > visible => {
-                format!("{count} selected · {} outside this view", count - visible)
-            }
-            None if self.folder_overview() && count > 0 => {
-                format!("{count} selected · {count} outside this view")
-            }
-            _ => format!("{count} selected"),
+        let hidden = match visible {
+            Some(visible) => count.saturating_sub(visible),
+            None if self.folder_overview() => count,
+            _ => 0,
         };
-        let bulk = self.bulk_controls(theme, window, cx);
+        let count_label = format!("{count} selected");
+        let status = if hidden > 0 {
+            format!("{count_label} · {hidden} outside this view")
+        } else {
+            count_label.clone()
+        };
+        let rem = window.rem_size();
+        let measure = |label: &str, style: ui::TypeStyle| {
+            let mut font = gpui::font(style.font.family(theme));
+            font.weight = style.weight;
+            let line = window.text_system().shape_line(
+                label.to_owned().into(),
+                style.size.to_pixels(rem),
+                &[TextRun {
+                    len: label.len(),
+                    font,
+                    color: gpui::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            );
+            px(f32::from(line.width).ceil()) + px(1.)
+        };
+        let label_style = ui::TypeStyle {
+            weight: gpui::FontWeight::MEDIUM,
+            ..TypeRole::Meta.style()
+        };
+        let button_width = |label: &str| {
+            measure(label, label_style) + rems(22. / 16.).to_pixels(rem) + ui::layout::BORDER * 2.
+        };
+        let all_width = button_width("Select all").max(button_width("Deselect all"));
+        let clear_width = button_width("Clear");
+        let done_width = button_width("Done");
+        // Size the count for the accepted archive, not the current filtered
+        // result or the longest hidden-selection explanation. This keeps the
+        // bulk actions next to the count even on a wide workspace.
+        let capacity = self
+            .presented
+            .as_ref()
+            .and_then(|presented| presented.index.books.get())
+            .map_or(count, |index| index.books().len().max(count));
+        let digits = capacity.max(1).ilog10() as usize + 1;
+        let count_style = ui::TypeStyle {
+            weight: gpui::FontWeight::SEMIBOLD,
+            ..TypeRole::Body.style()
+        };
+        let count_width = ('0'..='9')
+            .map(|digit| {
+                measure(
+                    &format!("{} selected", digit.to_string().repeat(digits)),
+                    count_style,
+                )
+            })
+            .fold(measure(&count_label, count_style), Pixels::max);
+        let gap = rems(8. / 16.).to_pixels(rem);
+        let actions_width = all_width + clear_width + done_width + rems(12. / 16.).to_pixels(rem);
+        let inner_width =
+            (width - rems(24. / 16.).to_pixels(rem) - ui::layout::BORDER * 2.).max(Pixels::ZERO);
+        let fixed_left = rems((18. + 2. + 2. * 8.) / 16.).to_pixels(rem)
+            + ui::ControlSize::Compact.height().to_pixels(rem) * 2.;
+        let left_min = count_width + fixed_left;
+        let stacked = inner_width < left_min + gap + actions_width;
+        let left_width = if stacked {
+            inner_width
+        } else {
+            inner_width - gap - actions_width
+        };
+        let count_width = count_width.min((left_width - fixed_left).max(Pixels::ZERO));
+        let show_hidden = hidden > 0 && left_width > left_min + gap;
+        let bulk = self.bulk_controls(theme, window, cx).flex_none();
         let entity = cx.weak_entity();
         let button = |id: &'static str,
                       label: &'static str,
+                      width: Pixels,
                       focus: &FocusHandle,
                       available: bool,
                       variant,
@@ -400,6 +470,9 @@ impl LibraryView {
                     let _ = entity.update(cx, |view, cx| action(view, window, cx));
                 },
             )
+            .flex_none()
+            .w(width)
+            .max_w_full()
             .min_h(ui::ControlSize::Compact.height())
             .px(rems(11. / 16.))
             .typography(TypeRole::Meta.style(), theme)
@@ -423,7 +496,7 @@ impl LibraryView {
             .items_center()
             .justify_between()
             .gap_2()
-            .flex_wrap()
+            .when(stacked, |bar| bar.flex_col())
             .w_full()
             .min_h(rems(52. / 16.))
             .px_3()
@@ -438,35 +511,59 @@ impl LibraryView {
                     .items_center()
                     .gap_2()
                     .min_w_0()
+                    .when(stacked, |group| group.w_full())
+                    .when(!stacked, |group| group.flex_1())
                     .child(
                         ui::icon(IconRole::Selected, theme)
                             .size(rems(18. / 16.))
+                            .flex_none()
                             .text_color(c.text_strong),
                     )
                     .child(
                         div()
                             .id("selection-count")
+                            .flex_none()
+                            .w(count_width)
+                            .min_w_0()
+                            .truncate()
                             .role(Role::Status)
                             .a11y_synthetic_children(|tree| {
                                 tree.parent_node().set_live(gpui::accesskit::Live::Polite)
                             })
-                            .aria_label(status.clone())
-                            .typography(TypeRole::Body.style(), theme)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .aria_label(status)
+                            .typography(count_style, theme)
                             .text_color(c.text_strong)
-                            .child(status),
+                            .child(count_label),
                     )
-                    .child(bulk),
+                    .child(bulk)
+                    .when(show_hidden, |group| {
+                        group.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .typography(TypeRole::Meta.style(), theme)
+                                .text_color(c.muted)
+                                .child(gpui::Text::new_inaccessible(
+                                    format!("{hidden} outside this view").into(),
+                                )),
+                        )
+                    }),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .flex_wrap()
+                    .flex_none()
+                    .min_w_0()
+                    .justify_end()
+                    .when(stacked, |group| group.w_full())
+                    .when(inner_width < actions_width, |group| group.flex_wrap())
                     .child(button(
                         "selection-all",
                         if all { "Deselect all" } else { "Select all" },
+                        all_width,
                         &self.focus.selection_all,
                         ready.is_some_and(|books| !books.result.books.is_empty()),
                         ButtonVariant::Secondary,
@@ -475,6 +572,7 @@ impl LibraryView {
                     .child(button(
                         "selection-clear",
                         "Clear",
+                        clear_width,
                         &self.focus.selection_clear,
                         count > 0,
                         ButtonVariant::Secondary,
@@ -486,6 +584,7 @@ impl LibraryView {
                     .child(button(
                         "selection-done",
                         "Done",
+                        done_width,
                         &self.focus.selection_done,
                         true,
                         ButtonVariant::Primary,

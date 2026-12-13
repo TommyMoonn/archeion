@@ -1542,6 +1542,24 @@ fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
         );
     }
 
+    // Selection entered from a visible card must not scroll the header
+    // back into view. Esc restores ordinary navigation at the same book.
+    let selector: &'static str = format!("book-{first}").leak();
+    let before = bounds(&mut input, selector);
+    input.simulate_click(
+        before.center(),
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
+    input.run_until_parked();
+    assert!(input.update(|_, cx| view.read(cx).selected.mode));
+    assert!((bounds(&mut input, selector).top() - before.top()).abs() <= device_pixel);
+    crate::tests::press(&mut input, "escape");
+    assert!(!input.update(|_, cx| view.read(cx).selected.mode));
+    assert!((bounds(&mut input, selector).top() - before.top()).abs() <= device_pixel);
+
     // The view control is part of the scrolling page. Return to its top
     // before activating the control that asks the host to save the choice.
     crate::tests::press(&mut input, "home");
@@ -1775,12 +1793,26 @@ fn multiselection_pointer_range_offscreen_and_filtered_actions(cx: &mut TestAppC
     input.run_until_parked();
     assert_eq!(shown(window, &mut input), Some(1));
     assert_eq!(selected(&mut input), count);
+    let action_bounds = |input: &mut VisualTestContext| {
+        [
+            "selection-all",
+            "selection-clear",
+            "selection-done",
+            "add-favorites",
+            "selection-more",
+        ]
+        .map(|selector| bounds(input, selector))
+    };
+    let slots = action_bounds(&mut input);
     click(&mut input, "selection-all");
     assert_eq!(selected(&mut input), count - 1);
+    assert_eq!(action_bounds(&mut input), slots);
     click(&mut input, "selection-all");
     assert_eq!(selected(&mut input), count);
+    assert_eq!(action_bounds(&mut input), slots);
     click(&mut input, "selection-clear");
     assert_eq!(selected(&mut input), 0);
+    assert_eq!(action_bounds(&mut input), slots);
     assert!(input.update(|_, cx| view.read(cx).selected.mode));
     click(&mut input, "selection-done");
     assert!(!input.update(|_, cx| view.read(cx).selected.mode));
@@ -1792,6 +1824,56 @@ fn multiselection_pointer_range_offscreen_and_filtered_actions(cx: &mut TestAppC
     assert!(input.update(|_, cx| view.read(cx).selected.mode));
     assert_eq!(selected(&mut input), 0);
     assert_eq!(search_text(window, &mut input), "0000");
+    // Resize with selection already active, including a docked panel and
+    // enlarged text. Exiting at the new size must not reveal an old height.
+    for (width, rem, pinned) in [(1600., 16., true), (760., 24., false), (1440., 16., false)] {
+        input.update(|window, _| window.set_rem_size(px(rem)));
+        input.simulate_resize(size(px(width), px(800.)));
+        window
+            .update(&mut input, |host, _, cx| {
+                host.set_presentation(
+                    Presentation {
+                        details_pinned: pinned,
+                        ..list()
+                    },
+                    cx,
+                )
+            })
+            .unwrap();
+        let header = bounds(&mut input, "library-header");
+        let slots = action_bounds(&mut input);
+        for target in slots {
+            assert!(target.left() >= header.left() && target.right() <= header.right());
+            assert!(target.top() >= header.top() && target.bottom() <= header.bottom());
+        }
+        for (i, target) in slots.iter().enumerate() {
+            for other in &slots[i + 1..] {
+                assert!(
+                    target.right() <= other.left()
+                        || other.right() <= target.left()
+                        || target.bottom() <= other.top()
+                        || other.bottom() <= target.top(),
+                    "selection action targets overlap: {target:?} and {other:?}"
+                );
+            }
+        }
+        click(&mut input, "selection-all");
+        assert_eq!(selected(&mut input), 1);
+        assert_eq!(action_bounds(&mut input), slots);
+        click(&mut input, "selection-clear");
+        assert_eq!(selected(&mut input), 0);
+        assert_eq!(action_bounds(&mut input), slots);
+        click(&mut input, "selection-done");
+        assert!(!input.update(|_, cx| view.read(cx).selected.mode));
+        let normal = bounds(&mut input, "library-header");
+        let device_pixel = input.update(|window, _| px(1. / window.scale_factor()));
+        assert!(
+            (normal.size.height - header.size.height).abs() <= device_pixel,
+            "toolbar moved at {width}px with {rem}px text root: {header:?} vs {normal:?}"
+        );
+        assert_eq!(search_text(window, &mut input), "0000");
+        click(&mut input, "select-books");
+    }
     click(&mut input, "selection-done");
     assert!(!input.update(|_, cx| view.read(cx).selected.mode));
 }
