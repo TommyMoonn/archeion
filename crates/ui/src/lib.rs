@@ -33,10 +33,10 @@ pub use collection::{
     rgba_image, selection_mark,
 };
 pub use controls::{
-    Availability, ButtonVariant, CheckState, Control, RowMark, action_row, button, checkbox,
-    compact_icon_label_button, group, grouped_icon_button, icon_button, icon_label_button,
-    icon_toggle, list_row, nav_item, nav_item_leaving, nav_item_with_extent, preference_row,
-    preference_switch, status, switch,
+    Availability, ButtonVariant, CheckState, Control, FavoritePlacement, RowMark, action_row,
+    button, checkbox, compact_icon_label_button, favorite_toggle, group, grouped_icon_button,
+    icon_button, icon_label_button, icon_toggle, list_row, nav_item, nav_item_leaving,
+    nav_item_with_extent, preference_row, preference_switch, status, switch,
 };
 pub use dialog::{Dialog, Dismiss, Drawer, Request, dialog, drawer};
 pub use feedback::{

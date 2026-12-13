@@ -48,7 +48,7 @@ const ROW_INSET_BLOCK: f32 = 9.;
 const ROW_INSET_INLINE: f32 = 10.;
 const ROW_GAP: f32 = 16.;
 /// The trailing area of a row that holds its selection mark.
-const ROW_ACTIONS: f32 = 32.;
+const ROW_ACTIONS: f32 = 68.;
 const ROW_TITLE_MIN: f32 = 180.;
 const ROW_FILE_MIN: f32 = 150.;
 /// The added-date column, wide and when the row drops its file column.
@@ -328,6 +328,9 @@ impl Anchor {
 /// unread book, never a fabricated zero, and at least 1 once started
 /// (LIB-016).
 pub(super) fn progress_percent(book: &IndexedBook) -> Option<u16> {
+    if !book.facts.reading_ready || !book.facts.status_known {
+        return None;
+    }
     let basis_points = book.facts.status.displayed_progress()?.basis_points();
     Some(basis_points.div_ceil(100).clamp(1, 100))
 }
@@ -414,6 +417,7 @@ impl LibraryView {
                     .or_insert_with(|| Item {
                         focus: cx.focus_handle().tab_stop(true),
                         menu: cx.focus_handle().tab_stop(true),
+                        favorite: cx.focus_handle().tab_stop(true),
                         title: ui::Extent::default(),
                         detail: ui::Extent::default(),
                         file: ui::Extent::default(),
@@ -708,7 +712,11 @@ impl LibraryView {
         let focused = self
             .items
             .iter()
-            .find(|(_, item)| item.focus.is_focused(window) || item.menu.is_focused(window))
+            .find(|(_, item)| {
+                item.focus.is_focused(window)
+                    || item.menu.is_focused(window)
+                    || item.favorite.is_focused(window)
+            })
             .map(|(id, _)| books.positions.get(id).copied());
         // A focused book the result no longer holds passes focus to the
         // first book in view, so the keyboard stays in the collection and
@@ -1016,14 +1024,21 @@ impl LibraryView {
     fn retain_items(&mut self, window: &Window) {
         let frame = self.item_frame;
         self.items.retain(|_, item| {
-            item.drawn == frame || item.focus.is_focused(window) || item.menu.is_focused(window)
+            item.drawn == frame
+                || item.focus.is_focused(window)
+                || item.menu.is_focused(window)
+                || item.favorite.is_focused(window)
         });
         self.item_frame += 1;
     }
 
     fn book_flag(&self, book: &IndexedBook) -> Option<&'static str> {
-        if self.selected.failed.contains(&book.id) {
+        if self.reading_failure.as_ref() == Some(&book.id) {
+            Some("Reading change not saved")
+        } else if self.selected.failed.contains(&book.id) {
             Some("Favorite not saved")
+        } else if !book.facts.reading_ready {
+            Some("Reading information unavailable")
         } else {
             flag(book.presence)
         }
@@ -1035,6 +1050,7 @@ impl LibraryView {
         let description: Vec<String> = [
             book.author.clone(),
             progress,
+            book.facts.favorite.then(|| "Favorite".to_owned()),
             self.book_flag(book).map(str::to_owned),
         ]
         .into_iter()
@@ -1201,12 +1217,16 @@ impl LibraryView {
             .as_deref()
             .filter(|label| !label.trim().is_empty())
             .unwrap_or("Volume unknown");
-        let status = match volume.status {
-            ReadingStatus::Unread => "Unread".to_owned(),
-            ReadingStatus::InProgress(progress) => {
-                format!("{:.1}% read", f32::from(progress.basis_points()) / 100.)
+        let status = if !volume.status_known {
+            "Reading information unavailable".to_owned()
+        } else {
+            match volume.status {
+                ReadingStatus::Unread => "Unread".to_owned(),
+                ReadingStatus::InProgress(progress) => {
+                    format!("{:.1}% read", f32::from(progress.basis_points()) / 100.)
+                }
+                ReadingStatus::Completed => "Completed".to_owned(),
             }
-            ReadingStatus::Completed => "Completed".to_owned(),
         };
         let description = [
             Some(label.to_owned()),

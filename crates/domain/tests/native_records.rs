@@ -1265,17 +1265,29 @@ fn book_details_reading_facts_follow_current_source() {
     );
     assert_eq!(saved.last_opened_at_ms, Some(123));
     assert!(saved.has_current_position);
+    assert!(saved.can_clear_progress);
+    assert!(!saved.is_favorite);
+    assert!(!saved.manually_marked_read);
     fs::write(root.join(path), REPLACEMENT).unwrap();
     let replaced = records.details(id, Some(path)).unwrap();
     assert_eq!(replaced.status, None);
     assert!(replaced.position_unverified);
     assert!(!replaced.has_current_position);
     assert_eq!(records.details(id, None).unwrap(), replaced);
+    records.set_favorite(id, true).unwrap();
     records.set_manual_completion(id, true).unwrap();
-    assert_eq!(
-        records.details(id, None).unwrap().status,
-        Some(ReadingStatus::Completed)
-    );
+    let completed = records.details(id, None).unwrap();
+    assert_eq!(completed.status, Some(ReadingStatus::Completed));
+    assert!(completed.is_favorite);
+    assert!(completed.manually_marked_read);
+    assert!(completed.can_clear_progress);
+    records.clear_progress(id).unwrap();
+    let cleared = records.details(id, None).unwrap();
+    assert_eq!(cleared.status, Some(ReadingStatus::Unread));
+    assert!(cleared.is_favorite);
+    assert!(!cleared.manually_marked_read);
+    assert!(!cleared.can_clear_progress);
+    assert_eq!(cleared.last_opened_at_ms, Some(123));
     fs::write(reading_file(root), b"invalid record").unwrap();
     assert!(records.details(id, Some(path)).is_err());
 }

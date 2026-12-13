@@ -1,22 +1,20 @@
 //! The selected book's details. Catalog facts are already inspected by the
-//! accepted snapshot; only the selected book's reading record needs a read.
-use std::{io, rc::Rc, sync::Arc};
+//! accepted snapshot, including the accepted reading projection.
+use std::{rc::Rc, sync::Arc};
 
 use domain::{
     book_catalog::BookId,
     book_query::{BookIndex, IndexedBook, Presence, local_date},
-    reading_records::{ReadingDetails, ReadingRecords, ReadingStatus},
+    reading_records::ReadingStatus,
 };
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, FocusHandle, InteractiveElement, IntoElement,
-    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, rems, size,
+    AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role, StatefulInteractiveElement, Styled,
+    Window, canvas, div, px, rems, size,
 };
-use ui::{
-    Availability, ButtonVariant, Control, IconRole, Readiness, Scoped, Theme, TypeRole, Typography,
-};
+use ui::{Availability, ButtonVariant, Control, IconRole, Theme, TypeRole, Typography};
 
-use super::{Freshness, Library, LibraryView, collection::cover};
+use super::{Freshness, Library, LibraryView, actions::ReadingAction, collection::cover};
 
 #[derive(Default)]
 pub(super) struct Details {
@@ -24,7 +22,6 @@ pub(super) struct Details {
     selected: Option<BookId>,
     index: Option<Arc<BookIndex>>,
     at: Option<usize>,
-    reading: Scoped<BookId, ReadingDetails, io::Error>,
     focus: Option<Focus>,
     origin: Option<FocusHandle>,
     scroll: ui::Scroll,
@@ -50,6 +47,9 @@ struct Focus {
     pin: FocusHandle,
     resize: FocusHandle,
     reading: FocusHandle,
+    favorite: FocusHandle,
+    reset: FocusHandle,
+    completion: FocusHandle,
     read: FocusHandle,
     rescan: FocusHandle,
 }
@@ -87,7 +87,7 @@ impl LibraryView {
                 view.details.scroll.scroll_to(px(0.));
                 view.details.drag = None;
                 view.ensure_details_focus(cx);
-                view.set_details_book(index, Some(at), cx);
+                view.set_details_book(index, Some(at));
                 cx.notify();
             });
         }
@@ -100,6 +100,9 @@ impl LibraryView {
             pin: cx.focus_handle().tab_stop(true),
             resize: cx.focus_handle().tab_stop(true),
             reading: cx.focus_handle(),
+            favorite: cx.focus_handle().tab_stop(true),
+            reset: cx.focus_handle().tab_stop(true),
+            completion: cx.focus_handle().tab_stop(true),
             read: cx.focus_handle(),
             rescan: cx.focus_handle().tab_stop(true),
         });
@@ -229,34 +232,14 @@ impl LibraryView {
         .into_any_element()
     }
 
-    fn set_details_book(
-        &mut self,
-        index: Arc<BookIndex>,
-        at: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        self.details.index = Some(index.clone());
+    fn set_details_book(&mut self, index: Arc<BookIndex>, at: Option<usize>) {
+        self.details.index = Some(index);
         self.details.at = at;
-        self.details.reading = Scoped::default();
-        let (Some(at), Some(presented)) = (at, &self.presented) else {
-            return;
-        };
-        let book = &index.books()[at];
-        let id = book.id.clone();
-        let path = (book.presence == Presence::Available).then(|| book.path.clone());
-        let root = presented.archive.root.clone();
-        let scope = id.clone();
-        let work = cx.background_spawn(async move {
-            ReadingRecords::open(&root)?.details(id.as_str(), path.as_deref())
-        });
-        self.details
-            .reading
-            .load(scope, work, |view: &mut Self| &mut view.details.reading, cx);
     }
 
     /// Resolve selection against a replacement index exactly once. While a
     /// replacement is preparing, old identity and reading data stay hidden.
-    fn sync_details(&mut self, cx: &mut Context<Self>) {
+    fn sync_details(&mut self) {
         let Some(id) = self.details.selected.clone() else {
             return;
         };
@@ -277,11 +260,10 @@ impl LibraryView {
                     self.details.selected = None;
                     self.details.origin = None;
                 }
-                self.set_details_book(index, at, cx);
+                self.set_details_book(index, at);
             }
         } else if self.details.index.take().is_some() {
             self.details.at = None;
-            self.details.reading = Scoped::default();
         }
     }
 
@@ -293,7 +275,7 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.sync_details(cx);
+        self.sync_details();
         let visible = self.details.selected.is_some() && !self.selected.mode;
         let open = docked || (visible && !self.details.closing);
         let progress = ui::tween(
@@ -373,7 +355,7 @@ impl LibraryView {
                 .into_any_element()
         } else if let Some(book) = book {
             let shown = self.covers.show(book);
-            let reading = self.details.reading.readiness();
+            let reading = book.facts;
             let width = rems(164. / 16.).to_pixels(window.rem_size()).min(
                 (panel_width - rems(60. / 16.).to_pixels(window.rem_size())).max(gpui::px(1.)),
             );
@@ -388,34 +370,53 @@ impl LibraryView {
                 theme,
             );
             let available = book.presence == Presence::Available;
-            let reading_label = match reading {
-                Readiness::Ready(ref value) => match value.value.status {
-                    Some(ReadingStatus::Unread) => Some("Unread".to_owned()),
-                    Some(ReadingStatus::Completed) => Some("Completed · 100%".to_owned()),
-                    Some(ReadingStatus::InProgress(progress)) => Some(format!(
+            let reading_label = if !reading.reading_ready {
+                "Could not load reading information".to_owned()
+            } else if !reading.status_known {
+                "Saved progress is unavailable".to_owned()
+            } else {
+                match reading.status {
+                    ReadingStatus::Unread => "Unread".to_owned(),
+                    ReadingStatus::Completed => "Completed · 100%".to_owned(),
+                    ReadingStatus::InProgress(progress) => format!(
                         "Reading · {}%",
                         ((progress.basis_points() + 50) / 100).clamp(1, 99)
-                    )),
-                    None => Some("Saved progress is unavailable".to_owned()),
-                },
-                Readiness::Failed(_) => Some("Could not load reading information".to_owned()),
-                _ => None,
+                    ),
+                }
             };
-            let reading_region = ui::loading(
-                div()
-                    .id("details-reading")
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .min_h(rems(32. / 16.))
-                    .children(reading_label.map(|label| gpui::text!(label))),
-                &focus.reading,
-                matches!(reading, Readiness::Pending | Readiness::Idle),
-                "Reading information",
-                theme,
-                &self.modality,
-            );
+            let reading_region = div()
+                .id("details-reading")
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(rems(6. / 16.))
+                .min_h(rems(32. / 16.))
+                .child(gpui::text!(reading_label))
+                .children(reading.can_clear_progress.then(|| {
+                    ui::icon_button(
+                        Control {
+                            id: "details-clear-progress",
+                            label: "Clear reading progress".into(),
+                            description: None,
+                            focus: &focus.reset,
+                            availability: self.reading_availability(book),
+                        },
+                        IconRole::Reset,
+                        theme,
+                        &self.modality,
+                        window,
+                        self.reading_action(book.id.clone(), ReadingAction::Reset, cx),
+                    )
+                    .size(ui::ControlSize::Compact.height())
+                    .min_h(ui::ControlSize::Compact.height())
+                    .debug_selector(|| "details-clear-progress".into())
+                }));
+            // Reset removes its own control. Keep focus in the inspected panel.
+            if (!reading.can_clear_progress && focus.reset.is_focused(window))
+                || (Self::completion_action(book).is_none() && focus.completion.is_focused(window))
+            {
+                window.focus(&focus.favorite, cx);
+            }
             let mut body = div()
                 .flex()
                 .flex_col()
@@ -455,19 +456,15 @@ impl LibraryView {
                         .child(reading_region),
                 );
             if available {
-                let (label, reason) = match reading {
-                    Readiness::Ready(ref value) if value.value.has_current_position => (
-                        "Continue reading",
-                        "Reading is not available in the native Library yet.",
-                    ),
-                    Readiness::Ready(_) => (
-                        "Read book",
-                        "Reading is not available in the native Library yet.",
-                    ),
-                    Readiness::Failed(_) => {
-                        ("Read book", "Reading information could not be loaded.")
-                    }
-                    _ => ("Read book", "Reading information is not ready."),
+                let label = if reading.has_current_position {
+                    "Continue reading"
+                } else {
+                    "Read book"
+                };
+                let reason = if reading.reading_ready {
+                    "Reading is not available in the native Library yet."
+                } else {
+                    "Reading information could not be loaded."
                 };
                 body = body
                     .child(
@@ -488,6 +485,30 @@ impl LibraryView {
                         )
                         .w_full(),
                     )
+                    .children(Self::completion_action(book).map(|action| {
+                        ui::icon_label_button(
+                            Control {
+                                id: "details-completion",
+                                label: if book.facts.manually_marked_read {
+                                    "Undo mark as read"
+                                } else {
+                                    "Mark as read"
+                                }
+                                .into(),
+                                description: None,
+                                focus: &focus.completion,
+                                availability: self.reading_availability(book),
+                            },
+                            ButtonVariant::Secondary,
+                            IconRole::Check,
+                            theme,
+                            &self.modality,
+                            window,
+                            self.reading_action(book.id.clone(), action, cx),
+                        )
+                        .w_full()
+                        .debug_selector(|| "details-completion".into())
+                    }))
                     .child(
                         div()
                             .text_color(theme.colors.muted)
@@ -544,15 +565,21 @@ impl LibraryView {
                         )),
                 );
             }
-            if let Readiness::Ready(value) = reading
-                && value.value.position_unverified
-            {
+            if reading.reading_ready && reading.position_unverified {
                 body = body.child(div().text_color(theme.colors.muted).child(gpui::text!(
                     "The saved reading position could not be verified against the current book file."
                 )));
             }
-            body.child(metadata(book, &self.details.reading, theme))
-                .into_any_element()
+            if self.reading_failure.as_ref() == Some(&book.id) {
+                body = body.child(
+                    div()
+                        .id("details-reading-failure")
+                        .role(Role::Status)
+                        .text_color(theme.colors.failure.text)
+                        .child(gpui::text!("Reading change could not be saved.")),
+                );
+            }
+            body.child(metadata(book, theme)).into_any_element()
         } else {
             let pending = self.details.index.is_none()
                 && self
@@ -612,6 +639,19 @@ impl LibraryView {
         )
         .aria_toggled(gpui::Toggled::from(pinned))
         .debug_selector(|| "pin-details".into());
+        let favorite = book
+            .filter(|_| !self.selected.mode && !self.details.closing)
+            .map(|book| {
+                self.favorite_button(
+                    ui::FavoritePlacement::Details,
+                    book,
+                    &focus.favorite,
+                    theme,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            });
         let resize = self.details_resize_handle(
             &focus.resize,
             (panel_width * progress).round(),
@@ -642,6 +682,7 @@ impl LibraryView {
                 progress,
                 closing: self.details.closing,
                 header_action: pin.into_any_element(),
+                secondary_action: favorite,
                 resize,
                 scroll: self.details.scroll.clone(),
             },
@@ -681,11 +722,7 @@ fn field(label: &'static str, value: String, theme: &Theme) -> Div {
         )
 }
 
-fn metadata(
-    book: &IndexedBook,
-    reading: &Scoped<BookId, ReadingDetails, io::Error>,
-    theme: &Theme,
-) -> Div {
+fn metadata(book: &IndexedBook, theme: &Theme) -> Div {
     let data = &book.metadata;
     let mut content = div().flex().flex_col().min_w_0();
     if let Some(description) = data
@@ -750,8 +787,8 @@ fn metadata(
             theme,
         )));
     }
-    if let Readiness::Ready(value) = reading.readiness()
-        && let Some(date) = value.value.last_opened_at_ms.and_then(local_date)
+    if book.facts.reading_ready
+        && let Some(date) = book.facts.last_opened_at_ms.and_then(local_date)
     {
         content = content.child(
             div()

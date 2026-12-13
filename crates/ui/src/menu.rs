@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::{
     Availability, Control, ControlSize, FocusModality, IconRole, Theme, TypeRole, Typography,
-    controls::{Look, Paint, Ring, activatable, base, glyph, transparent},
+    controls::{Look, Paint, Ring, activatable, base, glyph, overlay_action_colors, transparent},
     layout::{BORDER, radius, reference},
     popup::{self, Opening, Popup},
     tooltip::Hint,
@@ -120,11 +120,7 @@ pub fn menu_button(
             },
         ),
         MenuTrigger::Overlay => {
-            let (fill, line) = if c.contrast {
-                (c.canvas, c.line)
-            } else {
-                (c.utility_chrome.opacity(0.88), c.text.opacity(0.11))
-            };
+            let (fill, line) = overlay_action_colors(theme);
             let face = if is_open {
                 Paint::new(c.raised, line, c.raised_text)
             } else {

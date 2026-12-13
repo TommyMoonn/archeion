@@ -15,7 +15,7 @@ use windows_sys::Win32::Globalization::{
 /// apostrophes inside words removed and every other run of punctuation or
 /// space a single space. `compact` drops those spaces as well, so "e-book"
 /// matches "ebook".
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Folded {
     pub(super) normalized: String,
     pub(super) compact: String,

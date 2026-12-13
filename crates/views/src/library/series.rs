@@ -6,7 +6,7 @@ use super::{
 };
 use domain::{
     book_catalog::Reconciliation,
-    book_query::{BookFacts, BookIndex, SeriesEntry, SeriesIndex, SeriesTarget},
+    book_query::{BookIndex, SeriesEntry, SeriesIndex, SeriesTarget},
     preferences::{BookView, CardSize, SeriesSort},
 };
 use gpui::{
@@ -25,12 +25,14 @@ pub(super) struct Scope {
     snapshot: Arc<Reconciliation>,
     text: String,
     sort: SeriesSort,
+    reading_revision: u64,
 }
 impl PartialEq for Scope {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.snapshot, &other.snapshot)
             && self.text == other.text
             && self.sort == other.sort
+            && self.reading_revision == other.reading_revision
     }
 }
 pub(super) struct Series {
@@ -91,6 +93,7 @@ impl LibraryView {
             snapshot,
             text: self.series_search.read(cx).text().to_owned(),
             sort: self.presentation.series_sort,
+            reading_revision: self.reading_revision,
         };
         if self.series.scope() == Some(&scope)
             && !matches!(self.series.readiness(), Readiness::Idle)
@@ -102,17 +105,25 @@ impl LibraryView {
             let books = index
                 .books
                 .get_or_init(|| {
-                    Arc::new(BookIndex::of_snapshot(&query.snapshot, |_| {
-                        BookFacts::default()
-                    }))
+                    Arc::new(BookIndex::read_snapshot(
+                        &query.snapshot,
+                        &root,
+                        &index.retired,
+                    ))
                 })
                 .clone();
             let index = index
                 .series
                 .get_or_init(|| {
-                    SeriesIndex::read(&books, &root, &index.retired)
-                        .map(Arc::new)
-                        .map_err(Arc::new)
+                    SeriesIndex::new(&books, |book| {
+                        if book.facts.reading_ready {
+                            Ok(book.facts)
+                        } else {
+                            Err(io::Error::other("Reading records could not be loaded"))
+                        }
+                    })
+                    .map(Arc::new)
+                    .map_err(Arc::new)
                 })
                 .as_ref()
                 .map_err(Arc::clone)?

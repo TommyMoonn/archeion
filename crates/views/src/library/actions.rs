@@ -5,9 +5,39 @@ use ui::{Menu, MenuItem};
 const MULTIPLE: &str = "Single-book actions are unavailable while multiple books are selected.";
 
 #[derive(Clone, Copy)]
-enum Favorites {
-    Add,
-    Remove,
+pub(super) enum ReadingAction {
+    Favorite(bool),
+    Complete(bool),
+    Reset,
+}
+
+impl ReadingAction {
+    fn allowed(self, book: &IndexedBook) -> bool {
+        book.facts.reading_ready
+            && match self {
+                Self::Favorite(value) => book.facts.favorite != value,
+                Self::Complete(value) => {
+                    book.presence == Presence::Available
+                        && book.facts.manually_marked_read != value
+                        && (!value
+                            || book.facts.status
+                                != domain::reading_records::ReadingStatus::Completed)
+                }
+                Self::Reset => book.facts.can_clear_progress,
+            }
+    }
+
+    fn save(
+        self,
+        records: &ReadingRecords,
+        id: &BookId,
+    ) -> io::Result<domain::durable_commit::Commit> {
+        match self {
+            Self::Favorite(value) => records.set_favorite(id.as_str(), value),
+            Self::Complete(value) => records.set_manual_completion(id.as_str(), value),
+            Self::Reset => records.clear_progress(id.as_str()),
+        }
+    }
 }
 
 impl LibraryView {
@@ -75,14 +105,18 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let item = &self.items[&book.id];
-        let Some(books) = self
-            .ready_selection_books()
+        let shown = self.shown_books();
+        let Some(books) = shown
+            .as_ref()
             .filter(|books| books.positions.contains_key(&book.id))
         else {
             return target;
         };
-        let availability = if self.selected.busy() {
-            Availability::Unavailable("Updating favorites.")
+        let ready = self
+            .ready_selection_books()
+            .is_some_and(|current| Arc::ptr_eq(current, books));
+        let availability = if !ready || self.selected.busy() {
+            Availability::Unavailable("Saving selection changes.")
         } else if self.selected.len() > 1 {
             Availability::Blocked(MULTIPLE)
         } else {
@@ -100,6 +134,53 @@ impl LibraryView {
                     )
                     .icon(IconRole::Info),
                 );
+            }
+            if !self.selected.mode {
+                let state = book.facts;
+                let availability = self.reading_availability(book);
+                actions.push(
+                    MenuItem::new(
+                        "favorite-book",
+                        if state.favorite {
+                            "Remove favorite"
+                        } else {
+                            "Add favorite"
+                        },
+                        self.reading_action(
+                            book.id.clone(),
+                            ReadingAction::Favorite(!state.favorite),
+                            cx,
+                        ),
+                    )
+                    .icon(IconRole::Favorite)
+                    .availability(availability),
+                );
+                if let Some(action) = Self::completion_action(book) {
+                    actions.push(
+                        MenuItem::new(
+                            "manual-completion",
+                            if state.manually_marked_read {
+                                "Undo mark as read"
+                            } else {
+                                "Mark as read"
+                            },
+                            self.reading_action(book.id.clone(), action, cx),
+                        )
+                        .icon(IconRole::Check)
+                        .availability(availability),
+                    );
+                }
+                if state.can_clear_progress {
+                    actions.push(
+                        MenuItem::new(
+                            "clear-progress",
+                            "Clear reading progress",
+                            self.reading_action(book.id.clone(), ReadingAction::Reset, cx),
+                        )
+                        .icon(IconRole::Reset)
+                        .availability(availability),
+                    );
+                }
             }
             let toggle = Self::book_action(book.id.clone(), cx);
             let scope = Arc::downgrade(books);
@@ -150,7 +231,7 @@ impl LibraryView {
                 window,
                 cx,
             )
-        } else {
+        } else if availability == Availability::Blocked(MULTIPLE) {
             let warn = cx.listener(|view, _: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 view.explain_selection(cx);
@@ -166,6 +247,8 @@ impl LibraryView {
                         }
                     }),
                 )
+        } else {
+            target
         };
         // Rows share the trailing action slot with the selection mark.
         // On covers, the two controls occupy opposite corners.
@@ -187,7 +270,45 @@ impl LibraryView {
             window,
             cx,
         );
-        target.group("book-card").child(
+        let target = target.group("book-card");
+        let target = if self.selected.mode {
+            target
+        } else {
+            target.child(
+                div()
+                    .absolute()
+                    .when(grid, |d| d.top_2().left_2())
+                    .when(!grid, |d| {
+                        d.right(rems(46. / 16.))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                    })
+                    .when(
+                        grid && !book.facts.favorite
+                            && !self.modality.indicates(&item.favorite, window),
+                        |d| {
+                            d.opacity(0.)
+                                .hover(|style| style.opacity(1.))
+                                .group_hover("book-card", |style| style.opacity(1.))
+                        },
+                    )
+                    .child(self.favorite_button(
+                        if grid {
+                            ui::FavoritePlacement::Cover
+                        } else {
+                            ui::FavoritePlacement::Row
+                        },
+                        book,
+                        &item.favorite,
+                        theme,
+                        window,
+                        cx,
+                    )),
+            )
+        };
+        target.child(
             div()
                 .when(grid && !item.menu.contains_focused(window, cx), |d| {
                     d.opacity(0.)
@@ -215,7 +336,7 @@ impl LibraryView {
 
     fn favorites_availability(&self) -> Availability {
         if self.favorite_write {
-            Availability::Unavailable("Updating favorites.")
+            Availability::Unavailable("Saving reading changes.")
         } else if self.selected.len() == 0 {
             Availability::Unavailable("Select books first.")
         } else if self.ready_selection_books().is_none() && !self.folder_overview()
@@ -258,7 +379,7 @@ impl LibraryView {
             theme,
             &self.modality,
             window,
-            action(Favorites::Add),
+            action(ReadingAction::Favorite(true)),
         )
         .size(side)
         .min_h(side)
@@ -278,7 +399,7 @@ impl LibraryView {
                     MenuItem::new(
                         "remove-favorites",
                         "Remove favorites",
-                        action(Favorites::Remove),
+                        action(ReadingAction::Favorite(false)),
                     )
                     .icon(IconRole::Favorite),
                 ]],
@@ -299,8 +420,203 @@ impl LibraryView {
             .child(more)
     }
 
-    fn save_favorites(&mut self, intent: Favorites, window: &mut Window, cx: &mut Context<Self>) {
-        if self.favorites_availability() != Availability::Available {
+    pub(super) fn completion_action(book: &IndexedBook) -> Option<ReadingAction> {
+        let action = ReadingAction::Complete(!book.facts.manually_marked_read);
+        action.allowed(book).then_some(action)
+    }
+
+    pub(super) fn reading_availability(&self, book: &IndexedBook) -> Availability {
+        if self.favorite_write || self.reset_target.is_some() {
+            Availability::Unavailable("Saving reading changes.")
+        } else if self.selected.mode
+            || self.confirming_rescan
+            || self.freshness == Freshness::Refreshing
+            || (!self.folder_overview()
+                && self.destination != Collection::Series
+                && self.ready_selection_books().is_none())
+        {
+            Availability::Unavailable("Wait for the current library.")
+        } else if !book.facts.reading_ready {
+            Availability::Unavailable("Reading information could not be loaded.")
+        } else {
+            Availability::Available
+        }
+    }
+
+    pub(super) fn favorite_button(
+        &self,
+        placement: ui::FavoritePlacement,
+        book: &IndexedBook,
+        focus: &FocusHandle,
+        theme: &Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let id = if placement == ui::FavoritePlacement::Details {
+            "details-favorite"
+        } else {
+            "favorite-book"
+        };
+        ui::favorite_toggle(
+            Control {
+                id,
+                label: format!("Favorite {}", book.title).into(),
+                description: None,
+                focus,
+                availability: self.reading_availability(book),
+            },
+            book.facts.favorite,
+            placement,
+            theme,
+            &self.modality,
+            window,
+            self.reading_action(
+                book.id.clone(),
+                ReadingAction::Favorite(!book.facts.favorite),
+                cx,
+            ),
+        )
+        .debug_selector(move || id.into())
+    }
+
+    pub(super) fn reading_action(
+        &self,
+        id: BookId,
+        action: ReadingAction,
+        cx: &Context<Self>,
+    ) -> impl Fn(&mut Window, &mut App) + 'static + use<> {
+        let view = cx.weak_entity();
+        // A menu or delayed input may outlive its archive or reading projection.
+        let index = self.presented.as_ref().map(|p| Arc::downgrade(&p.index));
+        move |window: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |view, cx| {
+                if !view.presented.as_ref().is_some_and(|p| {
+                    index
+                        .as_ref()
+                        .is_some_and(|old| std::ptr::eq(Arc::as_ptr(&p.index), old.as_ptr()))
+                }) {
+                    return;
+                }
+                let Some(book) = view
+                    .presented
+                    .as_ref()
+                    .and_then(|p| p.index.books.get())
+                    .and_then(|books| books.books().iter().find(|book| book.id == id))
+                else {
+                    return;
+                };
+                if view.reading_availability(book) != Availability::Available
+                    || !action.allowed(book)
+                {
+                    return;
+                }
+                if matches!(action, ReadingAction::Reset) {
+                    view.reset_target = Some(id.clone());
+                    cx.notify();
+                } else {
+                    view.save_reading(action, HashSet::from([id.clone()]), false, window, cx);
+                }
+            });
+        }
+    }
+
+    pub(super) fn reset_dialog(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = self
+            .reset_target
+            .as_ref()
+            .and_then(|id| {
+                self.presented
+                    .as_ref()?
+                    .index
+                    .books
+                    .get()?
+                    .books()
+                    .iter()
+                    .find(|book| &book.id == id)
+            })
+            .map(|book| book.title.as_str())
+            .unwrap_or("this book");
+        let respond = |confirm: bool| {
+            let view = cx.weak_entity();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| {
+                    let Some(id) = view.reset_target.take() else {
+                        return;
+                    };
+                    if confirm
+                        && view
+                            .presented
+                            .as_ref()
+                            .and_then(|p| p.index.books.get())
+                            .and_then(|books| books.books().iter().find(|book| book.id == id))
+                            .is_some_and(|book| {
+                                view.reading_availability(book) == Availability::Available
+                                    && ReadingAction::Reset.allowed(book)
+                            })
+                    {
+                        view.save_reading(
+                            ReadingAction::Reset,
+                            HashSet::from([id]),
+                            false,
+                            window,
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        let button = |id: &'static str, label: &'static str, focus, variant, confirm| {
+            ui::button(
+                Control {
+                    id,
+                    label: label.into(),
+                    description: None,
+                    focus,
+                    availability: Availability::Available,
+                },
+                variant,
+                theme,
+                &self.modality,
+                window,
+                respond(confirm),
+            )
+            .debug_selector(move || id.into())
+            .into_any_element()
+        };
+        ui::dialog(ui::Dialog {
+            id: "clear-progress-dialog", title: "Clear reading progress?".into(),
+            description: Some(format!("This clears the saved reading position and manual read mark for “{title}”. The EPUB, annotations, favorites and last-opened date are kept.").into()),
+            focus: &self.focus.dialog, initial: &self.focus.cancel, fallback: &self.focus.owner,
+            dismiss: ui::Dismiss::Cancel(Rc::new(respond(false))),
+        }, div(), vec![button("cancel-clear-progress", "Cancel", &self.focus.cancel, ButtonVariant::Secondary, false), button("confirm-clear-progress", "Clear progress", &self.focus.confirm, ButtonVariant::Primary, true)], theme, &self.modality, window, cx)
+    }
+
+    fn save_favorites(
+        &mut self,
+        intent: ReadingAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.favorites_availability() == Availability::Available {
+            self.save_reading(intent, self.selected.ids.clone(), true, window, cx);
+        }
+    }
+
+    fn save_reading(
+        &mut self,
+        intent: ReadingAction,
+        ids: HashSet<BookId>,
+        bulk: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.favorite_write {
             return;
         }
         let Some(presented) = &self.presented else {
@@ -309,18 +625,18 @@ impl LibraryView {
         let index = presented.index.clone();
         let archive = presented.archive.clone();
         let root = archive.root.clone();
-        let ids = self.selected.ids.clone();
-        // Leaving a destination drops its selection, but must not allow a second
-        // writer to overtake work already dispatched for the same records.
         self.favorite_write = true;
-        self.selected.saving = true;
-        self.selected.feedback = Some("Updating favorites…".into());
+        self.reading_failure = None;
+        if bulk {
+            self.selected.saving = true;
+            self.selected.feedback = Some("Updating favorites…".into());
+        }
         cx.notify();
+        let requested = ids.clone();
+        let previous = index.clone();
         cx.spawn_in(window, async move |view, cx| {
-            let (saved, failed, skipped) = cx
+            let (saved, failed, skipped, updated, series) = cx
                 .background_spawn(async move {
-                    // Favorite membership belongs to the reading record. A missing or
-                    // unreadable EPUB is still eligible, a retired catalog is not.
                     let records = ReadingRecords::open(&root);
                     let mut saved = HashSet::new();
                     let mut failed = HashSet::new();
@@ -330,58 +646,107 @@ impl LibraryView {
                             skipped += 1;
                             continue;
                         }
-                        if records.as_ref().is_ok_and(|records| {
-                            records
-                                .set_favorite(id.as_str(), matches!(intent, Favorites::Add))
-                                .is_ok()
-                        }) {
+                        if records
+                            .as_ref()
+                            .is_ok_and(|records| intent.save(records, &id).is_ok())
+                        {
                             saved.insert(id);
                         } else {
                             failed.insert(id);
                         }
                     }
-                    (saved, failed, skipped)
+                    let updated = if saved.is_empty() {
+                        None
+                    } else {
+                        records.as_ref().ok().and_then(|records| {
+                            index
+                                .books
+                                .get()
+                                .map(|books| Arc::new(books.refresh_reading(records, &saved)))
+                        })
+                    };
+                    let series = updated.as_ref().and_then(|books| {
+                        index
+                            .series
+                            .get()
+                            .and_then(|previous| previous.as_ref().ok())
+                            .map(|series| Arc::new(series.refresh_reading(books, &saved)))
+                    });
+                    (saved, failed, skipped, updated, series)
                 })
                 .await;
             let _ = cx.update(|window, cx| {
-                let _ = view.update(cx, |view, cx| {
-                    view.favorite_write = false;
-                    cx.notify();
-                    let Some(current) = view
-                        .presented
-                        .as_mut()
-                        .filter(|p| p.archive.id == archive.id && p.archive.root == archive.root)
-                    else {
-                        return;
-                    };
-                    if !saved.is_empty() || current.favorites.get().is_some_and(Result::is_err) {
-                        current.favorites = Arc::default();
-                        view.favorites = Scoped::default();
-                        if view.destination == Collection::Favorites {
+                let _ =
+                    view.update(cx, |view, cx| {
+                        view.favorite_write = false;
+                        cx.notify();
+                        let Some(current) = view.presented.as_mut().filter(|p| {
+                            p.archive.id == archive.id && p.archive.root == archive.root
+                        }) else {
+                            return;
+                        };
+                        if !saved.is_empty() {
+                            // A new accepted scan may have arrived during the write; never publish an old catalog over it.
+                            let next = SnapshotIndex::default();
+                            if Arc::ptr_eq(&current.index, &previous) {
+                                if let Some(books) = updated {
+                                    let _ = next.books.set(books);
+                                }
+                                if let Some(series) = series {
+                                    let _ = next.series.set(Ok(series));
+                                }
+                                if let Some(folders) = current.index.folders.get() {
+                                    let _ = next.folders.set(folders.clone());
+                                }
+                            }
+                            current.index.retired.store(true, Ordering::Release);
+                            current.index = Arc::new(next);
+                            if matches!(intent, ReadingAction::Favorite(_)) {
+                                if let Some(Ok(membership)) = current.favorites.get() {
+                                    let mut membership = membership.clone();
+                                    for id in &saved {
+                                        if matches!(intent, ReadingAction::Favorite(true)) {
+                                            membership.insert(id.clone());
+                                        } else {
+                                            membership.remove(id);
+                                        }
+                                    }
+                                    current.favorites = Arc::new(OnceLock::from(Ok(membership)));
+                                } else {
+                                    current.favorites = Arc::default();
+                                }
+                            }
+                            view.reading_revision = view.reading_revision.wrapping_add(1);
                             view.request_books(cx);
                         }
-                    }
-                    if !std::mem::take(&mut view.selected.saving) {
-                        return;
-                    }
-                    view.selected.ids.retain(|id| !saved.contains(id));
-                    view.selected.invalidate_count();
-                    if view.selected.len() == 0 && failed.is_empty() && skipped == 0 {
-                        view.finish_selection(window, cx);
-                    } else {
-                        view.selected.feedback = Some(
-                            format!(
-                                "{} saved · {} failed · {skipped} skipped",
-                                saved.len(),
-                                failed.len()
-                            )
-                            .into(),
-                        );
-                        view.selected.failed = failed;
-                        window.focus(&view.focus.selection_done, cx);
-                        cx.notify();
-                    }
-                });
+                        if !bulk {
+                            if !failed.is_empty() || skipped != 0 {
+                                view.reading_failure = requested.into_iter().next();
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        if !std::mem::take(&mut view.selected.saving) {
+                            return;
+                        }
+                        view.selected.ids.retain(|id| !saved.contains(id));
+                        view.selected.invalidate_count();
+                        if view.selected.len() == 0 && failed.is_empty() && skipped == 0 {
+                            view.finish_selection(window, cx);
+                        } else {
+                            view.selected.feedback = Some(
+                                format!(
+                                    "{} saved · {} failed · {skipped} skipped",
+                                    saved.len(),
+                                    failed.len()
+                                )
+                                .into(),
+                            );
+                            view.selected.failed = failed;
+                            window.focus(&view.focus.selection_done, cx);
+                            cx.notify();
+                        }
+                    });
             });
         })
         .detach();

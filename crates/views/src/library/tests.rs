@@ -3,6 +3,7 @@ use std::{fs, path::Path, sync::atomic::AtomicBool};
 use domain::{
     archive_registry::ArchiveRegistry,
     book_catalog::BookCatalog,
+    book_query::BookFacts,
     preferences::{Installation, ShortcutOverrides},
 };
 use gpui::{Bounds, Global, TestAppContext, VisualTestContext, WindowHandle, px, size};
@@ -855,7 +856,7 @@ fn unreadable_favorite_records_do_not_publish_a_false_empty_collection(cx: &mut 
     );
     input.run_until_parked();
     assert_eq!(titles_shown(window, &mut input), ["Original"]);
-    // Ordinary Books must not resolve favorite records ahead of demand.
+    // A newly requested Favorites collection must report a failed record read.
     fs::write(&path, b"invalid record").unwrap();
     let favorites = bounds(&mut input, "nav-favorites");
     input.simulate_click(favorites.center(), gpui::Modifiers::none());
@@ -2963,6 +2964,149 @@ fn book_details_keep_collection_geometry_and_selected_identity(cx: &mut TestAppC
         .unwrap();
     input.run_until_parked();
     assert!(input.debug_bounds("book-details").is_none());
+}
+
+/// Native actions must update the same durable record without moving its
+/// saved position on completion or losing unrelated state on reset.
+#[gpui::test]
+fn reading_actions_preserve_position_and_update_favorites(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "book.epub", Some("original.epub"));
+    let snapshot = reconcile(&archive.root);
+    let id = snapshot.present[0].id.clone();
+    let records = record_progress(&archive.root, &id, "book.epub");
+    let before = records.read(id.as_str()).unwrap().unwrap();
+    let (window, mut input) = presented_library(
+        cx,
+        Some((archive.clone(), Library::Ready(snapshot))),
+        Presentation {
+            show_continue_reading: false,
+            ..LIST
+        },
+    );
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    input.run_until_parked();
+    let row = bounds(&mut input, "book-0");
+    let favorite = bounds(&mut input, "favorite-book");
+    // A real invalid record rejects the edit, without a false active heart.
+    let record = fs::read_dir(archive.root.join(".archeion-native/records"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("reading-")
+        })
+        .unwrap();
+    let saved = fs::read(&record).unwrap();
+    fs::write(&record, b"damaged").unwrap();
+    click(&mut input, "favorite-book");
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Reading change not saved"), "{tree}");
+    assert_eq!(fs::read(&record).unwrap(), b"damaged");
+    assert!(input.debug_bounds("book-details").is_none());
+    fs::write(record, saved).unwrap();
+    click(&mut input, "favorite-book");
+    assert!(records.read(id.as_str()).unwrap().unwrap().is_favorite);
+    assert_eq!(bounds(&mut input, "book-0"), row);
+    assert_eq!(bounds(&mut input, "favorite-book"), favorite);
+    assert!(input.debug_bounds("book-details").is_none());
+    click(&mut input, "nav-favorites");
+    click(&mut input, "book-0");
+    click(&mut input, "details-completion");
+    let completed = records.read(id.as_str()).unwrap().unwrap();
+    assert!(completed.manually_marked_read);
+    assert_eq!(completed.position, before.position);
+    assert_eq!(completed.progress, before.progress);
+    let tree = input.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    assert!(tree.contains("Completed · 100%"), "{tree}");
+    click(&mut input, "details-completion");
+    let undone = records.read(id.as_str()).unwrap().unwrap();
+    assert!(!undone.manually_marked_read);
+    assert_eq!(undone.position, before.position);
+    assert_eq!(undone.progress, before.progress);
+    click(&mut input, "details-clear-progress");
+    click(&mut input, "cancel-clear-progress");
+    assert_eq!(records.read(id.as_str()).unwrap().unwrap(), undone);
+    click(&mut input, "details-clear-progress");
+    click(&mut input, "confirm-clear-progress");
+    let reset = ReadingRecords::open(&archive.root)
+        .unwrap()
+        .read(id.as_str())
+        .unwrap()
+        .unwrap();
+    assert!(reset.position.is_none());
+    assert!(reset.progress.is_none());
+    assert!(!reset.manually_marked_read);
+    assert!(reset.is_favorite);
+    assert_eq!(reset.last_opened_at_ms, before.last_opened_at_ms);
+    assert!(input.debug_bounds("book-details").is_some());
+    click(&mut input, "details-favorite");
+    assert!(!records.read(id.as_str()).unwrap().unwrap().is_favorite);
+    assert!(input.debug_bounds("book-details").is_some());
+    crate::tests::press(&mut input, "escape");
+    assert!(input.debug_bounds("library-no-favorites").is_some());
+    // Returning to Library must show the same book, not stale Favorites membership.
+    click(&mut input, "nav-library");
+    assert!(input.debug_bounds("book-0").is_some());
+    let view = library_view(window, &mut input);
+    assert!(input.update(|_, cx| {
+        !view.read(cx).shown_books().unwrap().index.books()[0]
+            .facts
+            .favorite
+    }));
+}
+
+/// A cover action is independent of inspection, including a cancelled press.
+#[gpui::test]
+fn reading_actions_grid_favorite_does_not_activate_cover(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "book.epub", Some("original.epub"));
+    let snapshot = reconcile(&archive.root);
+    let id = snapshot.present[0].id.clone();
+    let records = record_progress(&archive.root, &id, "book.epub");
+    let (_, mut input) = presented_library(
+        cx,
+        Some((archive, Library::Ready(snapshot))),
+        Presentation {
+            show_continue_reading: false,
+            ..GRID
+        },
+    );
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    input.run_until_parked();
+    let cover = bounds(&mut input, "book-cover-0");
+    let favorite = bounds(&mut input, "favorite-book");
+    let left = gpui::MouseButton::Left;
+    let modifiers = gpui::Modifiers::none();
+    input.simulate_mouse_move(favorite.center(), None, modifiers);
+    input.simulate_mouse_down(favorite.center(), left, modifiers);
+    input.simulate_mouse_move(cover.center(), left, modifiers);
+    input.simulate_mouse_up(cover.center(), left, modifiers);
+    input.run_until_parked();
+    assert!(!records.read(id.as_str()).unwrap().unwrap().is_favorite);
+    assert!(input.debug_bounds("book-details").is_none());
+
+    input.simulate_mouse_move(favorite.center(), None, modifiers);
+    click(&mut input, "favorite-book");
+    assert!(records.read(id.as_str()).unwrap().unwrap().is_favorite);
+    assert!(input.debug_bounds("book-details").is_none());
+    assert_eq!(bounds(&mut input, "favorite-book"), favorite);
+    assert_eq!(bounds(&mut input, "book-cover-0"), cover);
+
+    // A later press in the same slot removes the saved favorite, without
+    // consuming the ordinary cover's independent inspection action.
+    click(&mut input, "favorite-book");
+    assert!(!records.read(id.as_str()).unwrap().unwrap().is_favorite);
+    assert!(input.debug_bounds("book-details").is_none());
+    input.simulate_click(cover.center(), modifiers);
+    input.run_until_parked();
+    assert!(input.debug_bounds("book-details").is_some());
 }
 
 /// The inspected book remains identifiable in List without changing row geometry.

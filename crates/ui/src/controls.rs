@@ -363,6 +363,116 @@ pub fn icon_toggle(
         ))
 }
 
+/// The favorite action follows the surface it belongs to, not the generic
+/// selected-toggle treatment. Covers share the overflow button's face;
+/// rows and details keep their quieter legacy treatment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FavoritePlacement {
+    Cover,
+    Row,
+    Details,
+}
+
+pub fn favorite_toggle(
+    control: Control,
+    on: bool,
+    placement: FavoritePlacement,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let c = &theme.colors;
+    let unavailable = control.availability.reason().is_some();
+    let (size, look) = match placement {
+        FavoritePlacement::Cover => {
+            let (fill, line) = overlay_action_colors(theme);
+            let text = if on { c.accent_strong } else { c.text };
+            let face = Paint::new(fill, line, text);
+            (
+                ControlSize::Compact,
+                Look {
+                    rest: face,
+                    hover: face,
+                    pressed: Paint::new(c.pressed, line, if on { text } else { c.text_strong }),
+                },
+            )
+        }
+        FavoritePlacement::Row => {
+            let text = if on { c.accent_strong } else { c.muted };
+            let active_text = if on { text } else { c.text_strong };
+            (
+                ControlSize::Compact,
+                Look {
+                    rest: Paint::new(transparent(), c.quiet_line, text),
+                    hover: Paint::new(c.hover, c.quiet_line, active_text),
+                    pressed: Paint::new(c.pressed, c.quiet_line, active_text),
+                },
+            )
+        }
+        FavoritePlacement::Details => {
+            let (fill, hover, text, active_text) = if on {
+                (
+                    if c.contrast {
+                        c.canvas
+                    } else {
+                        c.accent.opacity(0.08)
+                    },
+                    if c.contrast {
+                        c.canvas
+                    } else {
+                        c.accent.opacity(0.12)
+                    },
+                    c.accent,
+                    c.accent_strong,
+                )
+            } else {
+                (transparent(), c.raised, c.muted, c.text_strong)
+            };
+            (
+                ControlSize::Standard,
+                Look {
+                    rest: Paint::new(fill, c.quiet_line, text),
+                    hover: Paint::new(hover, c.quiet_line, active_text),
+                    pressed: Paint::new(if on { fill } else { c.pressed }, c.quiet_line, text),
+                },
+            )
+        }
+    };
+    let role = if on {
+        IconRole::FavoriteFilled
+    } else {
+        IconRole::Favorite
+    };
+    let base = base(
+        control,
+        Role::Button,
+        true,
+        Hint::Name,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    activatable(base, look, Ring::Outside, theme, toggle)
+        .flex_none()
+        .justify_center()
+        .size(size.height())
+        .min_h(size.height())
+        .aria_toggled(Toggled::from(on))
+        .child(glyph(role, look, unavailable, theme))
+}
+
+/// The shared surface and outline for actions drawn over cover artwork.
+pub(crate) fn overlay_action_colors(theme: &Theme) -> (Hsla, Hsla) {
+    let c = &theme.colors;
+    if c.contrast {
+        (c.canvas, c.line)
+    } else {
+        (c.utility_chrome.opacity(0.88), c.text.opacity(0.11))
+    }
+}
+
 /// A two-state preference that applies immediately. Its name stays constant
 /// while its state changes, and the label and track form one hit area.
 pub fn switch(

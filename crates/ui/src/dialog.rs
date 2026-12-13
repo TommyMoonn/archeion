@@ -107,6 +107,8 @@ pub struct Drawer {
     pub progress: f32,
     pub closing: bool,
     pub header_action: AnyElement,
+    /// A second action next to the primary header action, or at the opposite edge when docked.
+    pub secondary_action: Option<AnyElement>,
     pub resize: AnyElement,
     pub scroll: Scroll,
 }
@@ -225,19 +227,25 @@ fn surface(
             "dialog-close".into()
         }
     });
-    let (header_action, resize, scroll) = match drawer_options {
+    let (header_action, secondary_action, resize, scroll) = match drawer_options {
         Some(options) => (
             Some(options.header_action),
+            options.secondary_action,
             Some(options.resize),
             options.scroll,
         ),
-        None => (None, None, scroll),
+        None => (None, None, None, scroll),
     };
     // The legacy dock has a floating unpin control, not the modal header.
     let (dock_action, header_action) = if docked {
         (header_action, None)
     } else {
         (None, header_action)
+    };
+    let (dock_secondary, header_secondary) = if docked {
+        (secondary_action, None)
+    } else {
+        (None, secondary_action)
     };
     let header = div()
         .flex()
@@ -283,6 +291,7 @@ fn surface(
                 .items_center()
                 .gap(reference(4.))
                 .child(action)
+                .children(header_secondary)
                 .child(close)
                 .into_any_element()
         } else {
@@ -433,6 +442,16 @@ fn surface(
                     .absolute()
                     .top(reference(14.))
                     .right(reference(18.))
+                    .bg(c.canvas)
+                    .child(action),
+            )
+        })
+        .when_some(dock_secondary, |frame, action| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(reference(14.))
+                    .left(reference(18.))
                     .bg(c.canvas)
                     .child(action),
             )

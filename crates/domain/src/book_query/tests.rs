@@ -921,3 +921,42 @@ fn series_volume_continuation_respects_reading_state_and_availability() {
     let series = SeriesIndex::new(&index, |book| Ok(book.facts)).unwrap();
     assert_eq!(series.entries()[0].continuation, SeriesTarget::Ambiguous);
 }
+
+/// A reading edit changes the series summary and next eligible book without
+/// treating an unverifiable saved position as unread.
+#[test]
+fn reading_projection_refreshes_series_and_excludes_unverified_progress() {
+    let mut a = book(1, "one.epub", Some("One"), None);
+    a.metadata.series = Some("Series".into());
+    a.metadata.volume = Some("1".into());
+    let mut b = book(2, "two.epub", Some("Two"), None);
+    b.metadata.series = Some("Series".into());
+    b.metadata.volume = Some("2".into());
+    let original = BookIndex::new([a.clone(), b.clone()]);
+    let series = SeriesIndex::new(&original, |book| Ok(book.facts)).unwrap();
+    assert_eq!(
+        series.entries()[0].continuation,
+        SeriesTarget::Eligible(id(1))
+    );
+    a.facts.status = ReadingStatus::Completed;
+    let completed = BookIndex::new([a.clone(), b.clone()]);
+    let changed = HashSet::from([id(1)]);
+    let updated = series.refresh_reading(&completed, &changed);
+    assert_eq!(updated.entries()[0].status_label(), "1 complete · 1 unread");
+    assert_eq!(
+        updated.entries()[0].continuation,
+        SeriesTarget::Eligible(id(2))
+    );
+    a.facts.status = ReadingStatus::Unread;
+    a.facts.status_known = false;
+    let unverified = BookIndex::new([a, b]);
+    let updated = updated.refresh_reading(&unverified, &changed);
+    assert_eq!(
+        updated.entries()[0].status_label(),
+        "1 unread · 1 unavailable"
+    );
+    assert_eq!(updated.entries()[0].continuation, SeriesTarget::Unavailable);
+    let mut unread = query("");
+    unread.filters.statuses = vec![StatusFilter::Unread];
+    assert_eq!(titles(&unverified, &unread), ["Two"]);
+}

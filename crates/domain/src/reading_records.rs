@@ -86,6 +86,9 @@ impl ReadingStatus {
 /// current when its position belongs to the present source.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReadingDetails {
+    pub is_favorite: bool,
+    pub manually_marked_read: bool,
+    pub can_clear_progress: bool,
     pub status: Option<ReadingStatus>,
     pub last_opened_at_ms: Option<u64>,
     pub position_unverified: bool,
@@ -313,6 +316,12 @@ impl ReadingRecords {
             }))
         };
         Ok(ReadingDetails {
+            is_favorite: record.is_favorite,
+            manually_marked_read: record.manually_marked_read,
+            can_clear_progress: record.position.is_some()
+                || record.progress.is_some()
+                || record.manually_marked_read
+                || record.has_unsettled_position(),
             status,
             last_opened_at_ms: record.last_opened_at_ms,
             position_unverified,

@@ -11,7 +11,9 @@
 use std::{
     cmp::{Ordering, Reverse},
     collections::{HashMap, HashSet},
+    io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering as AtomicOrdering},
 };
 
 use epub::SourceMetadata;
@@ -20,7 +22,7 @@ use crate::{
     archive_scan::Inspection,
     book_catalog::{Absence, BookId, Reconciliation},
     preferences::{BookSort, ReadingStatus as StatusFilter},
-    reading_records::ReadingStatus,
+    reading_records::{ReadingRecords, ReadingStatus},
 };
 
 mod continuation;
@@ -59,6 +61,12 @@ pub struct BookFacts {
     pub status: ReadingStatus,
     pub last_opened_at_ms: Option<u64>,
     pub missing_cover: bool,
+    pub reading_ready: bool,
+    pub status_known: bool,
+    pub manually_marked_read: bool,
+    pub can_clear_progress: bool,
+    pub has_current_position: bool,
+    pub position_unverified: bool,
 }
 
 impl Default for BookFacts {
@@ -68,6 +76,12 @@ impl Default for BookFacts {
             status: ReadingStatus::Unread,
             last_opened_at_ms: None,
             missing_cover: false,
+            reading_ready: true,
+            status_known: true,
+            manually_marked_read: false,
+            can_clear_progress: false,
+            has_current_position: false,
+            position_unverified: false,
         }
     }
 }
@@ -100,7 +114,7 @@ pub struct SourceFile {
 }
 
 /// A book as a collection presents it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct IndexedBook {
     pub id: BookId,
     pub path: PathBuf,
@@ -124,7 +138,7 @@ pub struct IndexedBook {
 /// The fields a search reads, in the order of their weight: a title match
 /// outranks an author match, which outranks a match in the file's name,
 /// folder or path.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct SearchFields {
     title: Folded,
     file_title: Folded,
@@ -289,7 +303,10 @@ impl BookFilters {
                     .any(|subject| one_of(&self.subjects, Some(subject), value_key)))
             && one_of(&self.languages, metadata.language.as_deref(), value_key)
             && one_of(&self.publishers, metadata.publisher.as_deref(), value_key)
-            && (self.statuses.is_empty() || self.statuses.contains(&book.status()))
+            && (self.statuses.is_empty()
+                || (book.facts.reading_ready
+                    && book.facts.status_known
+                    && self.statuses.contains(&book.status())))
             && (!self.favorites_only || favorite)
             && (!self.missing_metadata || book.missing_metadata())
             && (!self.missing_cover || book.facts.missing_cover)
@@ -347,7 +364,7 @@ pub enum Outcome {
 }
 
 /// The prepared books of one snapshot.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BookIndex {
     books: Vec<IndexedBook>,
 }
@@ -404,6 +421,108 @@ impl BookIndex {
             source: None,
         });
         Self::new(present.chain(absent))
+    }
+
+    /// Prepare reading facts once per accepted catalog, without scanning the EPUB directory.
+    pub fn read_snapshot(snapshot: &Reconciliation, root: &Path, retired: &AtomicBool) -> Self {
+        let mut index = Self::of_snapshot(snapshot, |_| BookFacts::default());
+        if index.books.is_empty() {
+            return index;
+        }
+        let records = ReadingRecords::open(root);
+        let existing = records.as_ref().ok().and_then(|records| {
+            records
+                .existing_ids(index.books.iter().map(|book| book.id.as_str()))
+                .ok()
+        });
+        // The set borrows the catalog IDs, so collect only the records that need reads first.
+        let facts: Vec<_> = index
+            .books
+            .iter()
+            .map(|book| {
+                if retired.load(AtomicOrdering::Relaxed) {
+                    return BookFacts {
+                        reading_ready: false,
+                        ..book.facts
+                    };
+                }
+                match (&records, &existing) {
+                    (Ok(records), Some(existing)) if existing.contains(book.id.as_str()) => {
+                        Self::read_book_facts(records, book)
+                    }
+                    (Ok(_), Some(_)) => book.facts,
+                    _ => BookFacts {
+                        reading_ready: false,
+                        ..book.facts
+                    },
+                }
+            })
+            .collect();
+        for (book, facts) in index.books.iter_mut().zip(facts) {
+            book.facts = facts;
+        }
+        index
+    }
+
+    fn read_book_facts(records: &ReadingRecords, book: &IndexedBook) -> BookFacts {
+        let path = (book.presence == Presence::Available).then_some(book.path.as_path());
+        match records.details(book.id.as_str(), path) {
+            Ok(reading) => BookFacts {
+                favorite: reading.is_favorite,
+                status: reading.status.unwrap_or(ReadingStatus::Unread),
+                last_opened_at_ms: reading.last_opened_at_ms,
+                reading_ready: true,
+                status_known: reading.status.is_some(),
+                manually_marked_read: reading.manually_marked_read,
+                can_clear_progress: reading.can_clear_progress,
+                has_current_position: reading.has_current_position,
+                position_unverified: reading.position_unverified,
+                ..book.facts
+            },
+            Err(_) => BookFacts {
+                reading_ready: false,
+                ..book.facts
+            },
+        }
+    }
+
+    /// Reuse search and ordering keys, refreshing only the changed reading records.
+    pub fn refresh_reading(&self, records: &ReadingRecords, changed: &HashSet<BookId>) -> Self {
+        let mut next = self.clone();
+        for book in &mut next.books {
+            if changed.contains(&book.id) {
+                book.facts = Self::read_book_facts(records, book);
+            }
+        }
+        next
+    }
+
+    pub fn cached_continuation(&self) -> io::Result<Vec<ContinueBook>> {
+        if self
+            .books
+            .iter()
+            .any(|book| book.presence == Presence::Available && !book.facts.reading_ready)
+        {
+            return Err(io::Error::other("Reading records could not be loaded"));
+        }
+        let mut candidates: Vec<_> = self
+            .books
+            .iter()
+            .enumerate()
+            .filter_map(|(at, book)| match book.facts.status {
+                ReadingStatus::InProgress(progress)
+                    if book.presence == Presence::Available && book.facts.has_current_position =>
+                {
+                    Some(ContinueBook { at, progress })
+                }
+                _ => None,
+            })
+            .collect();
+        candidates.sort_unstable_by(|left, right| {
+            self.compare(left.at, right.at, BookSort::RecentlyOpened)
+        });
+        candidates.truncate(5);
+        Ok(candidates)
     }
 
     pub fn books(&self) -> &[IndexedBook] {

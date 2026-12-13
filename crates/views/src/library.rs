@@ -24,8 +24,8 @@ use std::{
 use domain::{
     book_catalog::{BookId, Reconciliation},
     book_query::{
-        BookFacts, BookFilters, BookIndex, BookQuery, Collection as BookCollection, ContinueBook,
-        IndexedBook, Outcome, Presence, QueryResult, SeriesEntry, SeriesIndex,
+        BookFilters, BookIndex, BookQuery, Collection as BookCollection, ContinueBook, IndexedBook,
+        Outcome, Presence, QueryResult, SeriesEntry, SeriesIndex,
     },
     preferences::{BookSort, BookView, CardSize, FolderSort, FolderView, SeriesSort},
     reading_records::ReadingRecords,
@@ -245,6 +245,7 @@ struct BooksScope {
     snapshot: Arc<Reconciliation>,
     query: BookQuery,
     continuation: bool,
+    reading_revision: u64,
     folder: Option<PathBuf>,
     folder_sort: Option<FolderSort>,
     series: Option<String>,
@@ -255,6 +256,7 @@ impl PartialEq for BooksScope {
         Arc::ptr_eq(&self.snapshot, &other.snapshot)
             && self.query == other.query
             && self.continuation == other.continuation
+            && self.reading_revision == other.reading_revision
             && self.folder == other.folder
             && self.folder_sort == other.folder_sort
             && self.series == other.series
@@ -336,6 +338,9 @@ pub struct LibraryView {
     /// destination or archive change clears them (LIB-018).
     selected: selection::Selection,
     favorite_write: bool,
+    reading_revision: u64,
+    reading_failure: Option<BookId>,
+    reset_target: Option<BookId>,
     /// Where the collection keeps its place across a layout change.
     anchor: Option<collection::Anchor>,
 }
@@ -346,6 +351,7 @@ pub struct LibraryView {
 struct Item {
     focus: FocusHandle,
     menu: FocusHandle,
+    favorite: FocusHandle,
     title: Extent,
     detail: Extent,
     file: Extent,
@@ -554,6 +560,9 @@ impl LibraryView {
             item_frame: 0,
             selected: selection::Selection::default(),
             favorite_write: false,
+            reading_revision: 0,
+            reading_failure: None,
+            reset_target: None,
             anchor: None,
         };
         view.present(archive);
@@ -591,6 +600,8 @@ impl LibraryView {
         };
         if !same_folder || !matches!(archive, Some((_, Library::Ready(_)))) {
             self.confirming_rescan = false;
+            self.reset_target = None;
+            self.reading_failure = None;
         }
         self.freshness = freshness;
         if !unchanged {
@@ -723,6 +734,7 @@ impl LibraryView {
         let item = self.items.entry(book.id.clone()).or_insert_with(|| Item {
             focus: cx.focus_handle().tab_stop(true),
             menu: cx.focus_handle().tab_stop(true),
+            favorite: cx.focus_handle().tab_stop(true),
             title: Extent::default(),
             detail: Extent::default(),
             file: Extent::default(),
@@ -848,6 +860,7 @@ impl LibraryView {
     /// Where the current destination is left: a return not yet made, or the
     /// first book in view. Leaving clears the selection (LIB-018).
     fn leave(&mut self) -> route::Position {
+        self.reset_target = None;
         self.selected = selection::Selection::default();
         self.details = details::Details::default();
         self.restore.take().unwrap_or_else(|| {
@@ -979,6 +992,7 @@ impl LibraryView {
             snapshot,
             query,
             continuation,
+            reading_revision: self.reading_revision,
             folder: if self.destination == Collection::Folders {
                 self.folder_navigation.current.clone()
             } else {
@@ -1008,16 +1022,22 @@ impl LibraryView {
             let books = index
                 .books
                 .get_or_init(|| {
-                    Arc::new(BookIndex::of_snapshot(&snapshot, |_| BookFacts::default()))
+                    Arc::new(BookIndex::read_snapshot(&snapshot, &root, &index.retired))
                 })
                 .clone();
             let detail = if let Some(key) = &series {
                 let series_index = index
                     .series
                     .get_or_init(|| {
-                        SeriesIndex::read(&books, &root, &index.retired)
-                            .map(Arc::new)
-                            .map_err(Arc::new)
+                        SeriesIndex::new(&books, |book| {
+                            if book.facts.reading_ready {
+                                Ok(book.facts)
+                            } else {
+                                Err(io::Error::other("Reading records could not be loaded"))
+                            }
+                        })
+                        .map(Arc::new)
+                        .map_err(Arc::new)
                     })
                     .as_ref()
                     .map_err(Arc::clone)?
@@ -1062,7 +1082,7 @@ impl LibraryView {
                     .continuation
                     .get_or_init(|| {
                         books
-                            .continue_reading(&root, &index.retired)
+                            .cached_continuation()
                             .map(Arc::<[ContinueBook]>::from)
                             .map_err(|error| {
                                 if !index.retired.load(Ordering::Relaxed) {
@@ -1546,6 +1566,9 @@ impl Render for LibraryView {
             .children(details)
             .when(self.confirming_rescan, |root| {
                 root.child(self.rescan_dialog(&theme, window, cx))
+            })
+            .when(self.reset_target.is_some(), |root| {
+                root.child(self.reset_dialog(&theme, window, cx))
             })
     }
 }
@@ -2341,10 +2364,16 @@ impl LibraryView {
             if self
                 .continuation_items
                 .values()
-                .any(|item| item.focus.is_focused(window))
+                .chain(self.items.values())
+                .any(|item| {
+                    item.focus.is_focused(window)
+                        || item.favorite.is_focused(window)
+                        || item.menu.is_focused(window)
+                })
             {
                 self.focus_search(window, cx);
             }
+            self.items.clear();
             self.continuation_items.clear();
             self.anchor = None;
         }

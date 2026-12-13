@@ -1,6 +1,6 @@
 //! Series overview projection of accepted source metadata and authored reading records.
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -76,11 +76,12 @@ pub enum SeriesTarget {
     NoTarget,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SeriesVolume {
     pub at: usize,
     pub id: BookId,
     pub status: ReadingStatus,
+    pub status_known: bool,
     presence: Presence,
     last_opened: Option<u64>,
     label: String,
@@ -94,6 +95,7 @@ impl SeriesVolume {
             at,
             id: book.id.clone(),
             status: facts.status,
+            status_known: facts.reading_ready && facts.status_known,
             presence: book.presence,
             last_opened: facts.last_opened_at_ms,
             number: Number::parse(&label),
@@ -102,7 +104,7 @@ impl SeriesVolume {
     }
 
     fn target(&self) -> SeriesTarget {
-        if self.presence == Presence::Available {
+        if self.presence == Presence::Available && self.status_known {
             SeriesTarget::Eligible(self.id.clone())
         } else {
             SeriesTarget::Unavailable
@@ -110,13 +112,14 @@ impl SeriesVolume {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SeriesEntry {
     pub key: String,
     pub name: String,
     pub volumes: usize,
     pub started: usize,
     pub completed: usize,
+    unavailable: usize,
     pub latest_opened: Option<u64>,
     /// A real catalog position, not a synthetic volume identity.
     pub representative: usize,
@@ -230,8 +233,6 @@ impl SeriesEntry {
         });
         let mut numbers = BTreeMap::<&Number, usize>::new();
         let mut labels = BTreeMap::<&str, usize>::new();
-        let mut current: Option<&SeriesVolume> = None;
-        let mut first_unread = None;
         for (position, volume) in self.members.iter().enumerate() {
             self.by_position.insert(volume.at, position);
             self.by_id.insert(volume.id.clone(), position);
@@ -240,27 +241,7 @@ impl SeriesEntry {
             } else if !volume.label.is_empty() {
                 *labels.entry(&volume.label).or_default() += 1;
             }
-            match volume.status {
-                ReadingStatus::InProgress(_)
-                    if current.is_none_or(|old| volume.last_opened > old.last_opened) =>
-                {
-                    current = Some(volume)
-                }
-                ReadingStatus::Unread if first_unread.is_none() => first_unread = Some(position),
-                _ => {}
-            }
         }
-        self.continuation = if let Some(current) = current {
-            current.target()
-        } else if let Some(position) = first_unread {
-            if self.unique_number(position) {
-                self.members[position].target()
-            } else {
-                SeriesTarget::Ambiguous
-            }
-        } else {
-            SeriesTarget::NoTarget
-        };
         self.repeated_hints = numbers
             .iter()
             .filter(|(_, count)| **count > 1)
@@ -285,17 +266,60 @@ impl SeriesEntry {
             }
             previous = Some(number);
         }
+        self.update_reading_summary();
+    }
+
+    /// Reading changes do not change volume numbers, membership or title ordering.
+    fn update_reading_summary(&mut self) {
+        self.started = 0;
+        self.completed = 0;
+        self.unavailable = 0;
+        self.latest_opened = None;
+        let mut current: Option<&SeriesVolume> = None;
+        let mut first_unread = None;
+        for (position, volume) in self.members.iter().enumerate() {
+            self.latest_opened = self.latest_opened.max(volume.last_opened);
+            if !volume.status_known {
+                self.unavailable += 1;
+                first_unread.get_or_insert(position);
+                continue;
+            }
+            match volume.status {
+                ReadingStatus::InProgress(_) => {
+                    self.started += 1;
+                    if current.is_none_or(|old| volume.last_opened > old.last_opened) {
+                        current = Some(volume);
+                    }
+                }
+                ReadingStatus::Completed => self.completed += 1,
+                ReadingStatus::Unread => {
+                    first_unread.get_or_insert(position);
+                }
+            }
+        }
+        self.continuation = if let Some(current) = current {
+            current.target()
+        } else if let Some(position) = first_unread {
+            if self.unique_number(position) {
+                self.members[position].target()
+            } else {
+                SeriesTarget::Ambiguous
+            }
+        } else {
+            SeriesTarget::NoTarget
+        };
     }
 
     pub fn status_label(&self) -> String {
         if self.completed == self.volumes {
             return "Series complete".into();
         }
-        let unread = self.volumes - self.completed - self.started;
+        let unread = self.volumes - self.completed - self.started - self.unavailable;
         [
             (self.started, "in progress"),
             (self.completed, "complete"),
             (unread, "unread"),
+            (self.unavailable, "unavailable"),
         ]
         .into_iter()
         .filter(|(count, _)| *count != 0)
@@ -305,7 +329,7 @@ impl SeriesEntry {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SeriesIndex {
     entries: Vec<SeriesEntry>,
     by_key: HashMap<String, usize>,
@@ -333,6 +357,7 @@ impl SeriesIndex {
                         volumes: 0,
                         started: 0,
                         completed: 0,
+                        unavailable: 0,
                         latest_opened: None,
                         representative: at,
                         title_key: sort_key(name),
@@ -348,12 +373,6 @@ impl SeriesIndex {
             });
             entry.members.push(SeriesVolume::new(at, book, facts));
             entry.volumes += 1;
-            match facts.status {
-                ReadingStatus::Completed => entry.completed += 1,
-                ReadingStatus::InProgress(_) => entry.started += 1,
-                ReadingStatus::Unread => {}
-            }
-            entry.latest_opened = entry.latest_opened.max(facts.last_opened_at_ms);
             // Prefer a present source for the cover. Within that class use stable
             // catalog identity ordering, independent of volume sequencing.
             let old = &books.books()[entry.representative];
@@ -385,6 +404,28 @@ impl SeriesIndex {
             .map(|(at, entry)| (entry.key.clone(), at))
             .collect();
         Ok(Self { entries, by_key })
+    }
+
+    /// Refresh reading summaries only for series containing changed records.
+    /// Membership and natural volume order belong to the same catalog snapshot.
+    pub fn refresh_reading(&self, books: &BookIndex, changed: &HashSet<BookId>) -> Self {
+        let mut next = self.clone();
+        for entry in &mut next.entries {
+            let mut affected = false;
+            for volume in &mut entry.members {
+                if changed.contains(&volume.id) {
+                    let facts = books.books()[volume.at].facts;
+                    volume.status = facts.status;
+                    volume.status_known = facts.reading_ready && facts.status_known;
+                    volume.last_opened = facts.last_opened_at_ms;
+                    affected = true;
+                }
+            }
+            if affected {
+                entry.update_reading_summary();
+            }
+        }
+        next
     }
 
     pub fn position(&self, key: &str) -> Option<usize> {
