@@ -620,6 +620,62 @@ pub fn checkbox(
     .child(div().min_w_0().child(label))
 }
 
+/// A compact pill that names one applied value, such as an active filter,
+/// with an action that removes it. `control` names the remove action; the
+/// label stays visible text. Place each token in its own identified parent
+/// so the remove actions keep separate state.
+pub fn removable_token(
+    label: SharedString,
+    control: Control,
+    theme: &Theme,
+    modality: &FocusModality,
+    window: &Window,
+    remove: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let c = &theme.colors;
+    let unavailable = control.availability.reason().is_some();
+    let look = Look {
+        rest: Paint::new(transparent(), c.quiet_line, c.muted),
+        hover: Paint::new(c.hover, c.quiet_line, c.text_strong),
+        pressed: Paint::new(c.pressed, c.quiet_line, c.text_strong),
+    };
+    let mut base = base(
+        control,
+        Role::Button,
+        true,
+        Hint::Name,
+        theme,
+        modality,
+        window,
+        |_| {},
+    );
+    let side = reference(23.);
+    base.face_radius = side / 2.;
+    let button = activatable(base, look, Ring::Inside, theme, remove)
+        .flex_none()
+        .justify_center()
+        .size(side)
+        .rounded_full()
+        .child(glyph(IconRole::Close, look, unavailable, theme).size(reference(12.)));
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(reference(3.))
+        .min_h(reference(28.))
+        .max_w_full()
+        .pl(reference(9.))
+        .pr(reference(3.))
+        .rounded_full()
+        .border(BORDER)
+        .border_color(c.line)
+        .bg(c.surface)
+        .text_color(c.text)
+        .typography(TypeRole::Caption.style(), theme)
+        .child(div().min_w_0().truncate().child(label))
+        .child(button)
+}
+
 /// A selectable row in a list (CMP-036, CLR-008). Selection fills the whole
 /// row with the neutral raised fill of the current navigation item, distinct
 /// from hover and from the keyboard focus indicator. The caller

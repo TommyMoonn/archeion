@@ -4,7 +4,7 @@ use domain::{
     archive_registry::ArchiveRegistry,
     book_catalog::BookCatalog,
     book_query::BookFacts,
-    preferences::{Installation, ShortcutOverrides},
+    preferences::{Installation, ReadingStatus, ShortcutOverrides},
 };
 use gpui::{Bounds, Global, TestAppContext, VisualTestContext, WindowHandle, px, size};
 
@@ -88,6 +88,14 @@ struct Chosen(Vec<BookView>);
 
 impl Global for Chosen {}
 
+/// The Books sorts and filters chosen in the Library, in order.
+#[derive(Default)]
+struct QueryChoices {
+    sorts: Vec<BookSort>,
+    filters: Vec<BookFilters>,
+}
+impl Global for QueryChoices {}
+
 #[derive(Default)]
 struct Widths(Vec<u16>);
 impl Global for Widths {}
@@ -99,30 +107,45 @@ struct DetailsChoices {
 }
 impl Global for DetailsChoices {}
 
-const GRID: Presentation = Presentation {
-    series_view: BookView::Grid,
-    series_sort: SeriesSort::Title,
-    series_card_size: CardSize::Medium,
-    series_unsaved: false,
-    folder_view: FolderView::List,
-    folder_sort: FolderSort::Name,
-    folder_card_size: CardSize::Medium,
-    folder_unsaved: false,
-    sidebar_width: None,
-    width_unsaved: false,
-    details_pinned: false,
-    details_width: 336,
-    details_unsaved: false,
-    view: BookView::Grid,
-    card_size: CardSize::Medium,
-    show_continue_reading: true,
-    unsaved: false,
-};
+fn grid() -> Presentation {
+    Presentation {
+        series_view: BookView::Grid,
+        series_sort: SeriesSort::Title,
+        series_card_size: CardSize::Medium,
+        series_unsaved: false,
+        folder_view: FolderView::List,
+        folder_sort: FolderSort::Name,
+        folder_card_size: CardSize::Medium,
+        folder_unsaved: false,
+        sidebar_width: None,
+        width_unsaved: false,
+        details_pinned: false,
+        details_width: 336,
+        details_unsaved: false,
+        view: BookView::Grid,
+        sort: BookSort::Title,
+        filters: BookFilters {
+            series: Vec::new(),
+            subjects: Vec::new(),
+            languages: Vec::new(),
+            publishers: Vec::new(),
+            statuses: Vec::new(),
+            favorites_only: false,
+            missing_metadata: false,
+            missing_cover: false,
+        },
+        card_size: CardSize::Medium,
+        show_continue_reading: true,
+        unsaved: false,
+    }
+}
 
-const LIST: Presentation = Presentation {
-    view: BookView::List,
-    ..GRID
-};
+fn list() -> Presentation {
+    Presentation {
+        view: BookView::List,
+        ..grid()
+    }
+}
 
 #[derive(Default)]
 struct Rescans(usize);
@@ -139,6 +162,8 @@ const ACTIONS: LibraryActions = LibraryActions {
     retry: |_, _| {},
     rescan: |_, cx| cx.global_mut::<Rescans>().0 += 1,
     choose_view: |view, cx| cx.global_mut::<Chosen>().0.push(view),
+    choose_sort: |sort, cx| cx.global_mut::<QueryChoices>().sorts.push(sort),
+    choose_filters: |filters, cx| cx.global_mut::<QueryChoices>().filters.push(filters),
     choose_folder_view: |_, _| {},
     choose_folder_sort: |_, _| {},
     choose_series_view: |_, _| {},
@@ -171,7 +196,7 @@ fn library(
     cx: &mut TestAppContext,
     archive: Option<(ActiveArchive, Library)>,
 ) -> (WindowHandle<HostWindow>, VisualTestContext) {
-    presented_library(cx, archive, GRID)
+    presented_library(cx, archive, grid())
 }
 
 fn presented_library(
@@ -182,6 +207,7 @@ fn presented_library(
     crate::tests::prepare(cx);
     cx.set_global(Opened::default());
     cx.set_global(Chosen::default());
+    cx.set_global(QueryChoices::default());
     cx.set_global(Rescans::default());
     cx.set_global(Widths::default());
     cx.set_global(DetailsChoices::default());
@@ -190,7 +216,7 @@ fn presented_library(
             WindowContent::Library {
                 archive,
                 freshness: Freshness::Current,
-                presentation,
+                presentation: Box::new(presentation),
                 actions: ACTIONS,
             },
             |_, _, _| false,
@@ -334,7 +360,7 @@ fn releasing_the_expanding_sidebar_without_dragging_resumes_from_the_handle(
         None,
         Presentation {
             sidebar_width: Some(360),
-            ..GRID
+            ..grid()
         },
     );
     input.simulate_resize(size(px(1280.), px(720.)));
@@ -365,7 +391,7 @@ fn sidebar_keyboard_adjustment_collapse_focus_and_narrow_restore(cx: &mut TestAp
         None,
         Presentation {
             sidebar_width: Some(312),
-            ..GRID
+            ..grid()
         },
     );
     cx.set_global(Shortcuts(ShortcutOverrides::default()));
@@ -494,7 +520,7 @@ fn snapshot_changes_keep_the_page_scroll_position(cx: &mut TestAppContext) {
         );
     }
     let (window, mut input) =
-        presented_library(cx, Some((archive.clone(), Library::Pending)), LIST);
+        presented_library(cx, Some((archive.clone(), Library::Pending)), list());
     input.simulate_resize(size(px(900.), px(600.)));
     let header = bounds(&mut input, "library-header");
     let rescan = bounds(&mut input, "rescan-library");
@@ -851,7 +877,7 @@ fn unreadable_favorite_records_do_not_publish_a_false_empty_collection(cx: &mut 
         Some((archive.clone(), Library::Ready(initial))),
         Presentation {
             show_continue_reading: false,
-            ..GRID
+            ..grid()
         },
     );
     input.run_until_parked();
@@ -1333,7 +1359,7 @@ fn focus_first_book(window: WindowHandle<HostWindow>, input: &mut VisualTestCont
 /// using the test clock, rather than testing an easing implementation.
 #[gpui::test]
 fn wheel_scroll_glides_with_decorative_animations_disabled(cx: &mut TestAppContext) {
-    let (_root, window, mut input) = many_books(cx, 60, LIST);
+    let (_root, window, mut input) = many_books(cx, 60, list());
     let region = bounds(&mut input, "library-page-region");
     let view = library_view(window, &mut input);
     input.update(|_, cx| cx.set_reduce_motion(false));
@@ -1378,8 +1404,8 @@ fn wheel_scroll_glides_with_decorative_animations_disabled(cx: &mut TestAppConte
 #[gpui::test]
 fn a_large_collection_draws_only_the_books_near_the_view(cx: &mut TestAppContext) {
     let count = 400;
-    for presentation in [GRID, LIST] {
-        let (_root, window, mut input) = many_books(cx, count, presentation);
+    for presentation in [grid(), list()] {
+        let (_root, window, mut input) = many_books(cx, count, presentation.clone());
         assert_eq!(shown(window, &mut input), Some(count));
         let label = window
             .update(&mut input, |host, _, cx| {
@@ -1423,7 +1449,7 @@ fn a_large_collection_draws_only_the_books_near_the_view(cx: &mut TestAppContext
 #[gpui::test]
 fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
     let count = 400;
-    let (_root, window, mut input) = many_books(cx, count, GRID);
+    let (_root, window, mut input) = many_books(cx, count, grid());
     focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown pagedown pagedown");
     let view = library_view(window, &mut input);
@@ -1449,25 +1475,25 @@ fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
     for presentation in [
         Presentation {
             sidebar_width: Some(360),
-            ..GRID
+            ..grid()
         },
         Presentation {
             sidebar_width: Some(200),
-            ..GRID
+            ..grid()
         },
-        LIST,
+        list(),
         Presentation {
             card_size: CardSize::Small,
-            ..GRID
+            ..grid()
         },
         Presentation {
             card_size: CardSize::Large,
-            ..GRID
+            ..grid()
         },
     ] {
         window
             .update(&mut input, |host, _, cx| {
-                host.set_presentation(presentation, cx)
+                host.set_presentation(presentation.clone(), cx)
             })
             .unwrap();
         input.run_until_parked();
@@ -1499,23 +1525,23 @@ fn a_new_presentation_keeps_the_first_book_in_view(cx: &mut TestAppContext) {
 /// DSN-004).
 #[gpui::test]
 fn items_keep_one_geometry_whatever_their_content_or_selection(cx: &mut TestAppContext) {
-    let (_root, window, mut input) = many_books(cx, 12, GRID);
+    let (_root, window, mut input) = many_books(cx, 12, grid());
     let view = library_view(window, &mut input);
     for presentation in [
-        GRID,
+        grid(),
         Presentation {
             card_size: CardSize::Small,
-            ..GRID
+            ..grid()
         },
         Presentation {
             card_size: CardSize::Large,
-            ..GRID
+            ..grid()
         },
-        LIST,
+        list(),
     ] {
         window
             .update(&mut input, |host, _, cx| {
-                host.set_presentation(presentation, cx)
+                host.set_presentation(presentation.clone(), cx)
             })
             .unwrap();
         let items = |input: &mut VisualTestContext| {
@@ -1561,7 +1587,7 @@ fn items_keep_one_geometry_whatever_their_content_or_selection(cx: &mut TestAppC
 /// starts at its top (G.14 F8).
 #[gpui::test]
 fn the_same_archive_at_another_folder_starts_at_its_top(cx: &mut TestAppContext) {
-    let (root, window, mut input) = many_books(cx, 60, LIST);
+    let (root, window, mut input) = many_books(cx, 60, list());
     let book = bounds(&mut input, "book-0");
     focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown");
@@ -1661,7 +1687,7 @@ fn click(input: &mut VisualTestContext, selector: &'static str) {
 #[gpui::test]
 fn multiselection_pointer_range_offscreen_and_filtered_actions(cx: &mut TestAppContext) {
     let count = 60;
-    let (_root, window, mut input) = many_books(cx, count, LIST);
+    let (_root, window, mut input) = many_books(cx, count, list());
     let view = library_view(window, &mut input);
     let selected =
         |input: &mut VisualTestContext| input.update(|_, cx| view.read(cx).selected.len());
@@ -1734,7 +1760,7 @@ fn multiselection_pointer_range_offscreen_and_filtered_actions(cx: &mut TestAppC
 
 #[gpui::test]
 fn book_context_uses_the_invoked_book_and_respects_multiselection(cx: &mut TestAppContext) {
-    let (_root, window, mut input) = many_books(cx, 6, GRID);
+    let (_root, window, mut input) = many_books(cx, 6, grid());
     input.simulate_accessibility_activation();
     focus_first_book(window, &mut input);
     let origin = input.update(|window, cx| window.focused(cx).unwrap());
@@ -1793,7 +1819,7 @@ fn book_context_uses_the_invoked_book_and_respects_multiselection(cx: &mut TestA
     }));
     assert_eq!(selected_titles(window, &mut input), both);
     window
-        .update(&mut input, |host, _, cx| host.set_presentation(LIST, cx))
+        .update(&mut input, |host, _, cx| host.set_presentation(list(), cx))
         .unwrap();
     input.run_until_parked();
     assert!(input.update(|window, _| {
@@ -1839,7 +1865,7 @@ fn bulk_favorites_retry_only_failed_records_and_include_missing_books(cx: &mut T
     let original = fs::read(&record).unwrap();
     fs::write(&record, b"damaged").unwrap();
     let (window, mut input) =
-        presented_library(cx, Some((archive, Library::Ready(snapshot))), GRID);
+        presented_library(cx, Some((archive, Library::Ready(snapshot))), grid());
     input.run_until_parked();
     click(&mut input, "select-books");
     click(&mut input, "selection-all");
@@ -1871,12 +1897,13 @@ fn multiselection_reconciles_known_absent_records() {
     add(root.path(), "b.epub", None);
     let snapshot = reconcile(root.path());
     let index = Arc::new(BookIndex::of_snapshot(&snapshot, |_| BookFacts::default()));
-    let result = index.query(&BookQuery {
+    let query = BookQuery {
         collection: BookCollection::Library,
         text: String::new(),
         filters: BookFilters::default(),
         sort: BookSort::Title,
-    });
+    };
+    let result = index.query(&query);
     let positions = result
         .books
         .iter()
@@ -1884,6 +1911,8 @@ fn multiselection_reconciles_known_absent_records() {
         .map(|(position, &at)| (index.books()[at].id.clone(), position))
         .collect();
     let books = Arc::new(Books {
+        options: Arc::new(index.filter_options()),
+        applied: query,
         index,
         result,
         positions,
@@ -1905,7 +1934,7 @@ fn multiselection_reconciles_known_absent_records() {
 
 #[gpui::test]
 fn rescan_requires_confirmation_for_the_current_archive(cx: &mut TestAppContext) {
-    let (root, window, mut input) = many_books(cx, 2, GRID);
+    let (root, window, mut input) = many_books(cx, 2, grid());
     let view = library_view(window, &mut input);
     input.update(|window, cx| window.focus(&view.read(cx).focus.workspace_menu.clone(), cx));
     crate::tests::press(&mut input, "shift-f10 end enter");
@@ -1963,7 +1992,7 @@ fn rescan_requires_confirmation_for_the_current_archive(cx: &mut TestAppContext)
 /// INT-008, LIB-003, LIB-018).
 #[gpui::test]
 fn a_destination_returns_to_its_first_book_without_its_selection(cx: &mut TestAppContext) {
-    let (_root, window, mut input) = many_books(cx, 400, GRID);
+    let (_root, window, mut input) = many_books(cx, 400, grid());
     focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown pagedown pagedown");
     let first = top_book(window, &mut input);
@@ -1995,7 +2024,7 @@ fn a_destination_returns_to_its_first_book_without_its_selection(cx: &mut TestAp
     // In List, where each row is one book, the round trip returns to the
     // exact book, and Favorites stays at its own top whatever Library did.
     window
-        .update(&mut input, |host, _, cx| host.set_presentation(LIST, cx))
+        .update(&mut input, |host, _, cx| host.set_presentation(list(), cx))
         .unwrap();
     let listed = top_book(window, &mut input);
     click(&mut input, "nav-favorites");
@@ -2012,7 +2041,7 @@ fn a_destination_returns_to_its_first_book_without_its_selection(cx: &mut TestAp
 /// in view at the top rather than scrolled past (INT-008).
 #[gpui::test]
 fn a_return_from_between_rows_keeps_the_next_row_in_view(cx: &mut TestAppContext) {
-    let (_root, window, mut input) = many_books(cx, 400, GRID);
+    let (_root, window, mut input) = many_books(cx, 400, grid());
     focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown pagedown");
     let view = library_view(window, &mut input);
@@ -2089,7 +2118,7 @@ fn a_return_from_between_rows_keeps_the_next_row_in_view(cx: &mut TestAppContext
 /// near where it was (INT-009, LIB-020).
 #[gpui::test]
 fn a_return_reconciles_a_changed_or_removed_target(cx: &mut TestAppContext) {
-    let (_root, window, mut input) = many_books(cx, 60, LIST);
+    let (_root, window, mut input) = many_books(cx, 60, list());
     focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "pagedown");
     let view = library_view(window, &mut input);
@@ -2147,7 +2176,7 @@ fn a_return_reconciles_a_changed_or_removed_target(cx: &mut TestAppContext) {
 /// state crosses between archives (ST-002, ST-005, ARC-007).
 #[gpui::test]
 fn each_archive_returns_to_its_own_destination_search_and_place(cx: &mut TestAppContext) {
-    let (root, window, mut input) = many_books(cx, 80, LIST);
+    let (root, window, mut input) = many_books(cx, 80, list());
     let view = library_view(window, &mut input);
     let alpha = input.update(|_, cx| view.read(cx).presented.as_ref().unwrap().archive.clone());
     let beta = named_archive(root.path(), "Beta");
@@ -2194,7 +2223,7 @@ fn each_archive_returns_to_its_own_destination_search_and_place(cx: &mut TestApp
 /// back the previous archive's query, even when both searches are empty.
 #[gpui::test]
 fn undo_does_not_carry_a_search_across_archives(cx: &mut TestAppContext) {
-    let (root, window, mut input) = many_books(cx, 4, LIST);
+    let (root, window, mut input) = many_books(cx, 4, list());
     let beta = named_archive(root.path(), "Beta");
     add(&beta.root, "b.epub", Some("original.epub"));
     click(&mut input, "library-search");
@@ -2219,7 +2248,7 @@ fn undo_does_not_carry_a_search_across_archives(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_short_result_deep_in_a_long_collection_is_drawn(cx: &mut TestAppContext) {
     let count = 400;
-    let (_root, window, mut input) = many_books(cx, count, GRID);
+    let (_root, window, mut input) = many_books(cx, count, grid());
     focus_first_book(window, &mut input);
     crate::tests::press(&mut input, "end");
     assert!(drawn(&mut input, count).contains(&(count - 1)));
@@ -2285,8 +2314,8 @@ fn record_progress(root: &Path, id: &BookId, file: &str) -> ReadingRecords {
 #[ignore = "measurement; reports timings without enforcing them"]
 fn measures_collection_frames(cx: &mut TestAppContext) {
     for count in [500, 2_000, 10_000] {
-        for presentation in [GRID, LIST] {
-            let (_root, window, mut input) = many_books(cx, count, presentation);
+        for presentation in [grid(), list()] {
+            let (_root, window, mut input) = many_books(cx, count, presentation.clone());
             let view = library_view(window, &mut input);
             let step = px(800. / 3.);
             let mut frames: Vec<f64> = (1..=120)
@@ -2354,7 +2383,7 @@ fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut
             host.set_presentation(
                 Presentation {
                     show_continue_reading: false,
-                    ..GRID
+                    ..grid()
                 },
                 cx,
             )
@@ -2363,7 +2392,7 @@ fn continue_reading_preview_follows_scope_preference_and_saved_progress(cx: &mut
     input.run_until_parked();
     assert!(input.debug_bounds("continue-reading").is_none());
     window
-        .update(&mut input, |host, _, cx| host.set_presentation(GRID, cx))
+        .update(&mut input, |host, _, cx| host.set_presentation(grid(), cx))
         .unwrap();
     input.run_until_parked();
     assert!(input.debug_bounds("continue-reading").is_some());
@@ -2456,7 +2485,7 @@ fn folders_show_real_topology_and_keep_their_search_separate_from_books(cx: &mut
                 Presentation {
                     folder_view: FolderView::Cards,
                     folder_card_size: CardSize::Large,
-                    ..GRID
+                    ..grid()
                 },
                 cx,
             )
@@ -2718,7 +2747,7 @@ fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppCont
                     series_view: BookView::List,
                     series_sort: SeriesSort::MostVolumes,
                     series_card_size: CardSize::Large,
-                    ..GRID
+                    ..grid()
                 },
                 cx,
             )
@@ -2761,7 +2790,7 @@ fn series_overview_keeps_scope_and_presentation_independent(cx: &mut TestAppCont
 #[gpui::test]
 fn grabbing_the_entering_drawer_keeps_its_edge_under_the_pointer(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point};
-    let (_root, _, mut input) = many_books(cx, 2, GRID);
+    let (_root, _, mut input) = many_books(cx, 2, grid());
     input.update(|_, cx| cx.global_mut::<ui::Theme>().animate = true);
     click(&mut input, "book-0");
     let start = std::time::Instant::now();
@@ -2798,7 +2827,7 @@ fn releasing_an_entering_drawer_above_minimum_resumes_the_slide(cx: &mut TestApp
         2,
         Presentation {
             details_width: 480,
-            ..GRID
+            ..grid()
         },
     );
     input.update(|_, cx| cx.global_mut::<ui::Theme>().animate = true);
@@ -2824,7 +2853,7 @@ fn releasing_an_entering_drawer_above_minimum_resumes_the_slide(cx: &mut TestApp
 
 #[gpui::test]
 fn a_book_can_reopen_details_during_the_exit(cx: &mut TestAppContext) {
-    let (_root, _, mut input) = many_books(cx, 2, GRID);
+    let (_root, _, mut input) = many_books(cx, 2, grid());
     click(&mut input, "book-0");
     let open = bounds(&mut input, "book-details");
     let close = input.update(|window, cx| window.focused(cx).unwrap());
@@ -2982,7 +3011,7 @@ fn reading_actions_preserve_position_and_update_favorites(cx: &mut TestAppContex
         Some((archive.clone(), Library::Ready(snapshot))),
         Presentation {
             show_continue_reading: false,
-            ..LIST
+            ..list()
         },
     );
     input.simulate_resize(size(px(1280.), px(800.)));
@@ -3074,7 +3103,7 @@ fn reading_actions_grid_favorite_does_not_activate_cover(cx: &mut TestAppContext
         Some((archive, Library::Ready(snapshot))),
         Presentation {
             show_continue_reading: false,
-            ..GRID
+            ..grid()
         },
     );
     input.simulate_resize(size(px(1280.), px(800.)));
@@ -3118,7 +3147,7 @@ fn book_details_marks_the_inspected_list_row_without_reflow(cx: &mut TestAppCont
     add(&archive.root, "second.epub", Some("other-publication.epub"));
     let snapshot = reconcile(&archive.root);
     let (window, mut input) =
-        presented_library(cx, Some((archive, Library::Ready(snapshot))), LIST);
+        presented_library(cx, Some((archive, Library::Ready(snapshot))), list());
     input.simulate_resize(size(px(1280.), px(800.)));
     input.simulate_accessibility_activation();
     input.run_until_parked();
@@ -3222,4 +3251,266 @@ fn details_pin_resize_and_narrow_fallback(cx: &mut TestAppContext) {
         assert_eq!(choices.pins, [true, false, true, false]);
         assert_eq!(choices.widths, [376, 384]);
     });
+}
+
+fn filter_archive(
+    cx: &mut TestAppContext,
+    presentation: Presentation,
+) -> (
+    tempfile::TempDir,
+    WindowHandle<HostWindow>,
+    VisualTestContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "one/a.epub", Some("series-star-a.epub"));
+    add(&archive.root, "two/b.epub", Some("series-star-b.epub"));
+    add(&archive.root, "moon.epub", Some("series-moon.epub"));
+    add(&archive.root, "solo.epub", Some("original.epub"));
+    let snapshot = reconcile(&archive.root);
+    let book_index = BookIndex::of_snapshot(&snapshot, |_| BookFacts::default());
+    let first = book_index
+        .books()
+        .iter()
+        .find(|book| book.path == Path::new("one/a.epub"))
+        .unwrap();
+    ReadingRecords::open(&archive.root)
+        .unwrap()
+        .set_manual_completion(first.id.as_str(), true)
+        .unwrap();
+    let (window, mut input) =
+        presented_library(cx, Some((archive, Library::Ready(snapshot))), presentation);
+    input.simulate_resize(size(px(1280.), px(800.)));
+    input.simulate_accessibility_activation();
+    input.run_until_parked();
+    (root, window, input)
+}
+
+fn last_filters(input: &mut VisualTestContext) -> BookFilters {
+    input.update(|_, cx| cx.global::<QueryChoices>().filters.last().unwrap().clone())
+}
+
+/// Apply what the view asked the host to save, as the host does once the
+/// preference is accepted.
+fn present_filters(
+    window: WindowHandle<HostWindow>,
+    input: &mut VisualTestContext,
+    filters: BookFilters,
+) {
+    let view = library_view(window, input);
+    let current = input.update(|_, cx| view.read(cx).presentation.clone());
+    window
+        .update(input, |host, _, cx| {
+            host.set_presentation(Presentation { filters, ..current }, cx)
+        })
+        .unwrap();
+    input.run_until_parked();
+}
+
+fn a11y(input: &mut VisualTestContext) -> String {
+    input.run_until_parked();
+    input.update(|window, _| window.debug_a11y_tree_json().unwrap())
+}
+
+/// The real filter controls narrow results, their count and select-all from
+/// one accepted result. Values combine with OR within a category and AND
+/// across categories; each token removes only its own value (LIB-008).
+#[gpui::test]
+fn filters_narrow_results_count_and_selection_together(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = filter_archive(cx, grid());
+    assert_count(&mut input, "4 books shown");
+    let sort = bounds(&mut input, "library-sort");
+    let row = bounds(&mut input, "library-count").top();
+
+    // Pressing the open panel's trigger closes it rather than reopening it.
+    click(&mut input, "library-filters");
+    assert!(input.debug_bounds("filter-series").is_some());
+    click(&mut input, "library-filters");
+    assert!(input.debug_bounds("filter-series").is_none());
+    click(&mut input, "library-filters");
+    input.update(|window, cx| window.simulate_next_frame(cx));
+    assert!(a11y(&mut input).contains("Library filters"));
+    // The panel opens on its first control; the series select lists the
+    // archive's own values after "Any".
+    crate::tests::press(&mut input, "enter");
+    assert!(a11y(&mut input).contains("Star Saga"));
+    crate::tests::press(&mut input, "end");
+    crate::tests::press(&mut input, "enter");
+    let star = last_filters(&mut input);
+    assert_eq!(star.series, ["Star Saga"]);
+    // Choosing inside the nested select keeps the panel open.
+    assert!(input.debug_bounds("filter-series").is_some());
+    present_filters(window, &mut input, star);
+    assert_count(&mut input, "2 books shown");
+    assert!(a11y(&mut input).contains("Filter library, 1 active"));
+
+    click(&mut input, "filter-completed");
+    let completed = last_filters(&mut input);
+    assert_eq!(completed.statuses, [ReadingStatus::Completed]);
+    present_filters(window, &mut input, completed.clone());
+    assert_eq!(titles_shown(window, &mut input).len(), 1);
+    assert_count(&mut input, "1 book shown");
+    // A second status widens the same category.
+    click(&mut input, "filter-unread");
+    let widened = last_filters(&mut input);
+    present_filters(window, &mut input, widened);
+    assert_count(&mut input, "2 books shown");
+    present_filters(window, &mut input, completed);
+    crate::tests::press(&mut input, "escape");
+    assert!(input.debug_bounds("filter-series").is_none());
+
+    // The controls row keeps its place; tokens follow below it.
+    assert_eq!(bounds(&mut input, "library-sort"), sort);
+    assert_eq!(bounds(&mut input, "library-count").top(), row);
+    let tree = a11y(&mut input);
+    assert!(tree.contains("Remove Series: Star Saga filter"));
+    assert!(tree.contains("Remove Completed filter"));
+    assert!(
+        bounds(&mut input, "filter-token-0").top() > bounds(&mut input, "library-count").bottom()
+    );
+
+    // Select-all covers the filtered result, and clearing filters keeps the
+    // selected identities.
+    let view = library_view(window, &mut input);
+    click(&mut input, "select-books");
+    click(&mut input, "selection-all");
+    assert_eq!(input.update(|_, cx| view.read(cx).selected.len()), 1);
+
+    // Removing the status token keeps the series filter.
+    let token = bounds(&mut input, "filter-token-1");
+    input.simulate_click(
+        gpui::point(token.right() - px(12.), token.center().y),
+        gpui::Modifiers::none(),
+    );
+    input.run_until_parked();
+    let series_only = last_filters(&mut input);
+    assert_eq!(
+        (
+            series_only.series.as_slice(),
+            series_only.statuses.as_slice()
+        ),
+        (["Star Saga".to_owned()].as_slice(), [].as_slice())
+    );
+
+    // Filters that match nothing explain themselves and offer the way back.
+    present_filters(
+        window,
+        &mut input,
+        BookFilters {
+            series: vec!["Moon Tales".into()],
+            statuses: vec![ReadingStatus::Completed],
+            ..BookFilters::default()
+        },
+    );
+    assert_count(&mut input, "0 books shown");
+    assert!(input.debug_bounds("library-no-filter-matches").is_some());
+    click(&mut input, "clear-library-filters");
+    assert_eq!(last_filters(&mut input), BookFilters::default());
+    present_filters(window, &mut input, BookFilters::default());
+    assert_count(&mut input, "4 books shown");
+    assert!(input.debug_bounds("library-filter-tokens").is_none());
+    assert_eq!(input.update(|_, cx| view.read(cx).selected.len()), 1);
+}
+
+/// The sort select saves the Books sort. An in-progress-only view starts on
+/// Recently opened without saving it, and the Series overview and detail use
+/// neither the Books sort nor its filters (LIB-009).
+#[gpui::test]
+fn the_books_sort_and_filters_follow_their_scopes(cx: &mut TestAppContext) {
+    let (_root, window, mut input) = filter_archive(cx, grid());
+    click(&mut input, "library-sort");
+    crate::tests::press(&mut input, "down");
+    crate::tests::press(&mut input, "enter");
+    assert_eq!(
+        input.update(|_, cx| cx.global::<QueryChoices>().sorts.clone()),
+        [BookSort::Author]
+    );
+
+    let in_progress = BookFilters {
+        statuses: vec![ReadingStatus::InProgress],
+        ..BookFilters::default()
+    };
+    present_filters(window, &mut input, in_progress);
+    let view = library_view(window, &mut input);
+    let (shown, query) = input.update(|_, cx| {
+        let view = view.read(cx);
+        (view.books_sort(), view.query(cx).sort)
+    });
+    assert_eq!(
+        (shown, query),
+        (BookSort::RecentlyOpened, BookSort::RecentlyOpened)
+    );
+    assert_eq!(
+        input.update(|_, cx| cx.global::<QueryChoices>().sorts.len()),
+        1,
+        "the default is not saved"
+    );
+
+    // Favorites shares the Books controls; Series does not show them, and its
+    // detail keeps every volume despite a filter that excludes them.
+    present_filters(
+        window,
+        &mut input,
+        BookFilters {
+            series: vec!["Moon Tales".into()],
+            ..BookFilters::default()
+        },
+    );
+    click(&mut input, "nav-favorites");
+    assert!(input.debug_bounds("library-filters").is_some());
+    assert!(input.debug_bounds("library-sort").is_some());
+    click(&mut input, "nav-series");
+    assert!(input.debug_bounds("library-filters").is_none());
+    assert!(input.debug_bounds("library-sort").is_none());
+    click(&mut input, "series:star saga");
+    assert!(input.debug_bounds("book-1").is_some());
+    assert!(input.debug_bounds("library-filters").is_none());
+}
+
+/// Selections the archive no longer offers are pruned and saved once the
+/// archive has loaded completely, without a false empty state; an
+/// incomplete scan keeps them (LIB-008).
+#[gpui::test]
+fn obsolete_filter_values_are_pruned_only_after_a_complete_scan(cx: &mut TestAppContext) {
+    use domain::archive_scan::{IssueKind, ScanIssue};
+
+    let gone = Presentation {
+        filters: BookFilters {
+            series: vec!["Gone".into(), "Star Saga".into()],
+            ..BookFilters::default()
+        },
+        ..grid()
+    };
+    // After a failed write the host shows the saved filters again; the
+    // prune must not retry the write on every result.
+    let (_root, _window, mut input) = filter_archive(
+        cx,
+        Presentation {
+            unsaved: true,
+            ..gone.clone()
+        },
+    );
+    assert_count(&mut input, "2 books shown");
+    assert!(input.update(|_, cx| cx.global::<QueryChoices>().filters.is_empty()));
+
+    let (_root, _window, mut input) = filter_archive(cx, gone.clone());
+    assert_eq!(last_filters(&mut input).series, ["Star Saga"]);
+    assert_count(&mut input, "2 books shown");
+    assert!(input.debug_bounds("library-no-filter-matches").is_none());
+
+    let root = tempfile::tempdir().unwrap();
+    let archive = active(root.path());
+    add(&archive.root, "moon.epub", Some("series-moon.epub"));
+    let mut snapshot = reconcile(&archive.root);
+    Arc::get_mut(&mut snapshot)
+        .unwrap()
+        .scan
+        .issues
+        .push(ScanIssue {
+            path: "unavailable".into(),
+            kind: IssueKind::Unreadable(io::ErrorKind::PermissionDenied),
+        });
+    let (_, mut input) = presented_library(cx, Some((archive, Library::Ready(snapshot))), gone);
+    input.run_until_parked();
+    assert!(input.update(|_, cx| cx.global::<QueryChoices>().filters.is_empty()));
 }

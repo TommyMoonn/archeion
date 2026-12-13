@@ -375,8 +375,8 @@ fn scrollable(
                     );
                     // An overlaid scrollbar with nothing to scroll leaves the
                     // rows beneath it their presses.
-                    let shown = placement == Placement::Gutter
-                        || scroll.handle.max_offset().y > Pixels::ZERO;
+                    let shown =
+                        placement == Placement::Gutter || scroll.handle.max_offset().y >= OVERFLOW;
                     shown.then(|| (window.insert_hitbox(bar, HitboxBehavior::Normal), bar))
                 },
                 move |_, shown, window, _| {
@@ -414,10 +414,15 @@ fn wheel_distance(delta: ScrollDelta, line: Pixels, page: Pixels) -> Pixels {
     }
 }
 
+/// The least overflow that counts as something to scroll. Rounding layout to
+/// device pixels can leave content about a pixel taller than a region that
+/// fits it, which must not show a scrollbar.
+const OVERFLOW: Pixels = px(2.);
+
 /// Where the thumb is drawn along a track of `track` length, as its top and
 /// length, or none when nothing overflows.
 fn thumb(track: Pixels, max: Pixels, offset: Pixels, min: Pixels) -> Option<(Pixels, Pixels)> {
-    if max <= Pixels::ZERO || track <= Pixels::ZERO {
+    if max < OVERFLOW || track <= Pixels::ZERO {
         return None;
     }
     let length = (track * (track / (track + max))).max(min).min(track);

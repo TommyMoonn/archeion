@@ -449,6 +449,19 @@ fn resolved_favorites_scope_search_and_filters_on_the_same_catalog() {
     scoped.filters.favorites_only = true;
     assert_eq!(index.query_with_favorites(&scoped, &favorites), result);
     assert_eq!(titles(&index, &query("")), ["Alpha", "Beta"]);
+    // A folder view keeps its own membership and uses the resolved
+    // favorites rather than the catalog's stale favorite facts.
+    let folder = Path::new("");
+    assert_eq!(
+        index.query_folder(folder, &scoped, Some(&favorites)),
+        result
+    );
+    assert_eq!(
+        index
+            .query_folder(Path::new("elsewhere"), &scoped, Some(&favorites))
+            .books,
+        Vec::<usize>::new()
+    );
 }
 
 /// Reference workload: the same fixture and query as the Tauri

@@ -128,7 +128,17 @@ pub fn select<T: Clone + PartialEq + 'static>(
             .flex_col()
             .children(rows.into_iter().map(|(_, row)| row)),
     );
+    // The list is at least as wide as its trigger and widens to keep each
+    // choice on one line; a choice longer than the limit wraps. Its height
+    // is bounded and scrolls, so a long catalog never runs past its context.
+    let width = popup.read(cx).anchor.get().map(|anchor| anchor.size.width);
     let frame = popup::frame("listbox", &popup, theme, modality, window, cx)
+        .when_some(width, |frame, width| frame.min_w(width))
+        .max_w(reference(400.))
+        .max_h(
+            (modality.content_size(window).height - popup::MARGIN * 2.)
+                .min(reference(320.).to_pixels(window.rem_size())),
+        )
         .track_focus(&popup.read(cx).surface)
         .role(Role::ListBox)
         .aria_label(name)

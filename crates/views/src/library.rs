@@ -24,8 +24,8 @@ use std::{
 use domain::{
     book_catalog::{BookId, Reconciliation},
     book_query::{
-        BookFilters, BookIndex, BookQuery, Collection as BookCollection, ContinueBook, IndexedBook,
-        Outcome, Presence, QueryResult, SeriesEntry, SeriesIndex,
+        BookFilters, BookIndex, BookQuery, Collection as BookCollection, ContinueBook,
+        FilterOptions, IndexedBook, Outcome, Presence, QueryResult, SeriesEntry, SeriesIndex,
     },
     preferences::{BookSort, BookView, CardSize, FolderSort, FolderView, SeriesSort},
     reading_records::ReadingRecords,
@@ -47,6 +47,7 @@ mod actions;
 mod collection;
 mod covers;
 mod details;
+mod filters;
 mod folders;
 mod route;
 mod selection;
@@ -113,11 +114,16 @@ pub struct LibraryActions {
     /// Saves the Books view. The host presents the choice at once and
     /// reports a failure to save it (SET-002).
     pub choose_view: fn(BookView, &mut App),
+    /// Saves the Books sort, presented and reported the same way.
+    pub choose_sort: fn(BookSort, &mut App),
+    /// Saves the Books filters, presented and reported the same way. Only
+    /// the categories that change are written.
+    pub choose_filters: fn(BookFilters, &mut App),
 }
 
 /// How the Books collection is presented: the saved book collection
 /// preferences, which Library, Favorites and folder books share (LIB-006).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Presentation {
     pub series_view: BookView,
     pub series_sort: SeriesSort,
@@ -133,9 +139,12 @@ pub struct Presentation {
     pub details_width: u16,
     pub details_unsaved: bool,
     pub view: BookView,
+    pub sort: BookSort,
+    pub filters: BookFilters,
     pub card_size: CardSize,
     pub show_continue_reading: bool,
-    /// The last view chosen could not be saved; the saved one is shown.
+    /// The last Books view, sort or filter chosen could not be saved; the
+    /// saved one is shown.
     pub unsaved: bool,
 }
 
@@ -203,6 +212,8 @@ struct SnapshotIndex {
     books: OnceLock<Arc<BookIndex>>,
     series: OnceLock<Result<Arc<domain::book_query::SeriesIndex>, Arc<io::Error>>>,
     folders: OnceLock<Arc<domain::book_query::FolderIndex>>,
+    /// The archive's filter choices (LIB-008).
+    options: OnceLock<Arc<FilterOptions>>,
     continuation: OnceLock<Result<Arc<[ContinueBook]>, Arc<io::Error>>>,
     retired: AtomicBool,
 }
@@ -266,6 +277,10 @@ impl PartialEq for BooksScope {
 /// A query's result with the index its positions refer to.
 pub(crate) struct Books {
     index: Arc<BookIndex>,
+    /// The query the result answers: the scope's, with chosen metadata
+    /// values the complete snapshot no longer has removed (LIB-008).
+    applied: BookQuery,
+    options: Arc<FilterOptions>,
     result: QueryResult,
     positions: HashMap<BookId, usize>,
     continuation: Result<Arc<[ContinueBook]>, Arc<io::Error>>,
@@ -343,6 +358,11 @@ pub struct LibraryView {
     reset_target: Option<BookId>,
     /// Where the collection keeps its place across a layout change.
     anchor: Option<collection::Anchor>,
+    filter_focus: filters::Focus,
+    /// The sort chosen while only in-progress books are shown (LIB-009).
+    in_progress_sort: Option<BookSort>,
+    /// Pruned filters already handed to the host to save.
+    pruning: Option<BookFilters>,
 }
 
 /// A drawn book's focus and the measured lines that tell whether its text
@@ -564,6 +584,9 @@ impl LibraryView {
             reading_failure: None,
             reset_target: None,
             anchor: None,
+            filter_focus: filters::Focus::new(cx),
+            in_progress_sort: None,
+            pruning: None,
         };
         view.present(archive);
         view.request_books(cx);
@@ -710,6 +733,14 @@ impl LibraryView {
                 self.presentation.show_continue_reading != presentation.show_continue_reading;
             let folder_sort_changed = self.presentation.folder_sort != presentation.folder_sort;
             let series_sort_changed = self.presentation.series_sort != presentation.series_sort;
+            let query_changed = self.presentation.sort != presentation.sort
+                || self.presentation.filters != presentation.filters;
+            if !presentation.filters.in_progress_only() {
+                self.in_progress_sort = None;
+            }
+            if self.presentation.filters != presentation.filters {
+                self.pruning = None;
+            }
             self.presentation = presentation;
             if series_sort_changed && self.destination == Collection::Series {
                 self.request_series(cx);
@@ -718,6 +749,7 @@ impl LibraryView {
                 self.request_folders(cx);
             }
             if changed
+                || query_changed
                 || (folder_sort_changed
                     && self.destination == Collection::Folders
                     && !self.folder_overview())
@@ -797,9 +829,10 @@ impl LibraryView {
         window.focus(&focus, cx);
     }
 
-    /// The collection query the controls ask for now. Filters and the saved sort
-    /// join it with their controls.
+    /// The collection query the controls ask for now. Series detail keeps
+    /// its volume order, without the Books filters and sort.
     fn query(&self, cx: &App) -> BookQuery {
+        let books = self.books_controls();
         BookQuery {
             collection: match self.destination {
                 Collection::Library
@@ -813,8 +846,16 @@ impl LibraryView {
             } else {
                 self.active_search().read(cx).text().to_owned()
             },
-            filters: BookFilters::default(),
-            sort: BookSort::Title,
+            filters: if books {
+                self.presentation.filters.clone()
+            } else {
+                BookFilters::default()
+            },
+            sort: if books {
+                self.books_sort()
+            } else {
+                BookSort::Title
+            },
         }
     }
 
@@ -1018,6 +1059,7 @@ impl LibraryView {
         let folder = scope.folder.clone();
         let folder_sort = scope.folder_sort;
         let series = scope.series.clone();
+        let complete = scope.snapshot.scan.issues.is_empty();
         let work = cx.background_spawn(async move {
             let books = index
                 .books
@@ -1048,33 +1090,49 @@ impl LibraryView {
             } else {
                 None
             };
-            let result =
+            let options = index
+                .options
+                .get_or_init(|| Arc::new(books.filter_options()))
+                .clone();
+            // Only a complete snapshot establishes that a value is gone.
+            let mut applied = query;
+            if complete {
+                applied.filters.retain_options(&options);
+            }
+            let query = &applied;
+            let favorites =
                 if query.collection == BookCollection::Favorites || query.filters.favorites_only {
-                    let favorites = favorites
-                        .get_or_init(|| {
-                            read_favorites(&root, &books, &index.retired).map_err(|error| {
-                                if !index.retired.load(Ordering::Relaxed) {
-                                    eprintln!("Could not load archive favorites: {error}");
-                                }
-                                Arc::new(error)
+                    Some(
+                        favorites
+                            .get_or_init(|| {
+                                read_favorites(&root, &books, &index.retired).map_err(|error| {
+                                    if !index.retired.load(Ordering::Relaxed) {
+                                        eprintln!("Could not load archive favorites: {error}");
+                                    }
+                                    Arc::new(error)
+                                })
                             })
-                        })
-                        .as_ref()
-                        .map_err(Arc::clone)?;
-                    books.query_with_favorites(&query, favorites)
-                } else if series.is_some() {
-                    detail.as_ref().map_or_else(
-                        || QueryResult {
-                            books: Vec::new(),
-                            outcome: Outcome::Empty,
-                        },
-                        |(index, position)| index.entries()[*position].query(&books, &query.text),
+                            .as_ref()
+                            .map_err(Arc::clone)?,
                     )
-                } else if let Some(folder) = &folder {
-                    books.query_folder(folder, &query)
                 } else {
-                    books.query(&query)
+                    None
                 };
+            let result = if series.is_some() {
+                detail.as_ref().map_or_else(
+                    || QueryResult {
+                        books: Vec::new(),
+                        outcome: Outcome::Empty,
+                    },
+                    |(index, position)| index.entries()[*position].query(&books, &query.text),
+                )
+            } else if let Some(folder) = &folder {
+                books.query_folder(folder, query, favorites)
+            } else if let Some(favorites) = favorites {
+                books.query_with_favorites(query, favorites)
+            } else {
+                books.query(query)
+            };
             // Settle eligibility before publishing the ordinary Books result. A
             // reading-record failure must not turn an otherwise usable catalog into an error.
             let continuation = if continuation {
@@ -1116,6 +1174,8 @@ impl LibraryView {
                 .collect();
             Ok(Arc::new(Books {
                 index,
+                applied,
+                options,
                 result,
                 positions,
                 continuation,
@@ -1156,8 +1216,9 @@ impl LibraryView {
             Readiness::Ready(current) => Some(current.value.clone()),
             Readiness::Pending | Readiness::Failed(_) => {
                 let (scope, books) = result.retained()?;
+                // A result whose pruned query is the current one answers it.
                 let same_query = result.scope().is_some_and(|current| {
-                    current.query == scope.query
+                    (current.query == scope.query || current.query == books.applied)
                         && current.folder == scope.folder
                         && current.series == scope.series
                 });
@@ -1190,14 +1251,22 @@ impl LibraryView {
                 .is_some_and(|scope| scope.continuation)
     }
 
-    fn showing_previous_search(&self) -> bool {
+    /// What the count of a retained result shown for another query is
+    /// from: an earlier search, or earlier filters or sort.
+    fn previous_result(&self) -> Option<&'static str> {
         let result = self.current_result();
-        matches!(result.readiness(), Readiness::Pending)
-            && result.retained().is_some_and(|(scope, _)| {
-                result
-                    .scope()
-                    .is_some_and(|current| current.query != scope.query)
-            })
+        if !matches!(result.readiness(), Readiness::Pending) {
+            return None;
+        }
+        let (scope, books) = result.retained()?;
+        let current = result.scope()?;
+        if current.query == scope.query || current.query == books.applied {
+            None
+        } else if current.query.text != scope.query.text {
+            Some("previous search")
+        } else {
+            Some("previous results")
+        }
     }
 
     fn render_sidebar(
@@ -1466,6 +1535,8 @@ impl Render for LibraryView {
         let (details_width, docked) =
             self.details_geometry(content.width, sidebar, window.rem_size());
         let workspace = content.width - sidebar - if docked { details_width } else { px(0.) };
+        self.prune_filters(cx);
+        self.prepare_filter_tokens(cx);
         let books = self.shown_books();
         if self.selected.mode
             && let Some(current) = self.ready_selection_books().cloned()
@@ -1744,12 +1815,12 @@ impl LibraryView {
         } else {
             None
         };
-        let previous_search = if series_mode {
-            self.previous_series_query()
+        let previous = if series_mode {
+            self.previous_series_query().then_some("previous search")
         } else if folder_mode {
-            self.previous_folder_query()
+            self.previous_folder_query().then_some("previous results")
         } else {
-            self.showing_previous_search()
+            self.previous_result()
         };
         let count = if series_mode {
             series.as_ref().and_then(|series| {
@@ -1890,7 +1961,7 @@ impl LibraryView {
         } else if !folder_mode && !series_mode && self.presentation.unsaved {
             Some((
                 Tone::Warning,
-                "Could not save the Library view. Choose it again to retry.".into(),
+                "Could not save Library preferences. Choose the setting again to retry.".into(),
             ))
         } else if ready.is_some_and(|snapshot| !snapshot.scan.issues.is_empty()) {
             Some((
@@ -2065,6 +2136,19 @@ impl LibraryView {
                         }),
                 )
             });
+        let books_controls = self.books_controls();
+        let filter_trigger = books_controls.then(|| {
+            let options = books
+                .as_ref()
+                .map(|books| books.options.clone())
+                .unwrap_or_default();
+            self.render_filters(&options, theme, window, cx)
+        });
+        let filter_tokens = if books_controls {
+            self.render_filter_tokens(theme, window)
+        } else {
+            None
+        };
         let header = div()
             .id("library-header")
             .debug_selector(|| "library-header".into())
@@ -2132,51 +2216,60 @@ impl LibraryView {
                 m,
             ))
             .when(!series_detail, |header| {
-                header.child(
-                    // The count's slot keeps its place before the result is
-                    // ready and while a query is pending; it changes only with
-                    // the books it counts (STATE-008, STATE-027).
-                    div()
-                        .id("library-controls")
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .min_h(CONTROL_ROW)
-                        .border_b(ui::layout::BORDER)
-                        .border_color(c.divider)
-                        .child(
-                            div()
-                                .id("library-count")
-                                .debug_selector(|| "library-count".into())
-                                .role(Role::Status)
-                                .a11y_synthetic_children(|tree| {
-                                    tree.parent_node().set_live(Live::Polite)
-                                })
-                                .typography(TypeRole::Meta.style(), theme)
-                                .text_color(c.muted)
-                                .when_some(count, |slot, count| {
-                                    if previous_search {
-                                        let label = if folder_mode {
-                                            "previous results"
-                                        } else {
-                                            "previous search"
-                                        };
-                                        slot.aria_label(format!("{count} shown from {label}"))
-                                            .child(format!("{count} · {label}"))
-                                    } else {
-                                        slot.aria_label(format!("{count} shown")).child(count)
-                                    }
-                                }),
-                        )
-                        .child(if series_mode {
-                            self.render_series_controls(theme, window, cx)
-                        } else if folder_mode {
-                            self.render_folder_controls(theme, window, cx)
-                        } else {
-                            self.render_display(theme, window)
-                        }),
-                )
+                header
+                    .child(
+                        // The count's slot keeps its place before the result is
+                        // ready and while a query is pending; it changes only with
+                        // the books it counts (STATE-008, STATE-027).
+                        div()
+                            .id("library-controls")
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(rems(10. / 16.))
+                            .min_h(CONTROL_ROW)
+                            .border_b(ui::layout::BORDER)
+                            .border_color(c.divider)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(rems(10. / 16.))
+                                    .min_w_0()
+                                    .children(filter_trigger)
+                                    .child(
+                                        div()
+                                            .id("library-count")
+                                            .debug_selector(|| "library-count".into())
+                                            .role(Role::Status)
+                                            .a11y_synthetic_children(|tree| {
+                                                tree.parent_node().set_live(Live::Polite)
+                                            })
+                                            .typography(TypeRole::Meta.style(), theme)
+                                            .text_color(c.muted)
+                                            .when_some(count, |slot, count| {
+                                                if let Some(label) = previous {
+                                                    slot.aria_label(format!(
+                                                        "{count} shown from {label}"
+                                                    ))
+                                                    .child(format!("{count} · {label}"))
+                                                } else {
+                                                    slot.aria_label(format!("{count} shown"))
+                                                        .child(count)
+                                                }
+                                            }),
+                                    ),
+                            )
+                            .child(if series_mode {
+                                self.render_series_controls(theme, window, cx)
+                            } else if folder_mode {
+                                self.render_folder_controls(theme, window, cx)
+                            } else {
+                                self.render_display(theme, window, cx)
+                            }),
+                    )
+                    .children(filter_tokens)
             })
             .when(series_detail, |header| {
                 header
@@ -2306,10 +2399,16 @@ impl LibraryView {
     }
 
     /// The presentation controls at the trailing end of the control row:
-    /// Grid or List (LIB-006, DLIB-009).
-    fn render_display(&self, theme: &Theme, window: &Window) -> AnyElement {
+    /// the sort, then Grid or List (LIB-006, LIB-009, DLIB-009).
+    fn render_display(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let choose = self.actions.choose_view;
-        ui::icon_segmented(
+        let sort = self.render_books_sort(theme, window, cx);
+        let view = ui::icon_segmented(
             "library-view",
             "Library view",
             vec![
@@ -2341,8 +2440,18 @@ impl LibraryView {
             move |view, _, cx| choose(view, cx),
         )
         .debug_selector(|| "library-view".into())
-        .flex_none()
-        .into_any_element()
+        .flex_none();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(rems(10. / 16.))
+            .ml_auto()
+            .min_w_0()
+            .child(sort)
+            .child(view)
+            .into_any_element()
     }
 
     /// The collection, or the empty, no-match, pending or failed state in
@@ -2554,14 +2663,34 @@ impl LibraryView {
                         theme,
                     ).debug_selector(|| "library-no-matches".into()))
                 }
-                Outcome::NoFilterMatches => region.child(ui::page_empty_state(
-                    "library-no-filter-matches",
-                    "No matching books",
-                    Some("Remove one or more filters to broaden this view.".into()),
-                    None,
-                    Vec::new(),
-                    theme,
-                ).debug_selector(|| "library-no-filter-matches".into())),
+                Outcome::NoFilterMatches => {
+                    let view = cx.weak_entity();
+                    region.child(ui::page_empty_state(
+                        "library-no-filter-matches",
+                        "No matching books",
+                        Some("Remove one or more filters to broaden this view.".into()),
+                        None,
+                        vec![
+                            ui::button(
+                                Control {
+                                    id: "clear-library-filters",
+                                    label: "Clear filters".into(),
+                                    description: None,
+                                    focus: &self.filter_focus.clear,
+                                    availability: Availability::Available,
+                                },
+                                ButtonVariant::Secondary,
+                                theme,
+                                m,
+                                window,
+                                move |window, cx| Self::clear_filters(&view, window, cx),
+                            )
+                            .debug_selector(|| "clear-library-filters".into())
+                            .into_any_element(),
+                        ],
+                        theme,
+                    ).debug_selector(|| "library-no-filter-matches".into()))
+                }
             },
         };
         let pending = match library {

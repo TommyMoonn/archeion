@@ -42,7 +42,7 @@ pub enum WindowContent {
     Library {
         archive: Option<(ActiveArchive, Library)>,
         freshness: Freshness,
-        presentation: Presentation,
+        presentation: Box<Presentation>,
         actions: LibraryActions,
     },
     /// Main when the preferences could not be loaded.
@@ -123,7 +123,7 @@ impl HostWindow {
                 LibraryView::new(
                     archive,
                     freshness,
-                    presentation,
+                    *presentation,
                     actions,
                     &modality,
                     window,

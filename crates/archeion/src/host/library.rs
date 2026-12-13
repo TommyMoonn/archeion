@@ -37,8 +37,11 @@ use domain::{
     archive_scan::ScanError,
     archive_watch::ArchiveWatch,
     book_catalog::{BookCatalog, PublishError, Reconciliation},
+    book_query::BookFilters,
     operation_targets::ArchiveTargets,
-    preferences::{BookView, FolderSort, FolderView, PreferenceChange, SeriesSort},
+    preferences::{
+        BookSort, BookView, FolderSort, FolderView, PreferenceChange, ReadingStatus, SeriesSort,
+    },
 };
 use gpui::{App, AppContext};
 use views::{
@@ -142,6 +145,53 @@ impl<T> Default for Choice<T> {
     }
 }
 
+impl<T: Clone> Choice<T> {
+    fn shown(&self, saved: &T) -> T {
+        self.chosen.clone().unwrap_or_else(|| saved.clone())
+    }
+}
+
+/// The Books sort and each filter category, saved independently (LIB-006,
+/// LIB-008, LIB-009).
+#[derive(Default)]
+pub(super) struct BookQueryChoices {
+    sort: Choice<BookSort>,
+    series: Choice<Vec<String>>,
+    subjects: Choice<Vec<String>>,
+    languages: Choice<Vec<String>>,
+    publishers: Choice<Vec<String>>,
+    statuses: Choice<Vec<ReadingStatus>>,
+    favorites_only: Choice<bool>,
+    missing_metadata: Choice<bool>,
+    missing_cover: Choice<bool>,
+}
+
+impl BookQueryChoices {
+    fn saving(&self) -> bool {
+        self.sort.saving
+            || self.series.saving
+            || self.subjects.saving
+            || self.languages.saving
+            || self.publishers.saving
+            || self.statuses.saving
+            || self.favorites_only.saving
+            || self.missing_metadata.saving
+            || self.missing_cover.saving
+    }
+
+    fn unsaved(&self) -> bool {
+        self.sort.unsaved
+            || self.series.unsaved
+            || self.subjects.unsaved
+            || self.languages.unsaved
+            || self.publishers.unsaved
+            || self.statuses.unsaved
+            || self.favorites_only.unsaved
+            || self.missing_metadata.unsaved
+            || self.missing_cover.unsaved
+    }
+}
+
 pub(super) fn saving(services: &Services) -> bool {
     services.books_view.saving
         || services.sidebar_width.saving
@@ -151,6 +201,7 @@ pub(super) fn saving(services: &Services) -> bool {
         || services.folders_sort.saving
         || services.series_view.saving
         || services.series_sort.saving
+        || services.book_query.saving()
 }
 
 pub(super) fn presentation(services: &Services) -> Presentation {
@@ -179,9 +230,14 @@ pub(super) fn presentation(services: &Services) -> Presentation {
             .books_view
             .chosen
             .unwrap_or(services.preferences.books_view),
+        sort: services
+            .book_query
+            .sort
+            .shown(&services.preferences.books_sort),
+        filters: filters(services),
         card_size: services.preferences.books_card_size,
         show_continue_reading: services.preferences.show_continue_reading,
-        unsaved: services.books_view.unsaved,
+        unsaved: services.books_view.unsaved || services.book_query.unsaved(),
         sidebar_width: services
             .sidebar_width
             .chosen
@@ -206,6 +262,141 @@ pub(super) fn choose_view(view: BookView, cx: &mut App) {
         PreferenceChange::BooksView,
         cx,
     );
+}
+
+/// The filters shown: each category's pending choice, or its saved value.
+fn filters(services: &Services) -> BookFilters {
+    let (choices, saved) = (&services.book_query, &services.preferences);
+    BookFilters {
+        series: choices.series.shown(&saved.filter_series),
+        subjects: choices.subjects.shown(&saved.filter_subjects),
+        languages: choices.languages.shown(&saved.filter_languages),
+        publishers: choices.publishers.shown(&saved.filter_publishers),
+        statuses: choices.statuses.shown(&saved.filter_reading_statuses),
+        favorites_only: choices.favorites_only.shown(&saved.filter_favorites_only),
+        missing_metadata: choices
+            .missing_metadata
+            .shown(&saved.filter_missing_metadata),
+        missing_cover: choices.missing_cover.shown(&saved.filter_missing_cover),
+    }
+}
+
+pub(super) fn choose_sort(sort: BookSort, cx: &mut App) {
+    choose(
+        sort,
+        |s| (&mut s.book_query.sort, &mut s.preferences.books_sort),
+        PreferenceChange::BooksSort,
+        cx,
+    );
+}
+
+/// Saves each filter category that differs from the one shown, so a change
+/// to one category never rewrites another.
+pub(super) fn choose_filters(next: BookFilters, cx: &mut App) {
+    let Ok(services) = &cx.global::<Host>().services else {
+        return;
+    };
+    let shown = filters(services);
+    if shown.series != next.series {
+        pick(
+            next.series,
+            |s| (&mut s.book_query.series, &mut s.preferences.filter_series),
+            PreferenceChange::FilterSeries,
+            cx,
+        );
+    }
+    if shown.subjects != next.subjects {
+        pick(
+            next.subjects,
+            |s| {
+                (
+                    &mut s.book_query.subjects,
+                    &mut s.preferences.filter_subjects,
+                )
+            },
+            PreferenceChange::FilterSubjects,
+            cx,
+        );
+    }
+    if shown.languages != next.languages {
+        pick(
+            next.languages,
+            |s| {
+                (
+                    &mut s.book_query.languages,
+                    &mut s.preferences.filter_languages,
+                )
+            },
+            PreferenceChange::FilterLanguages,
+            cx,
+        );
+    }
+    if shown.publishers != next.publishers {
+        pick(
+            next.publishers,
+            |s| {
+                (
+                    &mut s.book_query.publishers,
+                    &mut s.preferences.filter_publishers,
+                )
+            },
+            PreferenceChange::FilterPublishers,
+            cx,
+        );
+    }
+    if shown.statuses != next.statuses {
+        pick(
+            next.statuses,
+            |s| {
+                (
+                    &mut s.book_query.statuses,
+                    &mut s.preferences.filter_reading_statuses,
+                )
+            },
+            PreferenceChange::FilterReadingStatuses,
+            cx,
+        );
+    }
+    if shown.favorites_only != next.favorites_only {
+        pick(
+            next.favorites_only,
+            |s| {
+                (
+                    &mut s.book_query.favorites_only,
+                    &mut s.preferences.filter_favorites_only,
+                )
+            },
+            PreferenceChange::FilterFavoritesOnly,
+            cx,
+        );
+    }
+    if shown.missing_metadata != next.missing_metadata {
+        pick(
+            next.missing_metadata,
+            |s| {
+                (
+                    &mut s.book_query.missing_metadata,
+                    &mut s.preferences.filter_missing_metadata,
+                )
+            },
+            PreferenceChange::FilterMissingMetadata,
+            cx,
+        );
+    }
+    if shown.missing_cover != next.missing_cover {
+        pick(
+            next.missing_cover,
+            |s| {
+                (
+                    &mut s.book_query.missing_cover,
+                    &mut s.preferences.filter_missing_cover,
+                )
+            },
+            PreferenceChange::FilterMissingCover,
+            cx,
+        );
+    }
+    publish_presentation(cx);
 }
 
 pub(super) fn choose_folder_view(view: FolderView, cx: &mut App) {
@@ -277,7 +468,7 @@ pub(super) fn resize_details(width: u16, cx: &mut App) {
 
 type Field<T> = fn(&mut Services) -> (&mut Choice<T>, &mut T);
 
-fn choose<T: Copy + Eq + 'static>(
+fn choose<T: Clone + PartialEq + 'static>(
     value: T,
     field: Field<T>,
     change: fn(T) -> PreferenceChange,
@@ -293,7 +484,27 @@ fn choose<T: Copy + Eq + 'static>(
     publish_presentation(cx);
 }
 
-fn save<T: Copy + Eq + 'static>(field: Field<T>, change: fn(T) -> PreferenceChange, cx: &mut App) {
+/// Like [`choose`], for one of several choices presented together.
+fn pick<T: Clone + PartialEq + 'static>(
+    value: T,
+    field: Field<T>,
+    change: fn(T) -> PreferenceChange,
+    cx: &mut App,
+) {
+    let Ok(services) = &mut cx.global_mut::<Host>().services else {
+        return;
+    };
+    let (choice, _) = field(services);
+    choice.chosen = Some(value);
+    choice.unsaved = false;
+    save(field, change, cx);
+}
+
+fn save<T: Clone + PartialEq + 'static>(
+    field: Field<T>,
+    change: fn(T) -> PreferenceChange,
+    cx: &mut App,
+) {
     let Ok(services) = &mut cx.global_mut::<Host>().services else {
         return;
     };
@@ -301,13 +512,13 @@ fn save<T: Copy + Eq + 'static>(field: Field<T>, change: fn(T) -> PreferenceChan
     if choice.saving {
         return;
     }
-    let Some(value) = choice.chosen.filter(|v| v != saved) else {
+    let Some(value) = choice.chosen.clone().filter(|v| v != saved) else {
         choice.chosen = None;
         return;
     };
     choice.saving = true;
     let store = Arc::clone(&services.store);
-    let mutation = change(value);
+    let mutation = change(value.clone());
     let write = cx.background_spawn(async move { store.update(mutation) });
     cx.spawn(async move |cx| {
         let result = write.await;

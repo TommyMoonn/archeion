@@ -273,6 +273,12 @@ impl BookFilters {
             || self.missing_cover
     }
 
+    /// Whether only in-progress books are shown, which orders them by
+    /// Recently opened until a sort is chosen for that view (LIB-009).
+    pub fn in_progress_only(&self) -> bool {
+        self.statuses == [StatusFilter::InProgress]
+    }
+
     /// Drops chosen metadata values that no book of the archive has any
     /// more. Apply it only with the options of a successfully loaded
     /// snapshot of the same archive. Returns whether anything was dropped.
@@ -546,12 +552,23 @@ impl BookIndex {
         self.query_with_membership(query, |_| true, |book| favorites.contains(&book.id))
     }
 
-    /// A folder's direct books, with the same search and ordering as Books.
-    pub fn query_folder(&self, folder: &Path, query: &BookQuery) -> QueryResult {
+    /// A folder's direct books, with the same search, filters and ordering
+    /// as Books. `favorites` is the separately resolved favorite membership
+    /// when the filters need it.
+    pub fn query_folder(
+        &self,
+        folder: &Path,
+        query: &BookQuery,
+        favorites: Option<&HashSet<BookId>>,
+    ) -> QueryResult {
         self.query_with_membership(
             query,
             |book| book.path.parent() == Some(folder),
-            |book| book.facts.favorite,
+            |book| {
+                favorites.map_or(book.facts.favorite, |favorites| {
+                    favorites.contains(&book.id)
+                })
+            },
         )
     }
 

@@ -34,6 +34,7 @@ fn archive(cx: &mut TestAppContext, root: &Path) -> ActiveArchive {
             store,
             archives,
             books_view: Choice::default(),
+            book_query: BookQueryChoices::default(),
             folders_view: Choice::default(),
             folders_sort: Choice::default(),
             series_view: Choice::default(),
@@ -173,12 +174,16 @@ fn main_window(cx: &mut TestAppContext, active: &ActiveArchive) -> gpui::WindowH
             WindowContent::Library {
                 archive: Some((active.clone(), Library::Pending)),
                 freshness: Freshness::Current,
-                presentation: presentation(cx.global::<Host>().services.as_ref().unwrap()),
+                presentation: Box::new(presentation(
+                    cx.global::<Host>().services.as_ref().unwrap(),
+                )),
                 actions: views::library::LibraryActions {
                     open: |_, _, _| false,
                     retry,
                     rescan,
                     choose_view,
+                    choose_sort,
+                    choose_filters,
                     choose_folder_view,
                     choose_folder_sort,
                     choose_series_view,
@@ -557,6 +562,9 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
     store
         .update(PreferenceChange::FoldersCardSize(CardSize::Large))
         .unwrap();
+    store
+        .update(PreferenceChange::FilterPublishers(vec!["Orbit".into()]))
+        .unwrap();
     archive(cx, root.path());
     let saved = |cx: &TestAppContext| {
         cx.read_global(|host: &Host, _| {
@@ -599,9 +607,22 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
         choose_view(BookView::List, cx);
         resize_sidebar(312, cx);
         choose_view(BookView::Grid, cx);
+        choose_sort(BookSort::Author, cx);
+        choose_sort(BookSort::RecentlyAdded, cx);
+        choose_filters(
+            BookFilters {
+                languages: vec!["en".into()],
+                statuses: vec![ReadingStatus::InProgress],
+                missing_cover: true,
+                ..initial.filters.clone()
+            },
+            cx,
+        );
     });
     // List is being written when Grid is chosen; Grid is written after it.
     assert_eq!(shown_view(cx).view, BookView::Grid);
+    assert_eq!(shown_view(cx).sort, BookSort::RecentlyAdded);
+    assert_eq!(shown_view(cx).filters.languages, ["en"]);
     cx.run_until_parked();
     assert_eq!(saved(cx), BookView::Grid);
     assert!(!shown_view(cx).unsaved);
@@ -628,6 +649,25 @@ fn library_choices_save_independently_and_recover_after_a_failed_write(cx: &mut 
         (prefs.books_view, prefs.books_card_size),
         (BookView::Grid, CardSize::Medium)
     );
+    assert_eq!(prefs.books_sort, BookSort::RecentlyAdded);
+    // Only the changed categories are written; the saved publisher stays.
+    assert_eq!(
+        (
+            &prefs.filter_languages,
+            &prefs.filter_reading_statuses,
+            prefs.filter_missing_cover,
+            &prefs.filter_publishers,
+            prefs.filter_favorites_only,
+        ),
+        (
+            &vec!["en".to_owned()],
+            &vec![ReadingStatus::InProgress],
+            true,
+            &vec!["Orbit".to_owned()],
+            false
+        )
+    );
+    assert_eq!(shown_view(cx).filters.publishers, ["Orbit"]);
 
     let file = root
         .path()
@@ -660,18 +700,39 @@ fn a_failed_view_choice_restores_the_saved_view_until_retry(cx: &mut TestAppCont
     let root = tempfile::tempdir().unwrap();
     // Each case has one failed edit. Two failures in a single store leave
     // both recovery drafts occupied, which requires explicit recovery before retry.
-    for (name, choose, view, sort) in [
+    let english = || BookFilters {
+        languages: vec!["en".into()],
+        ..BookFilters::default()
+    };
+    for (name, choose, view, sort, filters) in [
         (
             "books",
             (|cx: &mut App| choose_view(BookView::List, cx)) as fn(&mut App),
             BookView::List,
             FolderSort::Name,
+            BookFilters::default(),
         ),
         (
             "folders",
             |cx: &mut App| choose_folder_sort(FolderSort::Path, cx),
             BookView::Grid,
             FolderSort::Path,
+            BookFilters::default(),
+        ),
+        (
+            "filters",
+            |cx: &mut App| {
+                choose_filters(
+                    BookFilters {
+                        languages: vec!["en".into()],
+                        ..BookFilters::default()
+                    },
+                    cx,
+                )
+            },
+            BookView::Grid,
+            FolderSort::Name,
+            english(),
         ),
     ] {
         let local = root.path().join(name);
@@ -686,21 +747,31 @@ fn a_failed_view_choice_restores_the_saved_view_until_retry(cx: &mut TestAppCont
         fs::set_permissions(&file, permissions.clone()).unwrap();
         cx.update(choose);
         let optimistic = shown_view(cx);
-        assert_eq!((optimistic.view, optimistic.folder_sort), (view, sort));
+        assert_eq!(
+            (optimistic.view, optimistic.folder_sort, &optimistic.filters),
+            (view, sort, &filters)
+        );
         cx.run_until_parked();
         let failed = shown_view(cx);
         assert_eq!(
-            (failed.view, failed.folder_sort),
-            (BookView::Grid, FolderSort::Name)
+            (failed.view, failed.folder_sort, &failed.filters),
+            (BookView::Grid, FolderSort::Name, &BookFilters::default())
         );
         assert_eq!(
             (failed.unsaved, failed.folder_unsaved),
-            (view == BookView::List, sort == FolderSort::Path)
+            (
+                view == BookView::List || filters.is_active(),
+                sort == FolderSort::Path
+            )
         );
         let saved = store.read().unwrap();
         assert_eq!(
-            (saved.books_view, saved.folders_sort),
-            (BookView::Grid, FolderSort::Name)
+            (
+                saved.books_view,
+                saved.folders_sort,
+                &saved.filter_languages
+            ),
+            (BookView::Grid, FolderSort::Name, &Vec::new())
         );
 
         #[allow(clippy::permissions_set_readonly_false)]
@@ -709,10 +780,20 @@ fn a_failed_view_choice_restores_the_saved_view_until_retry(cx: &mut TestAppCont
         cx.update(choose);
         cx.run_until_parked();
         let retried = shown_view(cx);
-        assert_eq!((retried.view, retried.folder_sort), (view, sort));
+        assert_eq!(
+            (retried.view, retried.folder_sort, &retried.filters),
+            (view, sort, &filters)
+        );
         assert!(!retried.unsaved && !retried.folder_unsaved);
         let saved = store.read().unwrap();
-        assert_eq!((saved.books_view, saved.folders_sort), (view, sort));
+        assert_eq!(
+            (
+                saved.books_view,
+                saved.folders_sort,
+                &saved.filter_languages
+            ),
+            (view, sort, &filters.languages)
+        );
     }
 }
 

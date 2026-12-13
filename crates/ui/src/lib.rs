@@ -15,6 +15,7 @@ mod menu;
 mod motion;
 mod overlay;
 mod picker;
+mod popover;
 mod popup;
 mod readiness;
 mod scroll;
@@ -36,7 +37,7 @@ pub use controls::{
     Availability, ButtonVariant, CheckState, Control, FavoritePlacement, RowMark, action_row,
     button, checkbox, compact_icon_label_button, favorite_toggle, group, grouped_icon_button,
     icon_button, icon_label_button, icon_toggle, list_row, nav_item, nav_item_leaving,
-    nav_item_with_extent, preference_row, preference_switch, status, switch,
+    nav_item_with_extent, preference_row, preference_switch, removable_token, status, switch,
 };
 pub use dialog::{Dialog, Dismiss, Drawer, Request, dialog, drawer};
 pub use feedback::{
@@ -52,6 +53,7 @@ pub use menu::{Menu, MenuItem, MenuTrigger, context_menu, invokes_context_menu, 
 pub use motion::{EMPHASIZED, PageEntry, STANDARD, ViewEntry, tween};
 pub use overlay::region;
 pub use picker::{Choice, SearchCopy, search_picker, select};
+pub use popover::{Panel, popover};
 pub use readiness::{Current, Readiness, Scoped};
 pub use scroll::{Scroll, scroll_area};
 pub use segmented::{Segment, icon_segmented, segmented};

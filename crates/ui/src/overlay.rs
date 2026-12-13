@@ -19,8 +19,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, Div, FocusHandle, InteractiveElement, ParentElement, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, accesskit::ActionData, canvas,
+    App, Bounds, Div, FocusHandle, InteractiveElement, ParentElement, Pixels, Point, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, accesskit::ActionData,
+    canvas,
 };
 
 use crate::FocusModality;
@@ -56,6 +57,9 @@ pub(crate) struct Overlays {
     modals: Vec<(u64, Modal)>,
     /// Navigation regions by the frame that drew them, in reading order.
     regions: Vec<(u64, FocusHandle)>,
+    /// Popup frames by the frame that drew them, in paint order. A popup
+    /// opened from inside another paints after it.
+    popups: Vec<(u64, Bounds<Pixels>)>,
     open: Vec<Open>,
     /// The window root's focus, which contains everything the window draws.
     root: Option<FocusHandle>,
@@ -79,6 +83,7 @@ impl Overlays {
         let previous = self.frame - 1;
         self.modals.retain(|(frame, _)| *frame >= previous);
         self.regions.retain(|(frame, _)| *frame >= previous);
+        self.popups.retain(|(frame, _)| *frame >= previous);
     }
 
     /// The blocking surfaces of the latest complete frame, bottom first.
@@ -155,6 +160,40 @@ impl FocusModality {
             }
         }
     }
+}
+
+/// Records the bounds of a popup frame as it paints and returns its place
+/// in the frame's paint order.
+pub(crate) fn paint_popup(modality: &FocusModality, bounds: Bounds<Pixels>) -> usize {
+    let owner = modality.overlays();
+    let mut overlays = owner.borrow_mut();
+    let frame = overlays.frame;
+    let order = overlays
+        .popups
+        .iter()
+        .filter(|(drawn, _)| *drawn == frame)
+        .count();
+    overlays.popups.push((frame, bounds));
+    order
+}
+
+/// Whether `position` lies in a popup painted after the one at `order` in
+/// the latest frame. Only a popup opened from inside it can be open then,
+/// such as a select in a popover, so the press is not outside it.
+pub(crate) fn in_later_popup(
+    modality: &FocusModality,
+    order: usize,
+    position: Point<Pixels>,
+) -> bool {
+    let owner = modality.overlays();
+    let overlays = owner.borrow();
+    let frame = overlays.frame;
+    overlays
+        .popups
+        .iter()
+        .filter(|(drawn, _)| *drawn == frame)
+        .skip(order + 1)
+        .any(|(_, bounds)| bounds.contains(&position))
 }
 
 /// Keep the departing drawer out of keyboard and accessibility navigation
