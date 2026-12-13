@@ -1,6 +1,6 @@
 param(
     # Routine scopes open no windows. Smoke and Native require an isolated desktop.
-    [ValidateSet('Routine', 'Workspace', 'Static', 'Tests', 'Release', 'Independent', 'Smoke', 'Native')]
+    [ValidateSet('Routine', 'Workspace', 'Static', 'Tests', 'Release', 'Independent', 'NativeBuild', 'Smoke', 'Native')]
     [string] $Scope = 'Routine',
     [switch] $Offline
 )
@@ -80,16 +80,20 @@ function Test-WorkspaceGraph {
     }
 }
 
+function Get-NativeTestArguments {
+    @(
+        'test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion',
+        # Keep host backtraces without recompiling all release dependencies with debug info.
+        '--config', 'profile.release.package.archeion.debug="line-tables-only"',
+        '--features', 'native-tests', '--target', $target
+    )
+}
+
 function Invoke-NativeHostTests {
     param([string[]] $Selection, [switch] $List)
 
     $mode = if ($List) { @('--list', '--format', 'terse') } else { @('--format', 'pretty', '--test-threads', '1') }
-    $arguments = @(
-        'test', $lockMode, '--release', '--package', 'archeion', '--bin', 'archeion',
-        # Keep host backtraces without recompiling all release dependencies with debug info.
-        '--config', 'profile.release.package.archeion.debug="line-tables-only"',
-        '--features', 'native-tests', '--target', $target, '--'
-    ) + $mode + $Selection
+    $arguments = (Get-NativeTestArguments) + '--' + $mode + $Selection
     # Streamed, so a failing test's report reaches the log before Cargo's status throws.
     Invoke-Cargo -Arguments $arguments | Tee-Object -Variable results | Write-Host
     $results
@@ -160,6 +164,9 @@ try {
         # Each GPUI-free package's own tests, against its own dependency graph.
         Invoke-Cargo test $lockMode --package domain --target $target
         Invoke-Cargo test $lockMode --package epub --target $target
+    }
+    if ($Scope -eq 'NativeBuild') {
+        Invoke-Cargo -Arguments ((Get-NativeTestArguments) + '--no-run')
     }
     if ($Scope -eq 'Smoke') {
         $results = Invoke-NativeHostTests (@('--exact') + $smokeTests)

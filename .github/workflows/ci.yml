@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - name: Check and lint the workspace
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Static
@@ -51,6 +53,8 @@ jobs:
           persist-credentials: false
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - name: Check domain and EPUB independently
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Independent
@@ -72,6 +76,8 @@ jobs:
           persist-credentials: false
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        with:
+          save-if: ${{ github.event_name == 'push' }}
       - name: Build and verify the release executable
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Release
@@ -176,7 +182,7 @@ jobs:
           ARCHEION_WEBSITE_MODE: production
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/archeion-website-browser.json
         run: |
-          pnpm exec playwright test --config tests/browser/website-foundation.config.ts --fail-on-flaky-tests --add-reporter=json
+          pnpm exec playwright test --config tests/browser/website-foundation.config.ts --workers=2 --fail-on-flaky-tests --add-reporter=json
           node scripts/ci-validation-policy.mjs require-tests playwright "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 
       - name: Upload website browser failure evidence

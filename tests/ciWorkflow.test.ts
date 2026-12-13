@@ -78,6 +78,21 @@ describe("CI workflow contract", () => {
     for (const job of requiredJobs) expect(jobSource(job)).not.toMatch(/^ {4}(if|needs):/m);
   });
 
+  it("seeds the same native cache keys on the integration branch without opening windows", () => {
+    const refresh = readWorkflow("native-cache.yml");
+    expect(refresh).toContain("branches: [feat/gpui-port]");
+    expect(refresh).not.toMatch(/pull_request| -Scope (Smoke|Native)\b/);
+    expect(refresh).toContain("-Scope NativeBuild");
+    expect(refresh).toContain("      - .github/workflows/native-cache.yml");
+    for (const id of ["native-checks", "native-independent", smokeJob]) {
+      // rust-cache includes the job ID and Cargo/Rust environment in its key.
+      expect(refresh).toContain(`\n  ${id}:\n`);
+      const job = jobSource(id);
+      expect(job).toContain("save-if: ${{ github.event_name == 'push' }}");
+      expect(job).not.toContain("cache-hit");
+    }
+  });
+
   it("runs the shared Windows verification and carries evidence from both native suites", () => {
     for (const [jobId, scope] of [
       ["native-checks", "Static"],
@@ -140,7 +155,7 @@ describe("CI workflow contract", () => {
     const build = job.indexOf("run: pnpm --filter @archeion/website build");
     const validate = job.indexOf("run: node scripts/check-website-build.mjs");
     const browser = job.indexOf(
-      "pnpm exec playwright test --config tests/browser/website-foundation.config.ts --fail-on-flaky-tests --add-reporter=json",
+      "pnpm exec playwright test --config tests/browser/website-foundation.config.ts --workers=2 --fail-on-flaky-tests --add-reporter=json",
     );
     expect(build).toBeGreaterThanOrEqual(0);
     expect(validate).toBeGreaterThan(build);

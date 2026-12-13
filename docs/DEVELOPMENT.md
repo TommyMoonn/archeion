@@ -154,6 +154,7 @@ To run one scope, append it to the direct command, such as
 | `Static`      | Formatting, the [routine loading check](#routine-loading-check), dependency graph, compilation of all targets and Clippy with warnings denied (also with `native-tests`).                                                      |
 | `Tests`       | Non-interactive workspace tests except `domain` and `epub`.                                                                                                                                                                    |
 | `Release`     | Build the locked production executable and report its SHA-256 hash.                                                                                                                                                            |
+| `NativeBuild` | Compile the release test harness without running it or opening windows.                                                                                                                                                        |
 | `Independent` | Compile and test `domain` and `epub` in separate Cargo invocations.                                                                                                                                                            |
 | `Smoke`       | The real-window process lifecycle cases behind `just smoke`.                                                                                                                                                                   |
 | `Native`      | The real-window integration suite behind `just test-native`: every `host::tests` case except the smoke cases. It lists the selected tests first and fails if none are selected, any is ignored, or any does not report a pass. |
@@ -1048,6 +1049,14 @@ passing count. Playwright also fails the job when a test passes only after
 retry. The gate rejects missing, failed, cancelled, and skipped jobs.
 Dependency Review remains an independent PR check. Release follows successful
 main-push CI for the exact validated commit.
+
+PRs restore Rust dependencies without uploading a private copy for each PR.
+The `native dependency cache` workflow seeds caches on `feat/gpui-port` when
+native dependency inputs, the verification script or either workflow changes.
+Keep its Windows job IDs and compiler settings aligned with `ci` because both
+contribute to the cache keys. A refresh skips compilation on an exact hit.
+PR validation always runs, even on a hit. A miss costs a cold build.
+Pushes to `main` populate their own caches during ordinary CI.
 
 Use the local Tauri reference commands in [Testing and validation](TESTING.md)
 for desktop compatibility comparisons and coverage diagnostics through Branch W.
