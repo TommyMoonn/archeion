@@ -29,7 +29,7 @@ use crate::{
 /// How far a popup or tooltip keeps from the window's edges and from its
 /// trigger.
 pub(crate) const MARGIN: Pixels = px(8.);
-const GAP: Pixels = px(6.);
+pub(crate) const GAP: Pixels = px(6.);
 /// Popups draw in front of dialogs, which may own them, and tooltips in front
 /// of popups, since a hint may belong to a popup's item. The order only
 /// paints; ownership comes from the focus tree.
@@ -503,11 +503,20 @@ pub(crate) fn in_front(
     modality: &FocusModality,
     child: impl IntoElement,
 ) -> Deferred {
-    let margin = Edges {
+    deferred(
+        placed
+            .snap_to_window_with_margin(margins(modality))
+            .child(child),
+    )
+    .with_priority(layer)
+}
+
+/// How far a popup keeps from each window edge, clear of the title bar.
+pub(crate) fn margins(modality: &FocusModality) -> Edges<Pixels> {
+    Edges {
         top: modality.chrome() + MARGIN,
         ..Edges::all(MARGIN)
-    };
-    deferred(placed.snap_to_window_with_margin(margin).child(child)).with_priority(layer)
+    }
 }
 
 #[cfg(test)]
