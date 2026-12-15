@@ -274,6 +274,10 @@ impl<K: Clone + PartialEq> Timing<K> {
         }
     }
 
+    fn idle(&self) -> bool {
+        matches!(self.state, State::Idle)
+    }
+
     fn lingering(&self) -> bool {
         matches!(self.state, State::Lingering { .. })
     }
@@ -431,7 +435,9 @@ fn update(
     let target = tooltips.timing.target().cloned();
     let timer = change(&mut tooltips.timing);
     let after = shown(&tooltips.timing);
-    if tooltips.timing.target().is_none() {
+    // Every frame reports focus through here, so only a timing with nothing
+    // pending may drop its timer: a warm one still has to cool down.
+    if tooltips.timing.idle() {
         tooltips.task = None;
     }
     if tooltips.timing.target() != target.as_ref() {
@@ -727,7 +733,8 @@ fn tip(lines: Vec<SharedString>, owner: &Owner, theme: &Theme, window: &Window) 
         .typography(TypeRole::Caption.style(), theme)
         .text_center()
         .shadow(shadow)
-        .children(lines.into_iter().map(|line| div().child(line)));
+        .children(lines.into_iter().map(|line| div().child(line)))
+        .debug_selector(|| "tooltip".into());
     let owner = owner.borrow();
     let shown = owner
         .entry
