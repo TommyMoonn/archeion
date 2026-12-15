@@ -7,14 +7,24 @@
 //! or input, so a press passes through it to whatever lies beneath. The same
 //! text is always available without the tooltip: an icon action's hint is
 //! its accessible name and an unavailable control's is its description.
+//!
+//! Only the first hint waits. While one is shown, or shortly after one
+//! closed on its own, hovering another trigger shows that trigger's hint at
+//! once; a hint still on screen glides to the new trigger instead of
+//! fading in again.
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Div, FocusHandle, InteractiveElement, IntoElement,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Role, ScrollEvent, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, point,
-    prelude::FluentBuilder, px,
+    AnyElement, App, Bounds, BoxShadow, Display, Div, Edges, Element, FocusHandle, GlobalElementId,
+    InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Point, Position, Role, ScrollEvent, SharedString, Size, Stateful,
+    StatefulInteractiveElement, Style, Styled, Subscription, Task, Window, canvas, deferred, div,
+    point, prelude::FluentBuilder, px,
 };
 
 use crate::{
@@ -29,10 +39,13 @@ pub(crate) const KEYBOARD_DELAY: Duration = Duration::from_millis(250);
 /// How long the pointer may take to cross from a trigger to its tooltip
 /// before an abandoned tooltip closes (INT-014).
 pub(crate) const TRAVEL: Duration = Duration::from_millis(300);
-/// Allow a short move across the gutter to a neighboring control.
-const HANDOFF: Duration = Duration::from_millis(300);
+/// How long a hint stays up while the pointer crosses the gutter toward a
+/// neighboring control, so the next hint can take its place.
+const LINGER: Duration = Duration::from_millis(150);
+/// How long after a hint closes on its own the next one opens at once.
+const WARM: Duration = Duration::from_millis(500);
 const NEARBY: Pixels = px(48.);
-/// The reference Emphasized motion role of a tooltip's entry.
+/// The reference Emphasized motion role of a tooltip's entry and glide.
 const ENTRY: Duration = crate::motion::EMPHASIZED;
 /// The widest a tooltip grows before its text wraps.
 const MAX_WIDTH: f32 = 280.;
@@ -84,16 +97,20 @@ enum State<K> {
         input: Input,
     },
     /// `leaving` while the pointer crosses from the trigger to the tooltip.
+    /// `instant` when it opened without a delay, taking over from another.
     Shown {
         trigger: K,
         input: Input,
         leaving: bool,
         instant: bool,
     },
-    /// Hidden, but keep the previous bounds briefly for a nearby handoff.
-    Recent {
+    /// Still shown for [`LINGER`] while the pointer heads to a neighbor.
+    Lingering {
         trigger: K,
     },
+    /// Hidden after closing on its own; the next hint skips its delay
+    /// until [`WARM`] passes.
+    Warm,
 }
 
 impl<K> Default for Timing<K> {
@@ -107,32 +124,36 @@ impl<K> Default for Timing<K> {
 }
 
 impl<K: Clone + PartialEq> Timing<K> {
-    /// The pointer entered or left `trigger`. While the pointer rests on a
-    /// shown tooltip, which never blocks the pointer, the control beneath it
-    /// does not take its place.
+    /// The pointer entered or left `trigger`. Once a hint is shown, or one
+    /// closed on its own moments ago, another trigger's hint opens at once.
+    /// While the pointer rests on a shown tooltip, which never blocks the
+    /// pointer, the control beneath it does not take its place.
     pub fn hover(&mut self, trigger: K, entered: bool, over_tooltip: bool) -> Option<Timer> {
-        match (&mut self.state, entered) {
-            (
-                State::Shown {
-                    trigger: shown,
-                    input,
-                    leaving,
-                    ..
-                },
-                true,
-            ) if *shown == trigger => {
+        if !entered {
+            if matches!(
+                &self.state,
+                State::Waiting { trigger: waiting, input: Input::Pointer } if *waiting == trigger
+            ) {
+                self.state = State::Idle;
+            }
+            return None;
+        }
+        match &mut self.state {
+            State::Shown {
+                trigger: shown,
+                input,
+                leaving,
+                ..
+            } if *shown == trigger => {
                 *input = Input::Pointer;
                 *leaving = false;
                 None
             }
-            (
-                State::Shown {
-                    input: Input::Pointer,
-                    ..
-                },
-                true,
-            ) if over_tooltip => None,
-            (State::Recent { trigger: previous }, true) if *previous != trigger => {
+            State::Shown {
+                input: Input::Pointer,
+                ..
+            } if over_tooltip => None,
+            State::Shown { .. } | State::Lingering { .. } | State::Warm => {
                 self.state = State::Shown {
                     trigger,
                     input: Input::Pointer,
@@ -141,18 +162,7 @@ impl<K: Clone + PartialEq> Timing<K> {
                 };
                 None
             }
-            (_, true) => self.wait(trigger, Input::Pointer),
-            (
-                State::Waiting {
-                    trigger: waiting,
-                    input: Input::Pointer,
-                },
-                false,
-            ) if *waiting == trigger => {
-                self.state = State::Idle;
-                None
-            }
-            _ => None,
+            State::Idle | State::Waiting { .. } => self.wait(trigger, Input::Pointer),
         }
     }
 
@@ -181,71 +191,77 @@ impl<K: Clone + PartialEq> Timing<K> {
     }
 
     /// The pointer moved while a pointer tooltip is shown. Crossing the gap
-    /// keeps it for at most [`TRAVEL`]; anywhere else it closes.
+    /// keeps it for at most [`TRAVEL`], and heading to a neighbor for at most
+    /// [`LINGER`]; anywhere else it closes.
     pub fn pointer(&mut self, place: Place) -> Option<Timer> {
-        if matches!(self.state, State::Recent { .. }) && place == Place::Away {
-            self.dismiss();
-        }
-        let State::Shown {
-            input: Input::Pointer,
-            leaving,
-            trigger,
-            ..
-        } = &mut self.state
-        else {
-            return None;
-        };
-        match place {
-            Place::Over => {
-                *leaving = false;
+        match (&mut self.state, place) {
+            (State::Lingering { trigger }, Place::Over) => {
+                self.state = State::Shown {
+                    trigger: trigger.clone(),
+                    input: Input::Pointer,
+                    leaving: false,
+                    instant: true,
+                };
                 None
             }
-            Place::Crossing if *leaving => None,
-            Place::Crossing => {
-                *leaving = true;
-                self.timer += 1;
-                Some(Timer {
-                    id: self.timer,
-                    delay: TRAVEL,
-                })
-            }
-            Place::Nearby => {
-                self.state = State::Recent {
+            (State::Lingering { .. }, Place::Away) => self.warm(),
+            (
+                State::Shown {
+                    input: Input::Pointer,
+                    leaving,
+                    trigger,
+                    ..
+                },
+                place,
+            ) => match place {
+                Place::Over => {
+                    *leaving = false;
+                    None
+                }
+                Place::Crossing if *leaving => None,
+                Place::Crossing => {
+                    *leaving = true;
+                    self.start(TRAVEL)
+                }
+                Place::Nearby => {
+                    self.state = State::Lingering {
+                        trigger: trigger.clone(),
+                    };
+                    self.start(LINGER)
+                }
+                Place::Away => self.warm(),
+            },
+            _ => None,
+        }
+    }
+
+    /// The timer `id` fired: a waiting tooltip opens, one the pointer
+    /// abandoned on its way closes, and a closed one cools down.
+    pub fn elapsed(&mut self, id: u64) -> Option<Timer> {
+        if id != self.timer {
+            return None;
+        }
+        match &self.state {
+            State::Waiting { trigger, input } => {
+                self.state = State::Shown {
                     trigger: trigger.clone(),
+                    input: *input,
+                    leaving: false,
+                    instant: false,
                 };
-                self.timer += 1;
-                Some(Timer {
-                    id: self.timer,
-                    delay: HANDOFF,
-                })
+                None
             }
-            Place::Away => {
+            State::Shown { leaving: true, .. } | State::Lingering { .. } => self.warm(),
+            State::Warm => {
                 self.state = State::Idle;
                 None
             }
+            State::Idle | State::Shown { .. } => None,
         }
-    }
-
-    /// The timer `id` fired: a waiting tooltip opens, and one the pointer
-    /// abandoned on its way closes.
-    pub fn elapsed(&mut self, id: u64) {
-        if id != self.timer {
-            return;
-        }
-        self.state = match &self.state {
-            State::Waiting { trigger, input } => State::Shown {
-                trigger: trigger.clone(),
-                input: *input,
-                leaving: false,
-                instant: false,
-            },
-            State::Shown { leaving: true, .. } | State::Recent { .. } => State::Idle,
-            state => state.clone(),
-        };
     }
 
     /// Closes the tooltip or stops it from opening (INT-014). It opens
-    /// again only on a fresh hover or focus.
+    /// again only on a fresh hover or focus, after its full delay.
     pub fn dismiss(&mut self) {
         self.state = State::Idle;
     }
@@ -253,8 +269,17 @@ impl<K: Clone + PartialEq> Timing<K> {
     pub fn shown(&self) -> Option<(&K, Input)> {
         match &self.state {
             State::Shown { trigger, input, .. } => Some((trigger, *input)),
+            State::Lingering { trigger } => Some((trigger, Input::Pointer)),
             _ => None,
         }
+    }
+
+    fn idle(&self) -> bool {
+        matches!(self.state, State::Idle)
+    }
+
+    fn lingering(&self) -> bool {
+        matches!(self.state, State::Lingering { .. })
     }
 
     fn instant(&self) -> bool {
@@ -264,29 +289,39 @@ impl<K: Clone + PartialEq> Timing<K> {
     /// The trigger whose bounds and input listeners we still need.
     pub fn target(&self) -> Option<&K> {
         match &self.state {
-            State::Idle => None,
+            State::Idle | State::Warm => None,
             State::Waiting { trigger, .. }
             | State::Shown { trigger, .. }
-            | State::Recent { trigger } => Some(trigger),
+            | State::Lingering { trigger } => Some(trigger),
         }
     }
 
     fn input(&self) -> Option<Input> {
         match &self.state {
-            State::Idle | State::Recent { .. } => None,
+            State::Idle | State::Warm => None,
+            State::Lingering { .. } => Some(Input::Pointer),
             State::Waiting { input, .. } | State::Shown { input, .. } => Some(*input),
         }
     }
 
     fn wait(&mut self, trigger: K, input: Input) -> Option<Timer> {
         self.state = State::Waiting { trigger, input };
+        self.start(match input {
+            Input::Pointer => POINTER_DELAY,
+            Input::Keyboard => KEYBOARD_DELAY,
+        })
+    }
+
+    fn warm(&mut self) -> Option<Timer> {
+        self.state = State::Warm;
+        self.start(WARM)
+    }
+
+    fn start(&mut self, delay: Duration) -> Option<Timer> {
         self.timer += 1;
         Some(Timer {
             id: self.timer,
-            delay: match input {
-                Input::Pointer => POINTER_DELAY,
-                Input::Keyboard => KEYBOARD_DELAY,
-            },
+            delay,
         })
     }
 }
@@ -302,7 +337,10 @@ pub(crate) struct Tooltips {
     /// the key, as a text field's Escape would.
     keys: Option<Subscription>,
     trigger: Option<Bounds<Pixels>>,
+    /// Where the tooltip was last painted, and on which side of its trigger.
     tooltip: Option<Bounds<Pixels>>,
+    side: Side,
+    glide: Option<Glide>,
     /// The window's size and activation when the tooltip opened. Resizing
     /// or deactivating the window closes it.
     opened_in: Option<(gpui::Size<Pixels>, bool)>,
@@ -340,6 +378,7 @@ impl Tooltips {
         self.task = None;
         self.trigger = None;
         self.tooltip = None;
+        self.glide = None;
     }
 
     fn place(&self, at: Point<Pixels>) -> Place {
@@ -396,7 +435,9 @@ fn update(
     let target = tooltips.timing.target().cloned();
     let timer = change(&mut tooltips.timing);
     let after = shown(&tooltips.timing);
-    if tooltips.timing.target().is_none() {
+    // Every frame reports focus through here, so only a timing with nothing
+    // pending may drop its timer: a warm one still has to cool down.
+    if tooltips.timing.idle() {
         tooltips.task = None;
     }
     if tooltips.timing.target() != target.as_ref() {
@@ -416,8 +457,7 @@ fn update(
             };
             cx.update(|window, cx| {
                 update(&owner, false, window, cx, &mut |timing| {
-                    timing.elapsed(timer.id);
-                    None
+                    timing.elapsed(timer.id)
                 })
             })
             .ok();
@@ -439,7 +479,16 @@ fn update(
         }
     }
     if before != after {
-        tooltips.tooltip = None;
+        // A hint taking over from one still on screen moves from where that
+        // one was painted; any other appears in place.
+        tooltips.glide = match tooltips.tooltip.take() {
+            Some(from) if after.is_some() && tooltips.timing.instant() => Some(Glide {
+                from,
+                side: tooltips.side,
+                start: Instant::now(),
+            }),
+            _ => None,
+        };
         if after.is_some() {
             tooltips.entry = crate::motion::Entry::start();
             tooltips.opened_in = Some((window.viewport_size(), window.is_window_active()));
@@ -513,14 +562,14 @@ pub(crate) fn attach(
             tooltips.forget();
         }
     }
-    let tooltip = visible(&owner, focus, window).map(|trigger| {
-        let placed = popup::below(trigger, true);
-        popup::in_front(
-            placed,
-            popup::TOOLTIP_LAYER,
-            modality,
-            tip(lines, &owner, theme, window),
-        )
+    let tooltip = visible(&owner, focus, window).then(|| {
+        deferred(Placed {
+            owner: owner.clone(),
+            margins: popup::margins(modality),
+            animate: theme.animate,
+            child: tip(lines, &owner, theme, window),
+        })
+        .with_priority(popup::TOOLTIP_LAYER)
     });
     let hover = {
         let owner = owner.clone();
@@ -584,29 +633,31 @@ pub(crate) fn attach(
         .children(tooltip)
 }
 
-/// The trigger bounds to show `focus`'s tooltip against, if it is shown and
-/// still belongs where it was opened.
-fn visible(owner: &Owner, focus: &FocusHandle, window: &Window) -> Option<Bounds<Pixels>> {
+/// Whether `focus`'s tooltip is shown and still belongs where it was opened.
+fn visible(owner: &Owner, focus: &FocusHandle, window: &Window) -> bool {
     let mut tooltips = owner.borrow_mut();
-    let (trigger, input) = tooltips.timing.shown()?;
+    let Some((trigger, input)) = tooltips.timing.shown() else {
+        return false;
+    };
     if trigger != focus {
-        return None;
+        return false;
     }
     let current = match input {
         Input::Keyboard => focus.is_focused(window),
-        Input::Pointer => matches!(
-            tooltips.place(window.mouse_position()),
-            Place::Over | Place::Crossing
-        ),
+        // A trigger that took over measures itself in this frame, before its
+        // tooltip is placed, and the pointer has just entered it.
+        Input::Pointer if tooltips.trigger.is_none() => true,
+        Input::Pointer => match tooltips.place(window.mouse_position()) {
+            Place::Over | Place::Crossing => true,
+            Place::Nearby => tooltips.timing.lingering(),
+            Place::Away => false,
+        },
     };
-    // The trigger has not been measured yet: it will be in this frame.
-    tooltips.trigger?;
     if !current {
         // Closed as it is drawn, so nothing else needs this frame.
         tooltips.forget();
-        return None;
     }
-    tooltips.trigger
+    current
 }
 
 /// Window input that closes the shown or waiting tooltip: a press, a wheel
@@ -664,7 +715,6 @@ fn tip(lines: Vec<SharedString>, owner: &Owner, theme: &Theme, window: &Window) 
         .map(SharedString::as_ref)
         .collect::<Vec<_>>()
         .join(" ");
-    let recorded = owner.clone();
     let tip = div()
         .id("tooltip")
         .role(Role::Tooltip)
@@ -684,16 +734,7 @@ fn tip(lines: Vec<SharedString>, owner: &Owner, theme: &Theme, window: &Window) 
         .text_center()
         .shadow(shadow)
         .children(lines.into_iter().map(|line| div().child(line)))
-        .child(
-            canvas(
-                move |bounds, _, _| recorded.borrow_mut().tooltip = Some(bounds),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        );
+        .debug_selector(|| "tooltip".into());
     let owner = owner.borrow();
     let shown = owner
         .entry
@@ -704,9 +745,214 @@ fn tip(lines: Vec<SharedString>, owner: &Owner, theme: &Theme, window: &Window) 
         .into_any_element()
 }
 
+/// Which side of its trigger a tooltip sits on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Side {
+    #[default]
+    Below,
+    Above,
+}
+
+/// Where a tooltip of `size` goes against `trigger` in a window of
+/// `viewport`, kept inside `margins` (LAY-019, CMP-024). It sits centered
+/// below the trigger, or above it when only that side has room, and moves
+/// along the edge rather than past it. When neither side has room it takes
+/// the roomier one.
+fn spot(
+    trigger: Bounds<Pixels>,
+    size: Size<Pixels>,
+    viewport: Size<Pixels>,
+    margins: Edges<Pixels>,
+) -> (Point<Pixels>, Side) {
+    let below = trigger.bottom() + popup::GAP;
+    let above = trigger.top() - popup::GAP;
+    let room_below = viewport.height - margins.bottom - below;
+    let room_above = above - margins.top;
+    let side = if size.height <= room_below || room_below >= room_above {
+        Side::Below
+    } else {
+        Side::Above
+    };
+    let y = match side {
+        Side::Below => below,
+        Side::Above => above - size.height,
+    };
+    let origin = point(trigger.center().x - size.width / 2., y);
+    (contain(origin, size, viewport, margins), side)
+}
+
+/// Moves a box of `size` at `origin` inside `margins`, keeping its top-left
+/// corner visible when it is too big to fit.
+fn contain(
+    origin: Point<Pixels>,
+    size: Size<Pixels>,
+    viewport: Size<Pixels>,
+    margins: Edges<Pixels>,
+) -> Point<Pixels> {
+    let x = origin
+        .x
+        .min(viewport.width - margins.right - size.width)
+        .max(margins.left);
+    let y = origin
+        .y
+        .min(viewport.height - margins.bottom - size.height)
+        .max(margins.top);
+    point(x, y)
+}
+
+/// A shown tooltip's move from `from`, where the hint it replaced was
+/// painted, to its own place (INT-025, INT-028).
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+    from: Bounds<Pixels>,
+    side: Side,
+    start: Instant,
+}
+
+impl Glide {
+    /// Where a tooltip bound for `to` is drawn at `now`, or `None` once it
+    /// has arrived. A hint on the other side of its trigger, or with motion
+    /// off, appears in place, since a glide would cross the trigger.
+    fn at(
+        &self,
+        to: Bounds<Pixels>,
+        side: Side,
+        animate: bool,
+        now: Instant,
+    ) -> Option<Point<Pixels>> {
+        if !animate || side != self.side {
+            return None;
+        }
+        let progress =
+            now.saturating_duration_since(self.start).as_secs_f32() / ENTRY.as_secs_f32();
+        if progress >= 1. {
+            return None;
+        }
+        let eased = crate::motion::ease(progress);
+        let lerp = |from: Pixels, to: Pixels| from + (to - from) * eased;
+        // The center and the edge facing the trigger travel, so a hint of
+        // another size stays attached as it moves.
+        let x = lerp(self.from.center().x, to.center().x) - to.size.width / 2.;
+        let y = match side {
+            Side::Below => lerp(self.from.top(), to.top()),
+            Side::Above => lerp(self.from.bottom(), to.bottom()) - to.size.height,
+        };
+        Some(point(x, y))
+    }
+}
+
+/// Places the tooltip against its trigger's bounds as measured in this
+/// frame, after the rest of the window, and records where it was painted.
+struct Placed {
+    owner: Owner,
+    margins: Edges<Pixels>,
+    animate: bool,
+    child: AnyElement,
+}
+
+impl Element for Placed {
+    type RequestLayoutState = LayoutId;
+    /// Whether the tooltip was placed, which needs a measured trigger.
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let child = self.child.request_layout(window, cx);
+        let style = Style {
+            position: Position::Absolute,
+            display: Display::Flex,
+            ..Style::default()
+        };
+        (window.request_layout(style, [child], cx), child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let origin = {
+            let mut tooltips = self.owner.borrow_mut();
+            let Some(trigger) = tooltips.trigger else {
+                return false;
+            };
+            let size = window.layout_bounds(*child).size;
+            let viewport = window.viewport_size();
+            let inset = window.client_inset().unwrap_or_default();
+            let margins = self.margins.map(|edge| *edge + inset);
+            let (mut origin, side) = spot(trigger, size, viewport, margins);
+            let gliding = tooltips.glide.and_then(|glide| {
+                glide.at(
+                    Bounds::new(origin, size),
+                    side,
+                    self.animate,
+                    Instant::now(),
+                )
+            });
+            match gliding {
+                Some(at) => {
+                    origin = contain(at, size, viewport, margins);
+                    window.request_animation_frame();
+                }
+                None => tooltips.glide = None,
+            }
+            // Whole device pixels keep the caption crisp while it moves.
+            let scale = window.scale_factor();
+            let snap = |value: Pixels| px((value.as_f32() * scale).round() / scale);
+            let origin = point(snap(origin.x), snap(origin.y));
+            tooltips.tooltip = Some(Bounds::new(origin, size));
+            tooltips.side = side;
+            origin
+        };
+        window.with_element_offset(origin - bounds.origin, |window| {
+            self.child.prepaint(window, cx)
+        });
+        true
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _child: &mut Self::RequestLayoutState,
+        placed: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if *placed {
+            self.child.paint(window, cx);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Input, KEYBOARD_DELAY, POINTER_DELAY, Place, TRAVEL, Timer, Timing};
+    use std::time::Instant;
+
+    use gpui::{Bounds, Edges, Pixels, Point, point, px, size};
+
+    use super::{
+        ENTRY, Glide, Input, KEYBOARD_DELAY, LINGER, POINTER_DELAY, Place, Side, TRAVEL, Timer,
+        Timing, WARM, spot,
+    };
 
     fn timer(id: u64, delay: std::time::Duration) -> Option<Timer> {
         Some(Timer { id, delay })
@@ -741,34 +987,54 @@ mod tests {
     }
 
     #[test]
-    fn only_a_recent_neighbor_skips_both_delay_and_animation() {
+    fn after_one_hint_opens_the_next_opens_at_once_until_hints_go_cold() {
         let mut timing = Timing::default();
-        timing.hover(1, true, false);
+        assert_eq!(timing.hover(1, true, false), timer(1, POINTER_DELAY));
         timing.elapsed(1);
+        assert_eq!(timing.shown(), Some((&1, Input::Pointer)));
         assert!(!timing.instant());
-        assert_eq!(timing.pointer(Place::Nearby), timer(2, super::HANDOFF));
-        assert_eq!(timing.shown(), None);
+
+        // Moving straight onto an adjacent control takes over at once.
         assert_eq!(timing.hover(2, true, false), None);
-        timing.elapsed(2);
         assert_eq!(timing.shown(), Some((&2, Input::Pointer)));
         assert!(timing.instant());
-        timing.pointer(Place::Nearby);
-        timing.hover(3, true, false);
-        assert_eq!(timing.shown(), Some((&3, Input::Pointer)));
-        assert!(timing.instant());
 
-        timing.pointer(Place::Nearby);
-        timing.elapsed(4);
-        assert_eq!(timing.hover(4, true, false), timer(5, POINTER_DELAY));
-        timing.elapsed(5);
-        assert!(!timing.instant());
-        timing.pointer(Place::Nearby);
-        timing.pointer(Place::Away);
+        // Heading for a neighbor keeps the hint up for a bounded moment, so
+        // the neighbor takes it over rather than opening a new one.
+        assert_eq!(timing.pointer(Place::Nearby), timer(2, LINGER));
+        assert_eq!(timing.shown(), Some((&2, Input::Pointer)));
+        assert_eq!(timing.hover(3, true, false), None);
+        assert_eq!(timing.shown(), Some((&3, Input::Pointer)));
+
+        // Returning to its own trigger keeps it past that bound.
+        assert_eq!(timing.pointer(Place::Nearby), timer(3, LINGER));
+        assert_eq!(timing.pointer(Place::Over), None);
+        assert_eq!(timing.elapsed(3), None);
+        assert_eq!(timing.shown(), Some((&3, Input::Pointer)));
+
+        // Left near its trigger, it closes once the bound passes, and the
+        // next hint still opens at once.
+        assert_eq!(timing.pointer(Place::Nearby), timer(4, LINGER));
+        assert_eq!(timing.elapsed(4), timer(5, WARM));
+        assert_eq!(timing.shown(), None);
+        assert_eq!(timing.hover(4, true, false), None);
+        assert_eq!(timing.shown(), Some((&4, Input::Pointer)));
+
+        // Leaving for elsewhere closes it at once, but warm as well.
+        assert_eq!(timing.pointer(Place::Away), timer(6, WARM));
+        assert_eq!(timing.shown(), None);
+        // A stale cool-down does nothing; the current one ends the run.
+        assert_eq!(timing.elapsed(5), None);
+        assert_eq!(timing.elapsed(6), None);
         assert_eq!(timing.hover(5, true, false), timer(7, POINTER_DELAY));
+        assert_eq!(timing.shown(), None);
         timing.elapsed(7);
-        timing.pointer(Place::Nearby);
+        assert!(!timing.instant());
+
+        // An explicit dismissal is no natural close: the next hint waits.
         timing.dismiss();
-        assert_eq!(timing.hover(6, true, false), timer(9, POINTER_DELAY));
+        assert_eq!(timing.hover(6, true, false), timer(8, POINTER_DELAY));
+        assert_eq!(timing.shown(), None);
     }
 
     #[test]
@@ -820,17 +1086,133 @@ mod tests {
 
         // Stopping in the gap closes it once the bound passes.
         assert_eq!(timing.pointer(Place::Crossing), timer(3, TRAVEL));
-        timing.elapsed(3);
+        assert_eq!(timing.elapsed(3), timer(4, WARM));
         assert_eq!(timing.shown(), None);
 
         timing.hover(1, true, false);
-        timing.elapsed(4);
-        assert_eq!(timing.pointer(Place::Away), None);
+        assert_eq!(timing.shown(), Some((&1, Input::Pointer)));
+        assert_eq!(timing.pointer(Place::Away), timer(5, WARM));
         assert_eq!(timing.shown(), None);
         // A keyboard tooltip ignores the pointer.
         timing.focus(2, true, true);
-        timing.elapsed(5);
+        timing.elapsed(6);
         assert_eq!(timing.pointer(Place::Away), None);
         assert_eq!(timing.shown(), Some((&2, Input::Keyboard)));
+    }
+
+    fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    /// A 400 by 300 window whose title bar takes the top 32 pixels, beyond
+    /// which a tooltip keeps 8 pixels from every edge.
+    const VIEWPORT: (f32, f32) = (400., 300.);
+
+    fn margins() -> Edges<Pixels> {
+        Edges {
+            top: px(40.),
+            ..Edges::all(px(8.))
+        }
+    }
+
+    fn placed(trigger: Bounds<Pixels>, width: f32, height: f32) -> (Bounds<Pixels>, Side) {
+        let tip = size(px(width), px(height));
+        let (origin, side) = spot(
+            trigger,
+            tip,
+            size(px(VIEWPORT.0), px(VIEWPORT.1)),
+            margins(),
+        );
+        (Bounds::new(origin, tip), side)
+    }
+
+    fn inside_margins(tip: Bounds<Pixels>) -> bool {
+        tip.left() >= px(8.)
+            && tip.top() >= px(40.)
+            && tip.right() <= px(VIEWPORT.0 - 8.)
+            && tip.bottom() <= px(VIEWPORT.1 - 8.)
+    }
+
+    #[test]
+    fn tooltips_sit_beside_their_trigger_inside_the_margins_and_flip_only_for_room() {
+        // Room below: it opens below, clear of the trigger.
+        let trigger = bounds(180., 100., 24., 24.);
+        let (tip, side) = placed(trigger, 80., 20.);
+        assert_eq!(side, Side::Below);
+        assert!(
+            tip.top() >= trigger.bottom() && inside_margins(tip),
+            "{tip:?}"
+        );
+
+        // Fitting inside the window below but not inside its margin, it
+        // flips above.
+        let trigger = bounds(180., 246., 24., 24.);
+        let (tip, side) = placed(trigger, 80., 20.);
+        assert_eq!(side, Side::Above);
+        assert!(
+            tip.bottom() <= trigger.top() && inside_margins(tip),
+            "{tip:?}"
+        );
+
+        // Against a side edge it moves along the edge, still below.
+        let trigger = bounds(0., 100., 24., 24.);
+        let (tip, side) = placed(trigger, 120., 20.);
+        assert_eq!(side, Side::Below);
+        assert!(
+            tip.top() >= trigger.bottom() && inside_margins(tip),
+            "{tip:?}"
+        );
+
+        // When neither side has room, room under the title bar does not
+        // count: without it, above would be the roomier side here.
+        let trigger = bounds(180., 150., 24., 24.);
+        let (tip, side) = placed(trigger, 80., 140.);
+        assert_eq!(side, Side::Below);
+        assert!(inside_margins(tip), "{tip:?}");
+
+        // With room on neither side it takes the roomier one and stays in
+        // the window.
+        let trigger = bounds(180., 200., 24., 24.);
+        let (tip, side) = placed(trigger, 80., 200.);
+        assert_eq!(side, Side::Above);
+        assert!(inside_margins(tip), "{tip:?}");
+    }
+
+    #[test]
+    fn a_hint_that_takes_over_glides_from_the_last_one_and_settles_in_its_place() {
+        let start = Instant::now();
+        let from = bounds(10., 50., 60., 20.);
+        let to = bounds(200., 50., 100., 20.);
+        let glide = Glide {
+            from,
+            side: Side::Below,
+            start,
+        };
+        let center = |at: Point<Pixels>| at.x + to.size.width / 2.;
+
+        // It starts where the last hint was, centered as that one was.
+        let at = glide.at(to, Side::Below, true, start).expect("gliding");
+        assert_eq!((center(at), at.y), (from.center().x, from.top()));
+        // Partway, it is between the two, moving the right way.
+        let at = glide
+            .at(to, Side::Below, true, start + ENTRY / 2)
+            .expect("gliding");
+        assert!(center(at) > from.center().x && center(at) < to.center().x);
+        // Then it settles in its own place and stops asking for frames.
+        assert_eq!(glide.at(to, Side::Below, true, start + ENTRY), None);
+
+        // Above its trigger, the edge facing the trigger is what travels.
+        let above = Glide {
+            side: Side::Above,
+            ..glide
+        };
+        let tall = bounds(200., 10., 100., 40.);
+        let at = above.at(tall, Side::Above, true, start).expect("gliding");
+        assert_eq!(at.y + tall.size.height, from.bottom());
+
+        // Changing sides would sweep across the trigger, and with motion off
+        // nothing moves: both appear in place.
+        assert_eq!(glide.at(to, Side::Above, true, start), None);
+        assert_eq!(glide.at(to, Side::Below, false, start), None);
     }
 }
