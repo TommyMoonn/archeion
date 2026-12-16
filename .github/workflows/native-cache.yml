@@ -1,4 +1,4 @@
-name: native dependency cache
+name: Native Dependency Cache
 
 on:
   push:
@@ -24,7 +24,7 @@ concurrency:
 # Match CI job IDs and compiler settings so PRs can restore base-branch caches.
 jobs:
   native-checks:
-    name: cache rust checks
+    name: fmt, clippy and tests
     runs-on: windows-latest
     timeout-minutes: 30
     env: &dev
@@ -47,7 +47,7 @@ jobs:
           ./scripts/verify-native.ps1 -Scope Tests
 
   native-independent:
-    name: cache domain and epub
+    name: domain and epub
     runs-on: windows-latest
     timeout-minutes: 20
     env: *dev
@@ -60,7 +60,7 @@ jobs:
         run: ./scripts/verify-native.ps1 -Scope Independent
 
   native-windows-smoke:
-    name: cache windows build and integration
+    name: windows integration
     runs-on: windows-latest
     timeout-minutes: 45
     env:

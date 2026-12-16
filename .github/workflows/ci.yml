@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 on:
   pull_request:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   native-checks:
-    name: rust checks
+    name: fmt, clippy and tests
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -39,7 +39,7 @@ jobs:
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Tests
 
   native-independent:
-    name: domain and epub tests
+    name: domain and epub
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -60,7 +60,7 @@ jobs:
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Independent
 
   native-windows-smoke:
-    name: windows build and integration
+    name: windows integration
     runs-on: windows-latest
     timeout-minutes: 45
     env:
