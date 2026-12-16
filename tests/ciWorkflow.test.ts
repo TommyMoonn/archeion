@@ -105,6 +105,10 @@ describe("CI workflow contract", () => {
       expect(job).toMatch(/uses: Swatinem\/rust-cache@[a-f0-9]{40}/);
       expect(job).toContain(`shell: pwsh\n        run: ${verifyScript} -Scope ${scope}`);
     }
+    // Workspace tests still report when fmt or clippy fails earlier in the job.
+    expect(jobSource("native-checks")).toContain(
+      `if: \${{ !cancelled() }}\n        shell: pwsh\n        run: ${verifyScript} -Scope Tests`,
+    );
     const native = jobSource(smokeJob);
     const release = native.indexOf(`run: ${verifyScript} -Scope Release`);
     expect(native).toContain("startup_smoke: ${{ steps.smoke.outputs.startup_smoke }}");

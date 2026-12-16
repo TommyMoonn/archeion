@@ -35,6 +35,7 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Static
       - name: Run non-interactive workspace tests
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-native.ps1 -Scope Tests
 
