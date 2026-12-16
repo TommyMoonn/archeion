@@ -53,7 +53,7 @@ function runGate(needs: unknown) {
 describe("CI workflow contract", () => {
   it("runs the complete native and website job set for every CI candidate", () => {
     expect(workflow).toMatch(
-      /^name: ci\n\non:\n {2}pull_request:\n {2}push:\n {4}branches:\n {6}- main/,
+      /^name: CI\n\non:\n {2}pull_request:\n {2}push:\n {4}branches:\n {6}- main/,
     );
     expect(workflow).toContain(
       "group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
@@ -226,7 +226,7 @@ describe("CI workflow contract", () => {
   });
 
   it("reviews high severity dependency changes without withholding a check from ordinary PRs", () => {
-    expect(dependencyReviewWorkflow).toContain("name: dependency review");
+    expect(dependencyReviewWorkflow).toContain("name: Dependency Review");
     expect(dependencyReviewWorkflow).toMatch(/\bon:\r?\n {2}pull_request:/);
     expect(dependencyReviewWorkflow).not.toMatch(/\bpaths(?:-ignore)?:/);
     expect(dependencyReviewWorkflow).toMatch(/permissions:\r?\n {2}contents: read/);
@@ -240,13 +240,13 @@ describe("CI workflow contract", () => {
   });
 
   it("runs SHA-pinned default CodeQL scans for both languages weekly or on manual dispatch", () => {
-    expect(codeqlWorkflow).toContain("name: codeql");
+    expect(codeqlWorkflow).toContain("name: CodeQL");
     expect(codeqlWorkflow).toMatch(
       /\bon:\r?\n {2}workflow_dispatch:\r?\n {2}schedule:\r?\n {4}- cron: "17 6 \* \* 2"/,
     );
     expect(codeqlWorkflow).not.toMatch(/^ {2}(?:pull_request|push):/m);
     expect(workflow).not.toMatch(/codeql/i);
-    expect(codeqlWorkflow).toContain("name: codeql (${{ matrix.language }})");
+    expect(codeqlWorkflow).toContain("    name: ${{ matrix.language }}");
     expect(codeqlWorkflow).toContain(
       "- language: javascript-typescript\n            runner: ubuntu-latest",
     );

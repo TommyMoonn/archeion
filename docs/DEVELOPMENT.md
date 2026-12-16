@@ -1034,8 +1034,8 @@ but this bounded install and uninstall smoke does not exercise it.
 ## Migration CI
 
 Every pull request and push to `main` runs four required jobs. Each Windows
-job caches Rust dependencies separately. `rust checks` runs `Static` then
-`Tests`. `domain and epub tests` runs `Independent`. `windows build and integration`
+job caches Rust dependencies separately. `fmt, clippy and tests` runs `Static` then
+`Tests`. `domain and epub` runs `Independent`. `windows integration`
 runs `Release`, `Smoke` and `Native` on one runner so Cargo can reuse compatible
 optimized dependencies. Only the test host requests extra line tables.
 The Ubuntu website job runs documentation source checks, tooling tests and typechecking,
@@ -1051,9 +1051,9 @@ Dependency Review remains an independent PR check. Release follows successful
 main-push CI for the exact validated commit.
 
 PRs restore Rust dependencies without uploading a private copy for each PR.
-The `native dependency cache` workflow seeds caches on `feat/gpui-port` when
+The Native Dependency Cache workflow seeds caches on `feat/gpui-port` when
 native dependency inputs, the verification script or either workflow changes.
-Keep its Windows job IDs and compiler settings aligned with `ci` because both
+Keep its Windows job IDs and compiler settings aligned with CI because both
 contribute to the cache keys. A refresh skips compilation on an exact hit.
 PR validation always runs, even on a hit. A miss costs a cold build.
 Pushes to `main` populate their own caches during ordinary CI.

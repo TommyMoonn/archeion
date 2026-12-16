@@ -1,4 +1,4 @@
-name: dependency review
+name: Dependency Review
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   dependency-review:
-    name: dependency review
+    name: review
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
